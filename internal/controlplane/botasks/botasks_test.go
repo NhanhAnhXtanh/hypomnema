@@ -468,3 +468,46 @@ func TestNothingToAnswerFailsTheAsk(t *testing.T) {
 
 	assert.Equal(t, orchestration.AskFailed, w.state(ask).State)
 }
+
+// Scenario (issue #2250, review of PR #2252): the owner wrote in the work chat after an ask settled, and the next
+// question reached the running turn as a steer. He pressed Stop: the turn's stopped line comes after the question's
+// line, the question is dropped and read again. The stop belongs to the earlier turn: the ask waits for the turn that
+// reads its question, and is answered by it.
+func TestAStopOfAnEarlierTurnIsNotTheEndOfARedeliveredQuestion(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	first := w.ask("First?")
+	w.read(first)
+	w.start(first)
+	w.reply(first, "One")
+	w.settle(first)
+	w.follow()
+	require.Equal(t, orchestration.AskAnswered, w.state(first).State)
+
+	// The owner's own turn runs in the work chat; the next question arrives while it works.
+	w.clock.add(time.Second)
+	require.NoError(t, w.svc.MarkChatTurn(t.Context(), first.WorkChat, "pi-owner"))
+
+	second := w.ask("Second?")
+
+	w.clock.add(time.Second)
+	w.say(second, system(orchestration.ChatStopped, "Stopped."))
+	require.NoError(t, w.svc.SettleChatTurn(t.Context(), first.WorkChat, "pi-owner"))
+	w.follow()
+	assert.Equal(t, orchestration.AskPending, w.state(second).State, "the question is not read yet")
+
+	// The question is sent again; between its reading and its turn's start the earlier stop is no end.
+	w.read(second)
+	w.follow()
+	assert.Equal(t, orchestration.AskPending, w.state(second).State, "a stop before the question was read")
+
+	w.start(second)
+	w.reply(second, "Two")
+	w.settle(second)
+	w.follow()
+
+	got := w.state(second)
+	assert.Equal(t, orchestration.AskAnswered, got.State)
+	assert.Equal(t, "Two", got.Answer)
+}
