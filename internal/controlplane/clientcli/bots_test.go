@@ -334,3 +334,46 @@ func TestABotsPromptOpensWithItsToolGuidance(t *testing.T) {
 		}
 	}
 }
+
+// Scenario: issue #2250. A Bot asks no Bot by default; the owner lists the Bots it may ask by name, which are kept as
+// ids, or lifts the limit with --all-bots. The Bot's prompt names them, and says nothing when there are none.
+func TestABotsPeersAreSetFromTheCLI(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	out, err := w.cmd(t, "bots", "set", "vmap")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: none\n")
+
+	out, err = w.cmd(t, "bots", "prompt", "vmap")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "## Bots you may ask")
+
+	var other openapi.Bot
+	w.jsonCmd(t, &other, "", "bots", "set", "reader")
+
+	var set openapi.Bot
+	w.jsonCmd(t, &set, "", "bots", "set", "vmap", "--bots", "reader")
+	assert.Equal(t, openapi.AllowList{Limited: true, Names: []string{other.Id}}, set.Bots)
+
+	out, err = w.cmd(t, "bots", "prompt", "vmap")
+	require.NoError(t, err)
+	assert.Contains(t, out, "## Bots you may ask\n\nThe owner lets you ask these Bots: reader.")
+
+	_, err = w.cmd(t, "bots", "set", "vmap", "--bots", "nobody")
+	require.Error(t, err)
+
+	out, err = w.cmd(t, "bots", "set", "vmap", "--effort", "high")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: "+other.Id+"\n", "a flag left out keeps the list")
+
+	out, err = w.cmd(t, "bots", "set", "vmap", "--all-bots")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: every other bot\n")
+
+	out, err = w.cmd(t, "bots", "set", "vmap", "--bots", "")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: none\n")
+}

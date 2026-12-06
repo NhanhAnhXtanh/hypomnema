@@ -499,3 +499,69 @@ func TestAnUndoneRemovalKeepsWhatABotDoesWithTheOwnersAccounts(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, made.ReadsOwnerAccountsOnly())
 }
+
+// Scenario: issue #2250, the list of Bots a Bot may ask. A new Bot asks none; the owner sets its list; the main Bot,
+// from a chat, cannot change it; its revision does not change by the default; and a removed Bot leaves every list,
+// which a list it empties does not turn into every Bot.
+func TestBotPeersAreTheOwnersAndEmptyByDefault(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	asker, err := w.s.PutBot(ctx, Bot{Name: "Asker"})
+	require.NoError(t, err)
+	assert.Equal(t, PeerList{}, asker.Peers, "a Bot asks none until the owner sets its list")
+	assert.False(t, asker.Peers.Allows(asker.ID, DefaultBotID))
+
+	other, err := w.s.PutBot(ctx, Bot{Name: "Other"})
+	require.NoError(t, err)
+
+	// The default leaves the revision as it was before the list was a setting.
+	assert.Nil(t, settingsOfBot(asker).Peers)
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	listed := asker
+	listed.Peers = PeerList{Names: []string{other.ID}}
+	_, err = w.s.PutBotFromChat(ctx, chat.ID, listed)
+	require.ErrorIs(t, err, ErrForbidden, "a chat never changes the list")
+
+	_, err = w.s.PutBotFromChat(ctx, chat.ID, Bot{Name: "Made", Peers: PeerList{Every: true}})
+	require.ErrorIs(t, err, ErrForbidden, "a chat never makes a Bot with a list")
+
+	got, err := w.s.PutBot(ctx, listed)
+	require.NoError(t, err)
+	assert.Equal(t, []string{other.ID}, got.Peers.Names)
+	assert.True(t, got.Peers.Allows(got.ID, other.ID))
+	assert.False(t, got.Peers.Allows(got.ID, DefaultBotID), "only those named")
+	assert.NotEqual(t, botRevision(asker), botRevision(got))
+
+	self := got
+	self.Peers = PeerList{Names: []string{got.ID}}
+	_, err = w.s.PutBot(ctx, self)
+	require.ErrorIs(t, err, ErrInvalid, "a Bot never asks itself")
+
+	missing := got
+	missing.Peers = PeerList{Names: []string{"bot_nobody"}}
+	_, err = w.s.PutBot(ctx, missing)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	every := got
+	every.Peers = PeerList{Every: true}
+	got, err = w.s.PutBot(ctx, every)
+	require.NoError(t, err)
+	assert.True(t, got.Peers.Every)
+	assert.True(t, got.Peers.Allows(got.ID, other.ID))
+	assert.False(t, got.Peers.Allows(got.ID, got.ID), "never itself")
+
+	got.Peers = PeerList{Names: []string{other.ID}}
+	_, err = w.s.PutBot(ctx, got)
+	require.NoError(t, err)
+	require.NoError(t, w.s.DeleteBot(ctx, other.ID))
+
+	after, err := w.s.GetBot(ctx, asker.ID)
+	require.NoError(t, err)
+	assert.Equal(t, PeerList{}, after.Peers, "a list the removal empties stays empty, not every Bot")
+}

@@ -5099,6 +5099,9 @@ type BlockedReason string
 
 // Bot defines model for Bot.
 type Bot struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5206,6 +5209,9 @@ type BotOrder struct {
 
 // BotOwn What a Bot has that a Profile does not.
 type BotOwn struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5269,6 +5275,9 @@ type BotRepos struct {
 
 // BotSettings defines model for BotSettings.
 type BotSettings struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots *AllowList `json:"bots,omitempty"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections *AllowList `json:"connections,omitempty"`
 	Effort      *string    `json:"effort,omitempty"`

@@ -85,6 +85,9 @@ type botSettings struct {
 	// OwnerAccounts is kept only when the Bot reads the owner's accounts only (issue #1023): an undo puts that
 	// back, and a Bot that uses them keeps the revision it had before it was a setting.
 	OwnerAccounts string `json:"owner_accounts,omitempty"`
+	// Peers, the Bots it may ask, are left out for the default, none, so a Bot's revision from before they were a
+	// setting stays the same (issue #2250).
+	Peers *PeerList `json:"bots,omitempty"`
 }
 
 func settingsOfBot(b Bot) botSettings {
@@ -100,7 +103,7 @@ func settingsOfBot(b Bot) botSettings {
 		SkillsOff: b.SkillsOff, Preset: b.Preset, Tools: b.Tools, ToolsOff: b.ToolsOff,
 		Connections: b.Connections, Workers: b.Workers,
 		ToolDisplay: display, Scopes: b.Scopes, GuaranteedDispatches: b.GuaranteedDispatches,
-		OwnerAccounts: ownerAccountsKept(b.OwnerAccounts),
+		OwnerAccounts: ownerAccountsKept(b.OwnerAccounts), Peers: peersKept(b.Peers),
 	}
 }
 
@@ -128,7 +131,7 @@ func (b botSettings) bot(id string) Bot {
 		},
 		Connections: b.Connections, Workers: b.Workers,
 		ToolDisplay: b.ToolDisplay, Scopes: b.Scopes, GuaranteedDispatches: b.GuaranteedDispatches,
-		OwnerAccounts: b.OwnerAccounts,
+		OwnerAccounts: b.OwnerAccounts, Peers: peersOf(b.Peers),
 	}
 }
 
