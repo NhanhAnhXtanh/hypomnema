@@ -468,6 +468,22 @@ func (q *Queries) SetChatConsult(ctx context.Context, id string) error {
 	return err
 }
 
+const setChatLineDisplayText = `-- name: SetChatLineDisplayText :exec
+UPDATE chat_messages SET display_text = ?1 WHERE chat_id = ?2 AND seq = ?3
+`
+
+type SetChatLineDisplayTextParams struct {
+	DisplayText sql.NullString
+	ChatID      string
+	Seq         int64
+}
+
+// The plain words of a line of a chat (issue #2250): the row of an ask whose work chat is deleted keeps its state in them.
+func (q *Queries) SetChatLineDisplayText(ctx context.Context, arg SetChatLineDisplayTextParams) error {
+	_, err := q.db.ExecContext(ctx, setChatLineDisplayText, arg.DisplayText, arg.ChatID, arg.Seq)
+	return err
+}
+
 const settleBotAsk = `-- name: SettleBotAsk :execrows
 UPDATE bot_asks SET state = ?1, answer = ?2, settled_at = ?3
 WHERE id = ?4 AND state = 'pending'

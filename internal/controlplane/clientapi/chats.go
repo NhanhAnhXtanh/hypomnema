@@ -524,6 +524,10 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 	// know what the client saw.
 	shown := map[string]int{}
 
+	// The state of each Bot's question whose line this stream sent (issue #2250): an ask that settled since is sent
+	// again, as its line shows the state it has now.
+	asks := map[string]orchestration.BotAskState{}
+
 	working := s.coordinator != nil && s.coordinator.Working(chatID)
 	if !writeSSE(w, "", openapi.ChatState{Working: working}, "state") {
 		return nil
@@ -568,10 +572,18 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 				shown[m.Artifact.ID] = m.Artifact.Revision
 			}
 
+			if m.BotAsk != nil {
+				asks[m.BotAsk.ID] = m.BotAsk.State
+			}
+
 			after = m.Seq
 		}
 
 		if !s.sendRevised(ctx, w, chatID, after, shown) {
+			return nil
+		}
+
+		if !s.sendAskLines(ctx, w, chatID, after, asks) {
 			return nil
 		}
 
@@ -639,6 +651,36 @@ func (s *Server) sendRevised(ctx context.Context, w io.Writer, chatID string, af
 		}
 
 		shown[m.Artifact.ID] = m.Artifact.Revision
+	}
+
+	return true
+}
+
+// sendAskLines sends again the line of each Bot's question of the chat whose state the stream has not sent (issue
+// #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still there.
+func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, after int64,
+	sent map[string]orchestration.BotAskState,
+) bool {
+	msgs, err := s.svc.ListChatBotAskMessages(ctx, chatID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "reading a chat's asks failed",
+				slog.String("event", "clientapi.chat_asks_failed"), slog.String("error", err.Error()))
+		}
+
+		return true
+	}
+
+	for _, m := range msgs {
+		if m.Seq > after || m.BotAsk == nil || sent[m.BotAsk.ID] == m.BotAsk.State {
+			continue
+		}
+
+		if !writeSSE(w, "", toChatMessage(m), "message") {
+			return false
+		}
+
+		sent[m.BotAsk.ID] = m.BotAsk.State
 	}
 
 	return true

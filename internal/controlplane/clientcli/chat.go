@@ -310,7 +310,11 @@ func printChatMessage(e *env, m openapi.ChatMessage) {
 		// A Bot's question (issue #2250): the line says whom was asked, then how it stands and where it is answered;
 		// the control plane's notices carry plain words in display_text, as the web shows them.
 		if a := m.BotAsk; a != nil {
-			e.printf("  · %s [%s; chat %s]\n", val(m.DisplayText), a.State, a.WorkChat)
+			if m.ChatId == a.WorkChat {
+				e.printf("  · %s [%s; asked in chat %s]\n", val(m.DisplayText), a.State, a.FromChat)
+			} else {
+				e.printf("  · %s [%s; answered in chat %s]\n", val(m.DisplayText), a.State, a.WorkChat)
+			}
 
 			return
 		}

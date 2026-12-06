@@ -321,6 +321,10 @@ func TestDeletingChatsOfAnAsk(t *testing.T) {
 	assert.True(t, strings.HasPrefix(last[len(last)-1].Text, `<bot_answer from="Asked" state="failed">`),
 		last[len(last)-1].Text)
 
+	// The ask goes with its work chat, so its row keeps the state in its own words.
+	assert.Equal(t, "Asked Asked: Q? (failed)", lines(t, s, chat.ID)[0].DisplayText)
+	assert.Nil(t, lines(t, s, chat.ID)[0].BotAsk)
+
 	pending, err := s.PendingBotAsks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, pending)

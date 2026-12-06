@@ -72,9 +72,9 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     case "message": {
       const m = action.message
       if (view.messages.some((kept) => kept.seq === m.seq)) {
-        // An artifact's message is updated in place when the Bot revises it (issue #402): the stream sends it
-        // again, and it takes the place of the one kept.
-        if (m.kind !== "artifact") return view
+        // An artifact's message is updated in place when the Bot revises it (issue #402), and a Bot's question
+        // when it settles (issue #2250): the stream sends it again, and it takes the place of the one kept.
+        if (m.kind !== "artifact" && !m.bot_ask) return view
 
         return {
           ...view,

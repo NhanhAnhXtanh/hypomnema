@@ -356,20 +356,42 @@ func settleAskTx(ctx context.Context, q *store.Queries, now int64, id string, st
 	return botAskFromRow(row), true, err
 }
 
-// failAskOfDeletedChat fails the open ask a work chat answers when the chat is deleted, and tells the asking chat.
+// failAskOfDeletedChat fails the open ask a work chat answers when the chat is deleted, and tells the asking chat. The
+// asks of the chat go with it (ON DELETE CASCADE), and with them the join that gives the asking chat's row its state,
+// so the row keeps the state in its own words.
 func failAskOfDeletedChat(ctx context.Context, q *store.Queries, id string, now int64) error {
-	ask, err := q.GetPendingBotAskOfWorkChat(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-
+	asks, err := q.ListBotAsksOfChat(ctx, id)
 	if err != nil {
 		return err
 	}
 
-	_, _, err = settleAskTx(ctx, q, now, ask.ID, AskFailed, "The chat the question was answered in was deleted.")
+	for _, a := range asks {
+		if a.WorkChat != id {
+			continue
+		}
 
-	return err
+		if a.State == string(AskPending) {
+			if _, _, err := settleAskTx(ctx, q, now, a.ID, AskFailed,
+				"The chat the question was answered in was deleted."); err != nil {
+				return err
+			}
+
+			a.State = string(AskFailed)
+		}
+
+		if !a.RowSeq.Valid {
+			continue
+		}
+
+		words := "Asked " + botLabel(ctx, q, a.ToBot) + ": " + a.Question + " (" + a.State + ")"
+		if err := q.SetChatLineDisplayText(ctx, store.SetChatLineDisplayTextParams{
+			ChatID: a.FromChat, Seq: a.RowSeq.Int64, DisplayText: nullString(words),
+		}); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // refuseWhileAsked refuses the owner's input to a work chat while its ask is open: the asked Bot answers the asking
@@ -407,6 +429,40 @@ func cutTextOf(ctx context.Context, q *store.Queries, chatID string) (string, er
 	}
 
 	return "A restart cut this answer; " + asker + " was told.", nil
+}
+
+// ListChatBotAskMessages returns the lines of a chat that show an ask, each with the ask as it stands now: the rows of
+// the asks made from it and the question lines of the asks it answers (issue #2250). The stream sends them again when
+// an ask settles, as their seqs are behind its cursor.
+func (s *Service) ListChatBotAskMessages(ctx context.Context, chatID string) ([]ChatMessage, error) {
+	q := s.read()
+
+	rows, err := q.ListBotAsksOfChat(ctx, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("listing the asks of chat %s: %w", chatID, err)
+	}
+
+	var out []ChatMessage
+
+	for _, a := range rows {
+		seq := a.AskedSeq
+		if a.FromChat == chatID {
+			if !a.RowSeq.Valid {
+				continue
+			}
+
+			seq = a.RowSeq.Int64
+		}
+
+		msgs, err := listChatMessages(ctx, q, chatID, seq-1, seq+1, 1)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, msgs...)
+	}
+
+	return out, nil
 }
 
 // IsConsultChat says whether a chat answers another Bot's question.

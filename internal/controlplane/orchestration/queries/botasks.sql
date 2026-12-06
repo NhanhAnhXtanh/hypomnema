@@ -87,3 +87,7 @@ RETURNING seq;
 
 -- name: SetBotAskRowSeq :exec
 UPDATE bot_asks SET row_seq = @row_seq WHERE id = @id;
+
+-- name: SetChatLineDisplayText :exec
+-- The plain words of a line of a chat (issue #2250): the row of an ask whose work chat is deleted keeps its state in them.
+UPDATE chat_messages SET display_text = @display_text WHERE chat_id = @chat_id AND seq = @seq;

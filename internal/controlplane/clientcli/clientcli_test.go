@@ -2483,12 +2483,12 @@ func TestChatPrintsBotAsks(t *testing.T) {
 
 	out, err := w.cmd(t, "chat", "--chat", chatID, "--last", "5")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Asked vmap: How many orders shipped? [pending; chat "+ask.WorkChat+"]")
+	assert.Contains(t, out, "Asked vmap: How many orders shipped? [pending; answered in chat "+ask.WorkChat+"]")
 	assert.NotContains(t, out, "<bot_question")
 
 	out, err = w.cmd(t, "chat", "--chat", ask.WorkChat, "--last", "5")
 	require.NoError(t, err)
-	assert.Contains(t, out, "analyst asks: How many orders shipped? [pending;")
+	assert.Contains(t, out, "analyst asks: How many orders shipped? [pending; asked in chat "+chatID+"]")
 	assert.NotContains(t, out, "<bot_question")
 
 	_, _, err = w.svc.SettleBotAsk(ctx, ask.ID, orchestration.AskAnswered, "42")
@@ -2496,7 +2496,7 @@ func TestChatPrintsBotAsks(t *testing.T) {
 
 	out, err = w.cmd(t, "chat", "--chat", chatID, "--last", "5")
 	require.NoError(t, err)
-	assert.Contains(t, out, "[answered; chat "+ask.WorkChat+"]")
+	assert.Contains(t, out, "[answered; answered in chat "+ask.WorkChat+"]")
 	assert.Contains(t, out, "vmap answered: 42")
 	assert.NotContains(t, out, "<bot_answer")
 }

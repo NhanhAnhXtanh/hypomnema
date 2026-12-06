@@ -4,7 +4,7 @@ On 2026-12-06 the owner approved issue #2250: a Bot asks a Bot on its list one q
 answers in a work chat with tools that only read, and the answer wakes the asking chat. This note keeps what the
 references do, for each decision, and where Hypomnema departs. It was written from the design review of the issue,
 whose citations come from shallow clones in `.tmp/` at OpenMausBot c095070, OpenClaw e0d51c2db, Orca 419b7ded and
-Hermes cb6f2f5c; the paths below are as that review cited them, and the Hypomnema paths are on main 2fa011dcc. A line
+Hermes cb6f2f5c; the Orca and Hermes cells were re-read at Orca 419b7ded and Hermes cb6f2f5c when this note was corrected, the other references' cells are as that review cited them, and the Hypomnema paths are on main 2fa011dcc. A line
 marked *inference* has no reference.
 
 ## What each does
@@ -12,11 +12,11 @@ marked *inference* has no reference.
 | Decision | OpenMausBot | OpenClaw | Orca | Hermes |
 |---|---|---|---|---|
 | The tool and its return | `coordinate_bots` consult, `server/drivers/agents-catalog.ts:184-205`; the message is capped at `MESSAGE_MAX` (:118); it returns at once and says to end the turn (:186) | `src/agents/tool-description-presets.ts:118`: the preset tells the model what a send does and not to poll | not cited in the review | — |
-| Where the answer is made | a work thread per pair, `workThreadFor`, `server/host/work-thread.ts:16` | not cited in the review | a request chain, `bot-request-chain.ts:41-57` | a child session, `gateway/session_worker_child.py:15` |
+| Where the answer is made | a work thread per pair, `workThreadFor`, `server/host/work-thread.ts:16` | not cited in the review | a send lands in the target Bot's Home Chat unless a chat is named (comment on `botRequestSendKey`, `src/main/runtime/rpc/methods/orchestration/messaging/bot-request-chain.ts:39-41`) | a child session the owner process creates for a worker's delegation (docstring, `gateway/session_worker_child.py:1-9`) |
 | Who may ask | open by default, `shared/department-reach.ts:79`; `only`/`never` lists (:45, :57-61) | `agentToAgent.send` list, `src/config/zod-schema.agent-runtime.ts:577-581`; `sessions_send` open by default, `src/plugin-sdk/session-visibility.ts:213-217`; its audit warns about that, `src/security/audit-extra.summary.ts:241-253`; `allowAgents` unset reaches only the agent itself, `subagent-target-policy.ts:36-41` | open, `src/main/bots/bot-request-policy.ts:3` | — |
-| Depth | `coordinate_bots` allows 4, `server/runtime/types.ts:392` | — | chain | `max_spawn_depth: 1`, `hermes_cli/config_defaults.py:1328` |
+| Depth | `coordinate_bots` allows 4, `server/runtime/types.ts:392` | — | each request records a `depth`: 1 from a person's turn, one past the deepest request that woke the turn (`bot-request-chain.ts:9-37`) | `max_spawn_depth` defaults to 1, `hermes_cli/config_defaults.py:1328`, `gateway/session_worker_child.py:15` |
 | Read-only answer | in the prompt only, `server/runtime/envelope.ts:129-132` | — | — | — |
-| Same question twice | returns the open one, `server/runtime/runtime.ts:243-246` | — | same, `bot-request-chain.ts:41-57` | — |
+| Same question twice | returns the open one, `server/runtime/runtime.ts:243-246` | — | a send key of the turn, the target, the kind and a digest of the text, so the same send is spotted again (`botRequestSendKey`, `bot-request-chain.ts:39-56`) | — |
 | What the owner sees | ask cards, `server/host/ask-cards.ts:137-153` | — | an owner card, `src/main/runtime/rpc/methods/orchestration/messaging/bot-request-owner-card.ts:1-3` | — |
 
 ## What Hypomnema takes, and where it departs
