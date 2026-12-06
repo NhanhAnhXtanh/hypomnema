@@ -216,12 +216,27 @@ func (s *Service) askBotTx(ctx context.Context, q *store.Queries, now int64, fro
 		return BotAsk{}, false, fmt.Errorf("writing the question: %w", err)
 	}
 
+	// The row the asking chat shows for the ask; pi is never given it.
+	rowSeq, err := q.InsertBotAskRow(ctx, store.InsertBotAskRowParams{
+		ChatID: fromChat, Text: "Asked " + asked.Name + ": " + question,
+		DisplayText: nullString("Asked " + asked.Name + ": " + question), Now: now,
+	})
+	if err != nil {
+		return BotAsk{}, false, fmt.Errorf("writing the ask's row: %w", err)
+	}
+
 	id := s.newID("ask")
 	if err := q.InsertBotAsk(ctx, store.InsertBotAskParams{
 		ID: id, FromBot: asker.ID, FromChat: fromChat, ToBot: toBot, WorkChat: work, Question: question,
 		AskedSeq: seq, ChainSeq: chain, Now: now,
 	}); err != nil {
 		return BotAsk{}, false, fmt.Errorf("keeping the ask: %w", err)
+	}
+
+	if err := q.SetBotAskRowSeq(ctx, store.SetBotAskRowSeqParams{
+		ID: id, RowSeq: sql.NullInt64{Int64: rowSeq, Valid: true},
+	}); err != nil {
+		return BotAsk{}, false, err
 	}
 
 	if err := q.TouchChat(ctx, store.TouchChatParams{ID: work, Now: now}); err != nil {

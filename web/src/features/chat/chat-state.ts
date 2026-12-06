@@ -1,5 +1,6 @@
 import type {
   ArtifactCard,
+  ChatBotAsk,
   ChatApproval,
   ChatDelta,
   ChatMessage,
@@ -159,6 +160,8 @@ export type ChatItem =
   | { kind: "artifact"; key: string; artifact: ArtifactCard }
   // An Approval the owner answered, where he answered it (issue #465).
   | { kind: "approval"; key: string; approval: ChatApproval }
+  // A Bot's question to another Bot, where it was asked, or the question in the chat that answers it (issue #2250).
+  | { kind: "bot-ask"; key: string; ask: ChatBotAsk; chat: string }
   // chat is the reply's chat, whose Bot's folder holds the files its MEDIA: lines name (issue #699); the reply
   // being written has none yet.
   | {
@@ -270,6 +273,8 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         close()
         if (m.kind === "stopped") {
           items.push({ kind: "stopped", key, message: m })
+        } else if (m.kind === "wake" && m.bot_ask) {
+          items.push({ kind: "bot-ask", key, ask: m.bot_ask, chat: m.chat_id })
         } else if (m.kind === "wake" && m.wake) {
           items.push({ kind: "wake", key, wake: m.wake, at: m.created_at })
         } else if (m.kind === "artifact" && m.artifact) {

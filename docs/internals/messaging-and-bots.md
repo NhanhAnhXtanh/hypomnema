@@ -69,6 +69,31 @@ Routines, Inbox workflows, and media/meeting pipelines.
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
   is used from the next start.
 
+## A Bot asks another Bot (`orchestration/botasks.go`, `controlplane/botasks`, issue #2250)
+
+- **The tool.** `ask_bot(bot, question)` (`agentapi/botasks.go`) returns at once; the answer comes back to the asking
+  chat as a wake-up and the asking Bot ends its turn. It is listed only to a Bot's pi in its chat with the owner (no
+  Channel, Routine run, read run or work chat) and only with the Bots on its list (`bots.peers`: empty by default,
+  NULL for every Bot; only the owner changes it).
+- **The work chat.** One per (asking chat × asked Bot), marked `chats.consult = 1` for good, never the asked Bot's main
+  chat, hidden from the sidebar and `chat_search` (`Chat.work`). The asked Bot only reads there
+  (`agenttool.ConsultAllows`, checked at listing, at call and in pi's `--consult` flags). While the ask is open the
+  owner's input is refused (`SendOwnerMessage`); Stop and compaction still work.
+- **The ask's end.** `botasks.Follower` settles a pending ask on events and once a minute, from the store: question
+  delivered, no undelivered input, no open turn, a `failed`/`stopped`/`cut` line or `last_turn_at` after the question's
+  delivery; at 60 minutes it aborts and fails the ask. `SettleBotAsk` is one guarded update of a pending row, then the
+  answer line (`<bot_answer>`, `wake_by 'bot'`) in the asking chat.
+- **What the owner sees (part 3).** Two lines are shown as the ask, joined to `bot_asks` when messages are listed
+  (`queries/chats.sql` `ListChatMessages`) and sent as `ChatMessage.bot_ask`: the **row** in the asking chat
+  (`bot_asks.row_seq`, written with the ask, `to_coordinator = 0` so pi is never given it) and the **question line**
+  in the work chat (`asked_seq`). The web draws both as `chat/bot-ask-row.tsx`: in the asking chat "Asked B: … ·
+  waiting / answered / failed" with a link that opens the work chat; in the work chat "A asks: …" with a link back.
+  The answer follows as a notice from its `display_text`. Both rows show the ask's state as it is now, so they change
+  when it settles. `hypomnema chat` prints them as `· Asked B: … [state; chat <work chat>]`, and prints
+  `display_text` for any system line that has one.
+- **Limits.** One turn per ask; one open ask per (asking chat × asked Bot), the same question returns it; 4 open asks
+  per chat; 8 per chain (the asks since the chat's last input that is not an answer).
+
 ## Linked messaging accounts and Inbox
 
 - **Owner's linked accounts (`internal/controlplane/messaging`).** `messaging` manages sessions where the owner links

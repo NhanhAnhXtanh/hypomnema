@@ -77,3 +77,13 @@ SELECT * FROM bot_asks WHERE work_chat = @work_chat ORDER BY created_at DESC, id
 
 -- name: IsConsultChat :one
 SELECT consult FROM chats WHERE id = @id;
+
+-- name: InsertBotAskRow :one
+-- The row of an ask in the asking chat (issue #2250, part 3): a line pi is never given (to_coordinator = 0) that the web
+-- shows as the ask, with its state as it is now (ListChatMessages joins bot_asks on row_seq).
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, to_coordinator, created_at)
+VALUES (@chat_id, 'system', 'wake', @text, @display_text, 0, @now)
+RETURNING seq;
+
+-- name: SetBotAskRowSeq :exec
+UPDATE bot_asks SET row_seq = @row_seq WHERE id = @id;
