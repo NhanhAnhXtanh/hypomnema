@@ -76,6 +76,10 @@ func (s *Service) QueueChatMessage(ctx context.Context, chatID string, m NewChat
 			return notFound(err, "chat", chatID)
 		}
 
+		if err := refuseWhileAsked(ctx, q, chatID); err != nil {
+			return err
+		}
+
 		files, err := keptAttachments(m.Attachments)
 		if err != nil {
 			return err

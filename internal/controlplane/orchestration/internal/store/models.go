@@ -250,6 +250,22 @@ type Bot struct {
 	Peers                sql.NullString
 }
 
+type BotAsk struct {
+	ID        string
+	FromBot   string
+	FromChat  string
+	ToBot     string
+	WorkChat  string
+	Question  string
+	AskedSeq  int64
+	ChainSeq  int64
+	Answer    string
+	AnswerSeq sql.NullInt64
+	State     string
+	CreatedAt int64
+	SettledAt sql.NullInt64
+}
+
 type BotLookAround struct {
 	BotID         string
 	Enabled       int64
@@ -363,6 +379,7 @@ type Chat struct {
 	TurnAttempts   int64
 	TurnCutAt      sql.NullInt64
 	LastTurnAt     sql.NullInt64
+	Consult        int64
 }
 
 type ChatBackgroundCommand struct {

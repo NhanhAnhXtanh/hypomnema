@@ -5454,6 +5454,9 @@ type Chat struct {
 	Title     string    `json:"title"`
 	UpdatedAt time.Time `json:"updated_at"`
 
+	// Work A work chat (issue #2250): the chat a Bot answers another Bot's question in. It is never its Bot's main chat, the sidebar does not list it and a chat search leaves it out; the owner opens it from the asking chat or the Bot's page.
+	Work bool `json:"work"`
+
 	// Working The coordinator is working on a turn of this chat.
 	Working bool `json:"working"`
 }

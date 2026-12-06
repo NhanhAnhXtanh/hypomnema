@@ -1,11 +1,12 @@
 -- name: ListOwnerChatsOfBot :many
 -- A Bot's chats with the owner that its search and its recall read (issue #805): every chat of the Bot but a
--- Routine's and a Lark chat, by the marks GetChatMarks reads and by the same rules; with whether it is the Bot's
+-- Routine's, a Lark chat and a work chat that answers another Bot (issue #2250), by the marks GetChatMarks reads and by the same rules; with whether it is the Bot's
 -- main chat. An Inbox item's own chat is one of them.
 SELECT c.id, c.title,
        CAST(coalesce((SELECT b.main_chat FROM bots b WHERE b.id = c.bot_id), '') = c.id AS INTEGER) AS main
 FROM chats c
 WHERE c.bot_id = @bot
+  AND c.consult = 0
   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
   AND NOT EXISTS (
         SELECT 1 FROM chat_messages m
