@@ -17,6 +17,7 @@ const chat = (id: string, title: string, bot: string, m: object = {}) => ({
   coordinator: true,
   routine: false,
   channel: false,
+  work: false,
   created_at: ago(600),
   updated_at: ago(60),
   ...m,
