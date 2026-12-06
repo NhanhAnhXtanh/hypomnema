@@ -417,6 +417,11 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 			return err
 		}
 
+		// It leaves every list that names it, as removeBotRow does (issue #2250).
+		if err := q.PruneBotPeer(ctx, row.ID); err != nil {
+			return fmt.Errorf("removing bot %s from the bots others may ask: %w", row.ID, err)
+		}
+
 		return deleteBotRow(ctx, q, row)
 	}
 
@@ -459,6 +464,21 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 
 		current := botFromRow(row)
 		had = &current
+	}
+
+	// A Bot put back lists only the Bots that still exist (issue #2250).
+	if r.Action == actionRemoved && !b.Peers.Every {
+		kept := []string{}
+
+		for _, id := range b.Peers.Names {
+			if _, err := q.GetBot(ctx, id); err == nil {
+				kept = append(kept, id)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+
+		b.Peers.Names = kept
 	}
 
 	if err := restoreBot(ctx, q, now, b, r.Action == actionRemoved); err != nil {

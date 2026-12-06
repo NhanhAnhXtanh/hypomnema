@@ -59,7 +59,7 @@ func memoryEntries(b openapi.Bot) []string {
 	return strings.Split(b.Memory, "\n")
 }
 
-func printBot(e *env, b *openapi.Bot) {
+func printBot(ctx context.Context, e *env, b *openapi.Bot) {
 	e.printf("%s\t%s\t%s\tmemory %d/%d\n", b.Id, botLabel(*b), botModel(*b), utf8.RuneCountInString(b.Memory),
 		b.MemoryLimit)
 	if len(b.Fallbacks) > 0 {
@@ -85,7 +85,7 @@ func printBot(e *env, b *openapi.Bot) {
 
 	e.printf("connections: %s\n", allowLine(b.Connections, "every one switched on for chats"))
 	e.printf("workers: %s\n", allowLine(b.Workers, "every profile"))
-	e.printf("bots: %s\n", allowLine(b.Bots, "every other bot"))
+	e.printf("bots: %s\n", allowLine(namedPeers(b.Bots, botNames(ctx, e)), "every other bot"))
 
 	for _, use := range slices.Sorted(maps.Keys(b.Scopes)) {
 		if repos := val(b.Scopes[use].Repositories); len(repos) > 0 {
@@ -228,6 +228,16 @@ func botNames(ctx context.Context, e *env) map[string]string {
 	return names
 }
 
+// namedPeers is the list of Bots with each id as its Bot's name (issue #2250).
+func namedPeers(l openapi.AllowList, names map[string]string) openapi.AllowList {
+	out := openapi.AllowList{Limited: l.Limited, Names: make([]string, len(l.Names))}
+	for i, id := range l.Names {
+		out.Names[i] = nameOf(names, id)
+	}
+
+	return out
+}
+
 // peerLines names the Bots a Bot may ask, each with its department, and no more: nothing that the Bot was not given
 // (issue #2250). Empty when it may ask none, or when the Bots cannot be read.
 func peerLines(ctx context.Context, e *env, b openapi.Bot) []string {
@@ -320,7 +330,7 @@ func botsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.print(fs, b, func() {
-		printBot(e, b)
+		printBot(ctx, e, b)
 
 		// Its Look around (issue #1811), when the control plane can say it.
 		if resp, err := e.api.GetBotLookAroundWithResponse(ctx, b.Id); err == nil && resp.JSON200 != nil {
@@ -600,7 +610,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.print(fs, saved, func() {
-		printBot(e, saved)
+		printBot(ctx, e, saved)
 
 		if looked {
 			e.printf("%s\n", lookAroundLine(look))
@@ -1240,7 +1250,7 @@ func botsRestore(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return apiError("restoring bot "+ref, resp.StatusCode(), resp.JSONDefault)
 	}
 
-	return e.print(fs, resp.JSON200, func() { printBot(e, resp.JSON200) })
+	return e.print(fs, resp.JSON200, func() { printBot(ctx, e, resp.JSON200) })
 }
 
 func botsCommands() []command {

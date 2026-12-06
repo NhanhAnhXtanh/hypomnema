@@ -367,7 +367,7 @@ func TestABotsPeersAreSetFromTheCLI(t *testing.T) {
 
 	out, err = w.cmd(t, "bots", "set", "vmap", "--effort", "high")
 	require.NoError(t, err)
-	assert.Contains(t, out, "bots: "+other.Id+"\n", "a flag left out keeps the list")
+	assert.Contains(t, out, "bots: reader\n", "a flag left out keeps the list, by name")
 
 	out, err = w.cmd(t, "bots", "set", "vmap", "--all-bots")
 	require.NoError(t, err)

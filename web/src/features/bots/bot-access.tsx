@@ -491,7 +491,7 @@ export function BotAccess({ bot }: { bot: Bot }) {
         empty="There is no other Bot."
         pending={saving}
         onChange={(bots) =>
-          save({ bots }, bots.limited ? `Bots ${bot.name} may ask saved` : `${bot.name} may ask every Bot`)
+          save({ bots }, bots.limited ? `Bots that ${bot.name} may ask saved` : `${bot.name} may ask every Bot`)
         }
       />
       <GuaranteedWorkersCard
