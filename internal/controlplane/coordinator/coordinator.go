@@ -527,8 +527,27 @@ func (s *Supervisor) nextTurn(ctx context.Context, chatID string) ([]orchestrati
 	}
 
 	msgs, err = s.svc.Undelivered(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
 
-	return ownerOnly(msgs), err
+	if owner = ownerOnly(msgs); len(owner) > 0 {
+		return owner, nil
+	}
+
+	// The store kept the queue: a work chat's ask is open and the owner may not write there yet (issue #2250). The
+	// control plane's lines, the question among them, must not wait behind it.
+	if rest, err := s.svc.ChatQueue(ctx, chatID); err != nil || len(rest) == 0 {
+		return nil, err
+	}
+
+	for _, m := range msgs {
+		if m.Role != orchestration.ChatOwner {
+			lines = append(lines, m)
+		}
+	}
+
+	return lines, nil
 }
 
 // ownerOnly keeps the owner messages: what is sent while pi works.

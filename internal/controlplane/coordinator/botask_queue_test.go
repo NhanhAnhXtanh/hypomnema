@@ -46,7 +46,8 @@ func TestAQueuedOwnerMessageDoesNotHoldBackAQuestion(t *testing.T) {
 	require.NoError(t, err)
 
 	clock.set(start.Add(2 * time.Second))
-	queued2, err := svc.QueueChatMessage(ctx, work, orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: "and also"})
+	queued2, err := svc.QueueChatMessage(ctx, work,
+		orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: "and also"})
 	require.NoError(t, err)
 	require.NotNil(t, queued2)
 
