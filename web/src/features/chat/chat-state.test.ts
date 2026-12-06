@@ -372,3 +372,37 @@ describe("history read in pages", () => {
     expect(chatItems(view).map((i) => i.kind)).toEqual(["owner", "reply"])
   })
 })
+
+// Scenario (issue #2250): a Bot's question shows as a row of the asking chat. The row's seq is behind the cursor when
+// the ask settles, so the stream sends the line again with the state it has now and it takes the place of the one
+// kept.
+describe("a Bot's question row", () => {
+  const asked = (state: "pending" | "answered"): ChatMessage => ({
+    seq: 40,
+    chat_id: "cht_1",
+    role: "system",
+    kind: "wake",
+    text: "Asked Finance: How many?",
+    bot_ask: {
+      id: "ask_1",
+      from_bot: "a",
+      from_chat: "cht_1",
+      to_bot: "b",
+      work_chat: "cht_w",
+      state,
+      question: "How many?",
+    },
+    created_at: "2026-12-06T10:00:00Z",
+  })
+
+  test("is replaced by the same line sent again with its new state", () => {
+    const view = run(
+      { type: "message", message: asked("pending") },
+      { type: "message", message: asked("answered") },
+    )
+    const rows = chatItems(view).filter((i) => i.kind === "bot-ask")
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.kind === "bot-ask" && rows[0].ask.state).toBe("answered")
+  })
+})

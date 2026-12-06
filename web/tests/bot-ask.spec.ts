@@ -213,3 +213,73 @@ test("a Bot's asks show in the asking chat and open their work chat", async ({ p
   await question.getByRole("link", { name: "Back to Analyst's chat" }).click()
   await expect(page).toHaveURL(/\/chats\/cht_analyst$/)
 })
+
+// Scenario: the owner has the asking chat open while the asked Bot answers. The stream sends the row again with its
+// new state, so the row that said waiting says answered, with the answer after it, without a reload.
+test("a waiting ask turns to answered in the open chat", async ({ page }) => {
+  let settled = false
+  const row = (state: "pending" | "answered") => ({
+    ...analystLines[5],
+    bot_ask: askCard({ ...asks[2]!, state }, "cht_work_3"),
+  })
+  const frame = (m: object, id?: number) =>
+    `${id === undefined ? "" : `id: ${id}\n`}event: message\ndata: ${JSON.stringify(m)}\n\n`
+
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
+
+    if (path === "/chats/cht_analyst/stream") {
+      const body = settled
+        ? frame(row("answered")) +
+          frame(
+            {
+              seq: 7,
+              chat_id: "cht_analyst",
+              role: "system",
+              kind: "wake",
+              text: "<bot_answer>",
+              display_text: "Finance answered: 31 invoices",
+              created_at: ago(5),
+            },
+            7,
+          )
+        : frame(analystLines[0]!, 1) + frame(row("pending"), 6)
+
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body })
+    }
+    if (path === "/chats/cht_analyst/messages")
+      return json({ data: [], next_after: 0, has_more: false })
+    if (path === "/chats/cht_analyst")
+      return json(chat("cht_analyst", "analyst", "Monthly summary"))
+    switch (path) {
+      case "/me":
+        return json({ id: "usr_1", name: "admin", kind: "owner" })
+      case "/push/subscriptions":
+        return json({ public_key: "BKey", data: [] })
+      case "/chats":
+        return json({ data: [chat("cht_analyst", "analyst", "Monthly summary")] })
+      case "/bots":
+        return json({ data: [bot("analyst", 0), bot("finance", 1)] })
+      case "/events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
+      case "/tasks":
+        return json({ data: [], runs: [], after: 0 })
+      default:
+        return json({ data: [] })
+    }
+  })
+
+  await page.goto("/chats/cht_analyst")
+  await expect(page.getByRole("note", { name: "Asked Finance: waiting" })).toBeVisible()
+  await shot(page, "bot-ask-waiting-live")
+
+  settled = true
+  await expect(page.getByRole("note", { name: "Asked Finance: answered" })).toBeVisible({
+    timeout: 20_000,
+  })
+  await expect(page.getByRole("note", { name: "Asked Finance: waiting" })).toHaveCount(0)
+  await expect(page.getByText("31 invoices")).toBeVisible()
+  await shot(page, "bot-ask-answered-live")
+})

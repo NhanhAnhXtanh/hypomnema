@@ -1,0 +1,109 @@
+package clientapi
+
+import (
+	"bufio"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+)
+
+// Scenario (issue #2250): the owner has the asking chat and the work chat open while the asked Bot answers. Each
+// stream sends again the line that shows the ask, without an id since its seq is behind the cursor, with the state
+// it has now, so a row that said "pending" says "answered" without a reload.
+func TestAChatsStreamSendsABotAsksLineAgainWhenItSettles(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	asker, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "Asker", Peers: orchestration.PeerList{Every: true}})
+	require.NoError(t, err)
+	asked, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "Asked"})
+	require.NoError(t, err)
+	chat, err := w.svc.CreateChat(ctx, asker.ID, "")
+	require.NoError(t, err)
+
+	ask, _, err := w.svc.AskBot(ctx, chat.ID, asked.ID, "What is the revenue?")
+	require.NoError(t, err)
+
+	secret := bearerOf(t, w, "stream")
+
+	// follow reads the chat's stream from its end and returns the frames of messages that carry the ask.
+	follow := func(chatID string, cursor int64) <-chan openapi.ChatBotAsk {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.url+BasePath+"/chats/"+chatID+"/stream", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Last-Event-ID", strconv.FormatInt(cursor, 10))
+
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+
+		out := make(chan openapi.ChatBotAsk, 10)
+
+		go func() {
+			defer close(out)
+
+			sc := bufio.NewScanner(resp.Body)
+			for sc.Scan() {
+				data, ok := strings.CutPrefix(sc.Text(), "data: ")
+				if !ok {
+					continue
+				}
+
+				var m openapi.ChatMessage
+				if json.Unmarshal([]byte(data), &m) == nil && m.BotAsk != nil {
+					out <- *m.BotAsk
+				}
+			}
+		}()
+
+		return out
+	}
+
+	last := func(chatID string) int64 {
+		msgs, err := w.svc.ListChatMessages(ctx, chatID, 0, 0)
+		require.NoError(t, err)
+
+		return msgs[len(msgs)-1].Seq
+	}
+
+	asking := follow(chat.ID, last(chat.ID))
+	working := follow(ask.WorkChat, last(ask.WorkChat))
+
+	state := func(c <-chan openapi.ChatBotAsk) openapi.ChatBotAskState {
+		t.Helper()
+
+		select {
+		case a, ok := <-c:
+			require.True(t, ok, "the stream ended")
+
+			return a.State
+		case <-time.After(5 * time.Second):
+			t.Fatal("no frame in time")
+
+			return ""
+		}
+	}
+
+	assert.Equal(t, openapi.ChatBotAskState("pending"), state(asking), "a resumed stream sends it as it is")
+	assert.Equal(t, openapi.ChatBotAskState("pending"), state(working))
+
+	_, settled, err := w.svc.SettleBotAsk(ctx, ask.ID, orchestration.AskAnswered, "42")
+	require.NoError(t, err)
+	require.True(t, settled)
+
+	assert.Equal(t, openapi.ChatBotAskState("answered"), state(asking), "the asking chat's row")
+	assert.Equal(t, openapi.ChatBotAskState("answered"), state(working), "the work chat's question line")
+
+	close(w.stop)
+}
