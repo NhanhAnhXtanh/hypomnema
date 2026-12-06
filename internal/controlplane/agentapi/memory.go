@@ -97,6 +97,16 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 		return agenttool.BrowserTool{}, false
 	}
 
+	if a.consult {
+		return agenttool.BrowserTool{
+			Name: agenttool.ToolMemory, Description: "Read your memory, the directory /memories, with view (a " +
+				"directory's files with their sizes, or a file's lines; view_range [start, end] or [start, -1]). " +
+				"This chat answers another Bot's question and only reads: every other command is refused and " +
+				"changes nothing.",
+			InputSchema: raw,
+		}, true
+	}
+
 	if a.readRun {
 		return agenttool.BrowserTool{
 			Name: agenttool.ToolMemory, Description: "Read your memory, the directory /memories, with view. In " +
@@ -167,6 +177,13 @@ func (s *Server) memoryCall(w http.ResponseWriter, r *http.Request, a agent, cal
 	var c memorystore.Command
 	if json.Unmarshal(orEmpty(call.Arguments), &c) != nil {
 		answerTool(w, "memory takes {command, path, ...} as its description says", true)
+
+		return
+	}
+
+	// A work chat only views (issue #2250), whoever's turn it is.
+	if a.consult && c.Command != memorystore.View {
+		answerTool(w, agenttool.ConsultRefusal, true)
 
 		return
 	}
