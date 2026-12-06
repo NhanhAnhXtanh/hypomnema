@@ -565,3 +565,94 @@ func TestBotPeersAreTheOwnersAndEmptyByDefault(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PeerList{}, after.Peers, "a list the removal empties stays empty, not every Bot")
 }
+
+// Scenario: review of #2251. The owner has set a Bot's list; the main Bot restores an older version of that Bot from
+// its chat. The restore works and keeps the list the owner set, as it keeps his accounts setting.
+func TestARestoreFromAChatKeepsTheBotsABotMayAsk(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	maps, err := w.s.PutBot(ctx, Bot{Name: "Maps", AgentSpec: AgentSpec{Instructions: "one"}})
+	require.NoError(t, err)
+	other, err := w.s.PutBot(ctx, Bot{Name: "Other"})
+	require.NoError(t, err)
+
+	two := maps
+	two.Instructions = "two"
+	two.Peers = PeerList{Names: []string{other.ID}}
+	_, err = w.s.PutBot(ctx, two)
+	require.NoError(t, err)
+
+	versions, err := w.s.ListBotVersions(ctx, maps.ID)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(versions), 2)
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	restored, err := w.s.RestoreBotVersionFromChat(ctx, chat.ID, maps.ID, versions[len(versions)-1].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "one", restored.Instructions)
+	assert.Equal(t, []string{other.ID}, restored.Peers.Names, "the owner's list stays")
+}
+
+// Scenario: review of #2251. Undoing the main Bot's making of a Bot removes it from every list; undoing the removal of
+// a Bot puts back its list without the Bots deleted since.
+func TestUndoingABotChangeKeepsTheListsWhole(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	x, err := w.s.PutBot(ctx, Bot{Name: "X"})
+	require.NoError(t, err)
+	y, err := w.s.PutBotFromChat(ctx, chat.ID, Bot{Name: "Y"})
+	require.NoError(t, err)
+
+	x.Peers = PeerList{Names: []string{y.ID}}
+	_, err = w.s.PutBot(ctx, x)
+	require.NoError(t, err)
+
+	changes, err := w.s.ListSetupChanges(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	_, err = w.s.UndoSetupChange(ctx, changes[0].ID)
+	require.NoError(t, err)
+
+	got, err := w.s.GetBot(ctx, x.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Peers.Names, "an undone Bot leaves every list")
+	assert.False(t, got.Peers.Every)
+
+	// The removal of a Bot with a list, then a Bot on it deleted, then the undo.
+	a, err := w.s.PutBot(ctx, Bot{Name: "A"})
+	require.NoError(t, err)
+	b, err := w.s.PutBot(ctx, Bot{Name: "B"})
+	require.NoError(t, err)
+
+	a.Peers = PeerList{Names: []string{b.ID}}
+	_, err = w.s.PutBot(ctx, a)
+	require.NoError(t, err)
+
+	require.NoError(t, w.s.DeleteBotFromChat(ctx, chat.ID, a.ID))
+	require.NoError(t, w.s.DeleteBot(ctx, b.ID))
+
+	changes, err = w.s.ListSetupChanges(ctx, chat.ID)
+	require.NoError(t, err)
+
+	for _, c := range changes {
+		if c.Action == "removed" && c.Name == a.ID && c.CanUndo {
+			_, err = w.s.UndoSetupChange(ctx, c.ID)
+			require.NoError(t, err)
+		}
+	}
+
+	back, err := w.s.GetBot(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Empty(t, back.Peers.Names, "a Bot deleted since is not put back on the list")
+}
