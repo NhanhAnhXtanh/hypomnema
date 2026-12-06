@@ -43,12 +43,12 @@ SELECT count(*) FROM bot_asks WHERE from_chat = @from_chat AND chain_seq = @chai
 
 -- name: LatestChainInput :one
 -- The seq of the latest input of a chat's pi that is not an answer to one of its asks (issue #2250): a message of the
--- owner or a person, a wake-up, a Run's event. The asks made since it are one chain; the next such input starts
+-- owner or a person, an Inbox wake-up (wake_todo), a Run's event. The asks made since it are one chain; the next such input starts
 -- another. 0 when the chat has none.
 SELECT CAST(coalesce(max(m.seq), 0) AS INTEGER) AS seq
 FROM chat_messages m
 WHERE m.chat_id = @chat_id
-  AND (m.role = 'owner' OR m.event_seq IS NOT NULL OR m.to_coordinator = 1)
+  AND (m.role = 'owner' OR m.event_seq IS NOT NULL OR m.wake_todo IS NOT NULL)
   AND m.kind <> 'continued'
   AND m.seq NOT IN (SELECT a.answer_seq FROM bot_asks a WHERE a.from_chat = @chat_id AND a.answer_seq IS NOT NULL);
 
@@ -69,7 +69,7 @@ SELECT delivered_at FROM chat_messages WHERE chat_id = @chat_id AND seq = @seq;
 
 -- name: ListLinesAfter :many
 -- The lines of a chat after a seq, oldest first (the follower reads an answer from them).
-SELECT seq, role, kind, text FROM chat_messages WHERE chat_id = @chat_id AND seq > @after ORDER BY seq LIMIT @lim;
+SELECT seq, role, kind, text, created_at FROM chat_messages WHERE chat_id = @chat_id AND seq > @after ORDER BY seq LIMIT @lim;
 
 -- name: LatestBotAskOfWorkChat :one
 -- The latest ask a work chat answered, settled or not (issue #2250): who asked, for the text of a cut.

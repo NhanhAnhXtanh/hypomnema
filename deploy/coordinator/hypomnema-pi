@@ -162,13 +162,15 @@ set -- "$@" --append-system-prompt "$prompt"
 skills="$run/skills"
 work="$dir"
 if [ -n "$consult" ]; then
-  # A work chat that answers another Bot's question (issue #2250): the read run's folder and refusals, but no
-  # codemode and no routine files: pi's only tools are the control plane's, which list the read set (agenttool.ConsultAllows).
+  # A work chat that answers another Bot's question (issue #2250): the read run's folder and refusals, with codemode,
+  # through which pi reaches the control plane's tools (its server lists them with codemode exposure, so pi does not
+  # declare them to the model), but not the Routine's files. The server lists and runs only the read set
+  # (agenttool.ConsultAllows), so codemode reaches nothing else.
   [ -r "$read_files" ] || fail "pi's read-run extension is not installed"
   mkdir -p "$run/notes"
   work="$run/notes"
   set -- "$@" --no-approve --no-extensions --no-skills --no-context-files --no-prompt-templates \
-    --extension builtin:mcp --extension "$read_files" --tools 'mcp__hypomnema__*'
+    --extension builtin:mcp --extension builtin:codemode --extension "$read_files" --tools 'codemode,mcp__hypomnema__*'
 elif [ -n "$read_run" ]; then
   [ -r "$read_files" ] || fail "pi's read-run extension is not installed"
   mkdir -p "$run/notes"

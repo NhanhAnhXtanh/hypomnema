@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
 // asks makes a Bot that may ask every other Bot, a Bot to ask, and a chat of the first with the owner.
@@ -374,4 +376,88 @@ func TestAWorkChatIsLeftOutOfSearch(t *testing.T) {
 	asking, err := s.GetChat(ctx, chat.ID)
 	require.NoError(t, err)
 	assert.False(t, asking.Routine, "an answer's line is no Routine's prompt")
+}
+
+// Scenario (review of PR #2252): a message queued in a work chat before its next ask is not moved in while the ask is
+// open, by the supervisor or by Send now; it goes in once the ask settled.
+func TestAQueuedMessageWaitsForAnOpenAsk(t *testing.T) {
+	t.Parallel()
+
+	s, _, asked, chat := asks(t)
+	ctx := t.Context()
+
+	first, _, err := s.AskBot(ctx, chat.ID, asked.ID, "One?")
+	require.NoError(t, err)
+
+	_, _, err = s.SettleBotAsk(ctx, first.ID, AskAnswered, "a")
+	require.NoError(t, err)
+
+	queued, err := s.QueueChatMessage(ctx, first.WorkChat, NewChatMessage{Role: ChatOwner, Text: "and also"})
+	require.NoError(t, err)
+
+	second, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Two?")
+	require.NoError(t, err)
+
+	n, err := s.TakeChatQueue(ctx, second.WorkChat)
+	require.NoError(t, err)
+	assert.Zero(t, n, "the queue waits")
+
+	_, err = s.SendQueuedNow(ctx, second.WorkChat, queued.ID)
+	require.ErrorIs(t, err, ErrConflict)
+
+	_, _, err = s.SettleBotAsk(ctx, second.ID, AskAnswered, "b")
+	require.NoError(t, err)
+
+	n, err = s.TakeChatQueue(ctx, second.WorkChat)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+}
+
+// Scenario (review of PR #2252): an ask that ends without an answer withdraws its question, so a pi that starts later is
+// not given a question that was failed already.
+func TestAFailedAskWithdrawsItsQuestion(t *testing.T) {
+	t.Parallel()
+
+	s, _, asked, chat := asks(t)
+	ctx := t.Context()
+
+	ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Q?")
+	require.NoError(t, err)
+
+	waiting, err := s.Undelivered(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	require.Len(t, waiting, 1)
+
+	_, _, err = s.SettleBotAsk(ctx, ask.ID, AskFailed, "no answer in 60 minutes")
+	require.NoError(t, err)
+
+	waiting, err = s.Undelivered(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.Empty(t, waiting)
+}
+
+// Scenario (review of PR #2252): the chain is reset by an owner message, an Inbox wake-up or a Run's event, not by any
+// other wake-up of the control plane.
+func TestOnlyTheOwnersInputsResetAChain(t *testing.T) {
+	t.Parallel()
+
+	s, _, asked, chat := asks(t)
+	ctx := t.Context()
+
+	for i := range MaxChainAsks {
+		ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Question "+string(rune('a'+i)))
+		require.NoError(t, err)
+
+		_, _, err = s.SettleBotAsk(ctx, ask.ID, AskAnswered, "answer")
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, s.write(ctx, func(q *store.Queries, now int64) error {
+		return q.InsertRunAdoptionNotice(ctx, store.InsertRunAdoptionNoticeParams{
+			ChatID: chat.ID, Text: "A Run was adopted.", DisplayText: nullString("A Run was adopted."), Now: now,
+		})
+	}))
+
+	_, _, err := s.AskBot(ctx, chat.ID, asked.ID, "More?")
+	require.ErrorIs(t, err, ErrConflict, "a notice of the control plane is no new input")
 }

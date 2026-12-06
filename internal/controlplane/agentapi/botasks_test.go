@@ -157,6 +157,10 @@ func TestAWorkChatListsAndRunsOnlyTheReads(t *testing.T) {
 
 	for _, tool := range w.tools(pi) {
 		assert.True(t, agenttool.ConsultAllows(tool.Name), tool.Name)
+
+		if tool.Name == "memory" {
+			assert.Contains(t, string(tool.InputSchema), `"enum":["view"]`, "the schema lists view only")
+		}
 	}
 
 	for _, refused := range []string{

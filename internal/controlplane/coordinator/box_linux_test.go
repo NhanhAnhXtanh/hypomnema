@@ -336,7 +336,8 @@ func TestReadRunLauncherMountsPrivateNotesAndNoShell(t *testing.T) {
 }
 
 // Scenario (issue #2250): a work chat that answers another Bot's question runs in the read run's private folder, with
-// no shell and no skills, and pi's only tools are the control plane's: no codemode and none of the Routine's files.
+// no shell and no skills, and pi's only tools are codemode, through which it reaches the control plane's, and the
+// control plane's: none of the Routine's files.
 func TestConsultLauncherGivesPiTheControlPlanesToolsOnly(t *testing.T) {
 	t.Parallel()
 	needBox(t)
@@ -346,9 +347,9 @@ func TestConsultLauncherGivesPiTheControlPlanesToolsOnly(t *testing.T) {
 	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"], "its prompt holds the Bot's instructions")
 	assert.Contains(t, seen["args"], "--no-approve --no-extensions --no-skills --no-context-files")
 	readRun := filepath.Join(w.root, "lib", "pi-read-run.mts")
-	assert.Contains(t, seen["args"], "--extension builtin:mcp --extension "+readRun+" --tools mcp__hypomnema__*",
-		"pi's only tools are the control plane's")
-	assert.NotContains(t, seen["args"], "codemode")
+	assert.Contains(t, seen["args"],
+		"--extension builtin:mcp --extension builtin:codemode --extension "+readRun+" --tools codemode,mcp__hypomnema__*",
+		"pi reaches the control plane's tools through codemode, which its server lists with that exposure")
 	assert.NotContains(t, seen["args"], "routine_")
 	assert.NotContains(t, seen["args"], " --skill ")
 	assert.NoFileExists(t, filepath.Join(w.home, "work", "written"))

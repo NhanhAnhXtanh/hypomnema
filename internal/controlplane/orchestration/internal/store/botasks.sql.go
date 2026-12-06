@@ -235,13 +235,13 @@ const latestChainInput = `-- name: LatestChainInput :one
 SELECT CAST(coalesce(max(m.seq), 0) AS INTEGER) AS seq
 FROM chat_messages m
 WHERE m.chat_id = ?1
-  AND (m.role = 'owner' OR m.event_seq IS NOT NULL OR m.to_coordinator = 1)
+  AND (m.role = 'owner' OR m.event_seq IS NOT NULL OR m.wake_todo IS NOT NULL)
   AND m.kind <> 'continued'
   AND m.seq NOT IN (SELECT a.answer_seq FROM bot_asks a WHERE a.from_chat = ?1 AND a.answer_seq IS NOT NULL)
 `
 
 // The seq of the latest input of a chat's pi that is not an answer to one of its asks (issue #2250): a message of the
-// owner or a person, a wake-up, a Run's event. The asks made since it are one chain; the next such input starts
+// owner or a person, an Inbox wake-up (wake_todo), a Run's event. The asks made since it are one chain; the next such input starts
 // another. 0 when the chat has none.
 func (q *Queries) LatestChainInput(ctx context.Context, chatID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, latestChainInput, chatID)
@@ -293,7 +293,7 @@ func (q *Queries) ListBotAsksOfChat(ctx context.Context, chatID string) ([]BotAs
 }
 
 const listLinesAfter = `-- name: ListLinesAfter :many
-SELECT seq, role, kind, text FROM chat_messages WHERE chat_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
+SELECT seq, role, kind, text, created_at FROM chat_messages WHERE chat_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
 `
 
 type ListLinesAfterParams struct {
@@ -303,10 +303,11 @@ type ListLinesAfterParams struct {
 }
 
 type ListLinesAfterRow struct {
-	Seq  int64
-	Role string
-	Kind string
-	Text string
+	Seq       int64
+	Role      string
+	Kind      string
+	Text      string
+	CreatedAt int64
 }
 
 // The lines of a chat after a seq, oldest first (the follower reads an answer from them).
@@ -324,6 +325,7 @@ func (q *Queries) ListLinesAfter(ctx context.Context, arg ListLinesAfterParams) 
 			&i.Role,
 			&i.Kind,
 			&i.Text,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -309,6 +309,13 @@ func settleAskTx(ctx context.Context, q *store.Queries, now int64, id string, st
 		return botAskFromRow(row), false, nil
 	}
 
+	// A question that ends the ask unanswered is withdrawn: a pi that starts later is not given it.
+	if err := q.MarkChatMessageDelivered(ctx, store.MarkChatMessageDeliveredParams{
+		ChatID: row.WorkChat, Seq: row.AskedSeq, Now: sql.NullInt64{Int64: now, Valid: true},
+	}); err != nil {
+		return BotAsk{}, false, err
+	}
+
 	to := botLabel(ctx, q, row.ToBot)
 
 	seq, err := q.InsertBotAskLine(ctx, store.InsertBotAskLineParams{
@@ -414,10 +421,11 @@ func (s *Service) PendingBotAsks(ctx context.Context) ([]BotAsk, error) {
 
 // BotAskLine is a line of a work chat after a question.
 type BotAskLine struct {
-	Seq  int64
-	Role ChatRole
-	Kind ChatKind
-	Text string
+	Seq       int64
+	Role      ChatRole
+	Kind      ChatKind
+	Text      string
+	CreatedAt time.Time
 }
 
 // BotAskProgress is what the store says about the answer to an open ask, for the follower to decide on.
@@ -462,6 +470,12 @@ func (s *Service) BotAskProgress(ctx context.Context, ask BotAsk) (BotAskProgres
 
 	after := ask.AskedSeq
 
+	// Only the lines written once pi had the question belong to the turn that answers it: a stop or a reply of an
+	// earlier turn, written after the question's line while it waited or was sent again, is not its end.
+	if out.Delivered == nil {
+		return out, nil
+	}
+
 	for {
 		rows, err := q.ListLinesAfter(ctx, store.ListLinesAfterParams{ChatID: ask.WorkChat, After: after, Lim: ChatPageMax})
 		if err != nil {
@@ -469,8 +483,13 @@ func (s *Service) BotAskProgress(ctx context.Context, ask BotAsk) (BotAskProgres
 		}
 
 		for _, r := range rows {
-			out.Lines = append(out.Lines, BotAskLine{Seq: r.Seq, Role: ChatRole(r.Role), Kind: ChatKind(r.Kind), Text: r.Text})
 			after = r.Seq
+
+			if at := millis(r.CreatedAt); !at.Before(*out.Delivered) {
+				out.Lines = append(out.Lines, BotAskLine{
+					Seq: r.Seq, Role: ChatRole(r.Role), Kind: ChatKind(r.Kind), Text: r.Text, CreatedAt: at,
+				})
+			}
 		}
 
 		if len(rows) < ChatPageMax {

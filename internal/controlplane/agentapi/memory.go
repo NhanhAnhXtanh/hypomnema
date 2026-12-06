@@ -77,6 +77,10 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 		commands = []string{memorystore.View, memorystore.Insert, memorystore.StrReplace}
 	}
 
+	if a.consult {
+		commands = []string{memorystore.View}
+	}
+
 	raw, err := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
