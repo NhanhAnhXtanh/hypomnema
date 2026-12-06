@@ -335,6 +335,26 @@ func TestReadRunLauncherMountsPrivateNotesAndNoShell(t *testing.T) {
 	assert.FileExists(t, filepath.Join(w.home, "run", "cht_mine", "notes", "written"))
 }
 
+// Scenario (issue #2250): a work chat that answers another Bot's question runs in the read run's private folder, with
+// no shell and no skills, and pi's only tools are the control plane's: no codemode and none of the Routine's files.
+func TestConsultLauncherGivesPiTheControlPlanesToolsOnly(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+	w := newBoxWorld(t, bwrapPath)
+	seen, stderr, err := w.start(t, "hyp_bot_v1_mine\n{}\n", "--consult")
+	require.NoError(t, err, stderr)
+	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"], "its prompt holds the Bot's instructions")
+	assert.Contains(t, seen["args"], "--no-approve --no-extensions --no-skills --no-context-files")
+	readRun := filepath.Join(w.root, "lib", "pi-read-run.mts")
+	assert.Contains(t, seen["args"], "--extension builtin:mcp --extension "+readRun+" --tools mcp__hypomnema__*",
+		"pi's only tools are the control plane's")
+	assert.NotContains(t, seen["args"], "codemode")
+	assert.NotContains(t, seen["args"], "routine_")
+	assert.NotContains(t, seen["args"], " --skill ")
+	assert.NoFileExists(t, filepath.Join(w.home, "work", "written"))
+	assert.FileExists(t, filepath.Join(w.home, "run", "cht_mine", "notes", "written"))
+}
+
 // Scenario: a Lark group's chat (issue #246) is started with --group. Its
 // prompt is asked for as a group's, and its pi runs in the same box with its
 // own token.

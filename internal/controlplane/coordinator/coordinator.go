@@ -835,6 +835,17 @@ func (s *Supervisor) botArgs(ctx context.Context, chatID string,
 		args = append(args, "--read-run")
 	}
 
+	// A work chat that answers another Bot's question starts pi with the control plane's read tools only (issue
+	// #2250): the launcher takes the read run's branch, without codemode and without the Routine's files.
+	consult, err := s.svc.IsConsultChat(ctx, chatID)
+	if err != nil {
+		return nil, "", none, err
+	}
+
+	if consult {
+		args = append(args, "--consult")
+	}
+
 	if m.Model != "" {
 		if m.Provider != "" {
 			args = append(args, "--provider", m.Provider)
