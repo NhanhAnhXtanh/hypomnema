@@ -16,7 +16,9 @@ import (
 // Which chats it reads is orchestration's (SearchChats, ChatAround): the chat's Bot's chats with the owner, or in a
 // Lark chat only that chat. A worker, the owner's token and a Routine's read run have none.
 
-// searchesChats says whether an agent is given chat_search: a Bot's pi, outside a Routine's run that reads only.
+// searchesChats says whether an agent is given chat_search: a Bot's pi, outside a Routine's run that reads only. A work
+// chat that answers another Bot's question keeps it (issue #2250, a read; consultList lists it by its own branch, and
+// the store leaves work chats out of what it searches).
 func searchesChats(a agent) bool { return makesRoutines(a) && !a.readRun }
 
 // chatSearchTool is chat_search as a Bot's pi is offered it.
