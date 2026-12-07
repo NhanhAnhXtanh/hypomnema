@@ -52,6 +52,8 @@ type plane struct {
 	// githubApp is what the node says at hello: it gives its workers fresh tokens of the owner's GitHub App (issue
 	// #1262).
 	githubApp bool
+	// readOnly is what the node says at hello: it keeps an offer's ReadOnly (issue #2262).
+	readOnly bool
 	// memoryLimit is what the node says at hello of its workers' memory ceiling, and cpus and memoryBytes its size
 	// (issue #1313).
 	memoryLimit *nodeproto.MemoryLimit
@@ -120,7 +122,7 @@ func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.H
 		Runtimes: runtimes,
 		System:   nodeproto.SystemInfo{OS: "linux", Arch: "arm64", CPUs: p.cpus, MemoryBytes: p.memoryBytes},
 		Claims:   claims, TempIsolation: p.tempIsolation, QuestionParts: p.questionParts, GitHubApp: p.githubApp,
-		MemoryLimit: p.memoryLimit, ManagedCLIs: p.managedCLIs,
+		MemoryLimit: p.memoryLimit, ManagedCLIs: p.managedCLIs, ReadOnly: p.readOnly,
 	})
 	require.NoError(p.t, err)
 
@@ -612,6 +614,56 @@ func TestAnOfferCarriesTheAppsTokenOnlyToANodeThatRefreshesIt(t *testing.T) {
 			assert.Equal(t, tc.trailer, offer.GitCoAuthor)
 		})
 	}
+}
+
+// Scenario (issue #2262, acceptance 4 and 5): a fork's pull request gets a read-only review. Its offer is never sent
+// to a node of an earlier release, which would run it with a shell; a node that keeps ReadOnly gets it, without the
+// Connection's token, which writes.
+func TestAReadOnlyReviewGoesOnlyToANodeThatKeepsIt(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	_, _, err := p.svc.Profiles().ApplyProfile(t.Context(), "",
+		"name: reviewer\ndescription: d\nruntime: claude\nmodel: {provider: gateway, name: claude-opus-5-5}\n")
+	require.NoError(t, err)
+
+	p.api.WithHostTokens(func(context.Context, string, string) (HostCredential, bool) {
+		return HostCredential{Token: "ghp_the_owners"}, true //nolint:gosec // a test's made-up token
+	})
+
+	old := p.connect()
+
+	require.NoError(t, p.svc.ObserveGitHubReviewHead(t.Context(), githost.Request{
+		Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/second-bite"}, Number: 9,
+	}, orchestration.ReviewHead{
+		Branch: "main", SHA: "aa11bb22cc33dd44ee55ff6677889900aabbccdd", Base: "main", Fork: true,
+		Diff: func(context.Context) (string, error) { return "diff --git a/x b/x\n", nil },
+	}))
+
+	sch, err := p.svc.Schedule(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sch.Created, 1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	for {
+		var msg nodeproto.Message
+		if err := wsjson.Read(ctx, old, &msg); err != nil {
+			break
+		}
+
+		require.NotEqual(t, nodeproto.TypeOffer, msg.Type, "a node that does not keep ReadOnly is not offered it")
+	}
+
+	p.readOnly = true
+	conn := p.connect()
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	assert.True(t, offer.ReadOnly)
+	assert.Equal(t, "reviewer", offer.Profile)
+	assert.Empty(t, offer.RepoToken, "a fork's review gets no token that writes")
 }
 
 // Scenario: the owner gave github.com a token. The offer of a Task on GitHub

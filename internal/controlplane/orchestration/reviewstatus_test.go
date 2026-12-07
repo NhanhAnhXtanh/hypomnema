@@ -672,7 +672,7 @@ func TestAQuickTaskContinuingANarrowTaskDoesNotWaiveItsReview(t *testing.T) {
 
 	branch := TaskPushBranch(narrow.ID, w.task(narrow.ID).PushBranch)
 	pr := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1}
-	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, pr, branch, statusHead))
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, pr, ReviewHead{Branch: branch, SHA: statusHead}))
 	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
 	require.Len(t, h.posted, 1)
 	assert.Equal(t, githost.StatusPending, h.posted[0].State)

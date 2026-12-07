@@ -78,6 +78,10 @@ WHERE id <> @except
 ORDER BY created_at, id
 LIMIT 1;
 
+-- name: MarkTaskReadOnly :exec
+-- A review of a fork's pull request runs none of its code (issue #2262).
+UPDATE tasks SET read_only = 1 WHERE id = @id;
+
 -- name: InsertTaskDep :exec
 INSERT INTO task_deps (task_id, depends_on) VALUES (@task_id, @depends_on);
 

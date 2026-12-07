@@ -517,7 +517,11 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			r := githost.Request{Repo: githost.Repo{Host: Host, Path: ev.Repo()}, Number: pr.Number}
 
 			if pr.State == "open" {
-				err = a.svc.ObserveGitHubReviewHead(ctx, r, pr.Head.Ref, pr.Head.SHA)
+				err = a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
+					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title,
+					Fork: pr.Fork(ev.Repo()),
+					Diff: func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
+				})
 			}
 
 			if ev.Action != "opened" {
@@ -848,32 +852,60 @@ func stateOf(link string, ci githubstore.CI) ciwait.State {
 	return ciwait.State{PullRequest: link, Head: ci.Head, State: string(ci.State), Failed: ci.Failed}
 }
 
-// runOfDispatch resolves the repository from the worker's Dispatch, as it does for the App token (issue #1262).
-func (a *App) runOfDispatch(ctx context.Context, dispatchID string) (orchestration.Run, error) {
+// runOfDispatch resolves the repository from the worker's Dispatch, as it does for the App token (issue #1262), and
+// its Task.
+func (a *App) runOfDispatch(ctx context.Context, dispatchID string) (orchestration.Run, orchestration.Task, error) {
 	d, err := a.svc.GetDispatch(ctx, dispatchID)
 	if err != nil {
-		return orchestration.Run{}, err
+		return orchestration.Run{}, orchestration.Task{}, err
 	}
 
 	task, err := a.svc.GetTask(ctx, d.TaskID)
 	if err != nil {
-		return orchestration.Run{}, err
+		return orchestration.Run{}, orchestration.Task{}, err
 	}
 
-	return a.svc.GetRun(ctx, task.RunID)
+	run, err := a.svc.GetRun(ctx, task.RunID)
+
+	return run, task, err
 }
 
 // TokenOfDispatch is a token of the App's installation on a Dispatch's repository, for its worker's gh and git, and
-// false when the App does not cover it.
+// false when the App does not cover it. A reviewer's writes nothing (ReviewPermissions, issue #2262): the control
+// plane posts its review.
 func (a *App) TokenOfDispatch(ctx context.Context, dispatchID string) (agenttool.GitHubToken, bool, error) {
-	run, err := a.runOfDispatch(ctx, dispatchID)
+	run, task, err := a.runOfDispatch(ctx, dispatchID)
 	if err != nil {
 		return agenttool.GitHubToken{}, false, err
 	}
 
-	token, ok, err := a.TokenFor(ctx, run.RepoHost, run.Repo)
+	if !orchestration.Reviewer(task.Profile) && !task.ReadOnly {
+		token, ok, err := a.TokenFor(ctx, run.RepoHost, run.Repo)
+		if err != nil || !ok {
+			return agenttool.GitHubToken{}, false, err
+		}
+
+		return agenttool.GitHubToken{Token: token.Value, ExpiresAt: token.ExpiresAt}, true, nil
+	}
+
+	if !strings.EqualFold(run.RepoHost, Host) {
+		return agenttool.GitHubToken{}, false, nil
+	}
+
+	installation, ok, err := a.store().InstallationOf(ctx, run.Repo)
 	if err != nil || !ok {
 		return agenttool.GitHubToken{}, false, err
+	}
+
+	cred, ok, err := a.credential(ctx)
+	if err != nil || !ok {
+		return agenttool.GitHubToken{}, false, err
+	}
+
+	token, err := a.tokens.OfReadOnly(ctx, cred, installation.InstallationID, installation.RepositoryID)
+	if err != nil {
+		return agenttool.GitHubToken{}, false, fmt.Errorf("making a read-only token of the GitHub App's "+
+			"installation on %s: %w", run.Repo, err)
 	}
 
 	return agenttool.GitHubToken{Token: token.Value, ExpiresAt: token.ExpiresAt}, true, nil
@@ -882,9 +914,14 @@ func (a *App) TokenOfDispatch(ctx context.Context, dispatchID string) (agenttool
 // PRCreateTokenOfDispatch uses the same repository Connection and owner identity match as App commit attribution
 // (nodeapi, issue #1312). Only the gh pr create shim asks for it (issue #1339).
 func (a *App) PRCreateTokenOfDispatch(ctx context.Context, dispatchID string) (agenttool.GitHubToken, bool, error) {
-	run, err := a.runOfDispatch(ctx, dispatchID)
+	run, task, err := a.runOfDispatch(ctx, dispatchID)
 	if err != nil {
 		return agenttool.GitHubToken{}, false, err
+	}
+
+	// A reviewer opens no pull request, and gets no token that writes (issue #2262).
+	if orchestration.Reviewer(task.Profile) || task.ReadOnly {
+		return agenttool.GitHubToken{}, false, nil
 	}
 
 	if !strings.EqualFold(run.RepoHost, Host) {

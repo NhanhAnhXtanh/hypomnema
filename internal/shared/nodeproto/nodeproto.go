@@ -409,6 +409,9 @@ type HelloRequest struct {
 	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
 	// token, as before, since an App's token ends after an hour.
 	GitHubApp bool `json:"github_app,omitempty"`
+	// ReadOnly says the node keeps an offer's ReadOnly (issue #2262). A node of an earlier release does not say it,
+	// and is never sent a read-only offer, which it would run with a shell.
+	ReadOnly bool `json:"read_only,omitempty"`
 	// ConfirmsExits says the node reports a worker's end only from an exit record that proves it, and keeps the
 	// worker until one does (N1, N2 and N3 of the joint design for issues #1546 and #1548): its exited report during a
 	// stop the control plane could not confirm then confirms that stop. A node of an earlier release does not say it,
@@ -1062,6 +1065,10 @@ type Offer struct {
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile's limits.memory (issue #1313): the
 	// node makes it the MemoryMax of the worker's scope. Zero: none of its own, only the node's WorkerSlice.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
+	// ReadOnly says the worker reviews a fork's pull request and runs none of its code (issue #2262): Claude Code
+	// gets no shell and no tool that edits, Codex its read-only sandbox, which writes nothing and reaches no
+	// network, and another runtime refuses the offer. Sent only to a node that said ReadOnly at hello.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // Skill is one skill a worker is given, at one revision; its digest names

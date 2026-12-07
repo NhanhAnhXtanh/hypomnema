@@ -1139,7 +1139,7 @@ func taskFromRow(t store.Task) Task {
 		NotBefore: optionalTime(t.NotBefore), CancelRequestedAt: optionalTime(t.CancelRequestedAt),
 		WaitingReason: waitingReason(t),
 		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, StartFrom: t.StartFrom.String,
-		PRBase: t.PrBase.String,
+		PRBase: t.PrBase.String, ReadOnly: t.ReadOnly == 1,
 	}
 }
 

@@ -156,11 +156,20 @@ type PullRequest struct {
 	Head     struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
+		// Repo is the repository the head is in: another than the base's for a fork, nil when the fork was deleted.
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
 	MergeCommitSHA string `json:"merge_commit_sha"`
+}
+
+// Fork says the pull request's head is not in the repository of the event: a fork's, or one whose fork is gone.
+func (pr PullRequest) Fork(repo string) bool {
+	return pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo)
 }
 
 // Repo is the event's repository as RepositoryName has it, "" when it names none.

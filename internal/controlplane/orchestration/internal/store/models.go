@@ -1619,6 +1619,7 @@ type Task struct {
 	PushBranch        sql.NullString
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
+	ReadOnly          int64
 }
 
 type TaskDep struct {

@@ -104,22 +104,29 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 
 	args, _ := json.Marshal([]string{"mcp", "--dir", bridge.Dir(dir)}) //nolint:errchkjson // Strings always encode.
 
-	argv := []string{
-		codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
-		"--dangerously-bypass-approvals-and-sandbox",
-		"-c", "model_provider=" + quote(providerID),
-		"-c", provider + ".name=" + quote("Hypomnema"),
-		"-c", provider + ".base_url=" + quote(strings.TrimRight(rt.URL, "/")+"/v1"),
-		"-c", provider + ".env_key=" + quote(keyVariable),
-		"-c", provider + ".wire_api=" + quote("responses"),
-		"-c", provider + ".supports_websockets=false",
+	// A fork's review runs in Codex's read-only sandbox, which writes nothing and reaches no network (issue #2262),
+	// as ClawSweeper's review runs `codex exec --sandbox read-only` (src/clawsweeper-review-core.ts).
+	sandbox := []string{"--dangerously-bypass-approvals-and-sandbox"}
+	if o.ReadOnly {
+		sandbox = []string{"--sandbox", "read-only"}
+	}
+
+	argv := []string{codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config"}
+	argv = append(argv, sandbox...)
+	argv = append(argv,
+		"-c", "model_provider="+quote(providerID),
+		"-c", provider+".name="+quote("Hypomnema"),
+		"-c", provider+".base_url="+quote(strings.TrimRight(rt.URL, "/")+"/v1"),
+		"-c", provider+".env_key="+quote(keyVariable),
+		"-c", provider+".wire_api="+quote("responses"),
+		"-c", provider+".supports_websockets=false",
 		// The gateway answers Codex's standalone search, its web.run tool, at <base URL>/alpha/search (issue #354);
 		// Codex offers the tool only to a provider that says so (codex-rs ext/web-search/src/extension.rs), as
 		// OpenClaw sets it for a provider that serves the endpoint (docs/plugins/codex-harness/runtime-behavior.md).
-		"-c", provider + ".supports_standalone_web_search=true",
-		"-c", tools + ".command=" + quote(rt.Exe),
-		"-c", tools + ".args=" + string(args),
-		"-c", tools + ".tool_timeout_sec=" + strconv.Itoa(int(toolTimeout.Seconds())),
+		"-c", provider+".supports_standalone_web_search=true",
+		"-c", tools+".command="+quote(rt.Exe),
+		"-c", tools+".args="+string(args),
+		"-c", tools+".tool_timeout_sec="+strconv.Itoa(int(toolTimeout.Seconds())),
 		// No subagents, plugins or apps: a worker starts no other agent, as a Claude Code worker has Task and Agent
 		// denied, and its tools are Hypomnema's (issue #1019), as OpenClaw's bounded turns turn them off
 		// (extensions/codex/src/app-server/bounded-turn.ts) and t3code's codex exec turns off plugins and apps.
@@ -128,7 +135,7 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 		"-c", "features.multi_agent_v2=false",
 		"-c", "features.plugins=false",
 		"-c", "features.apps=false",
-	}
+	)
 
 	// The model's window as the gateway knows it (issue #1019): for a model it does not know Codex assumes 272,000
 	// tokens (models-manager/src/model_info.rs), too large for a smaller one, which then fails before compacting.

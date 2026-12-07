@@ -105,6 +105,9 @@ type Server struct {
 	// githubApp are the nodes that said at their last hello that they give a worker a fresh token of the owner's
 	// GitHub App at each use (HelloRequest.GitHubApp, issue #1262), kept as questionParts is.
 	githubApp map[string]bool
+	// readOnly are the nodes that said at their last hello that they keep an offer's ReadOnly (HelloRequest.ReadOnly,
+	// issue #2262), kept as questionParts is.
+	readOnly map[string]bool
 	// confirmsExits are the nodes that said at their last hello that they report a worker's exit only once it is
 	// confirmed (HelloRequest.ConfirmsExits, issue #1548), kept as questionParts is.
 	confirmsExits map[string]bool
@@ -126,9 +129,9 @@ func New(svc *orchestration.Service, logger *slog.Logger) *Server {
 		worktreeDiffs: map[string]*pendingWorktreeDiff{},
 		devices:       map[string]nodeproto.DeviceState{},
 		questionParts: map[string]bool{}, githubApp: map[string]bool{}, managedCLIs: map[string]bool{},
-		confirmsExits: map[string]bool{},
-		deviceCalls:   map[string]*pendingDevice{},
-		execs:         map[string]*pendingExec{}}
+		confirmsExits: map[string]bool{}, readOnly: map[string]bool{},
+		deviceCalls: map[string]*pendingDevice{},
+		execs:       map[string]*pendingExec{}}
 }
 
 // HostCredential is what an offer is given to act on its repository's host:
@@ -502,6 +505,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	s.deviceSaid(n.ID, req.DeviceState)
 	s.partsSaid(n.ID, req.QuestionParts)
 	s.appSaid(n.ID, req.GitHubApp)
+	s.readOnlySaid(n.ID, req.ReadOnly)
 	s.exitsSaid(n.ID, req.ConfirmsExits)
 	s.cliSaid(n.ID, req.ManagedCLIs)
 	endTakes, dropTakes := s.settleTakes(r.Context(), n.ID, req)
@@ -841,6 +845,15 @@ func (c *session) push(ctx context.Context) error {
 			continue
 		}
 
+		// A node of an earlier release would run a fork's review with a shell: it waits for the node's update.
+		if o.ReadOnly && !c.srv.keepsReadOnly(c.nodeID) {
+			c.srv.logger.WarnContext(ctx, "a read-only offer waits for its node to keep it",
+				slog.String("event", "nodeapi.read_only_held"), slog.String("dispatch", o.DispatchID),
+				slog.String("node", c.nodeID))
+
+			continue
+		}
+
 		// The token is read when the offer is sent and is kept nowhere in the control plane but the vault.
 		if c.srv.hostToken != nil && o.RepoHost != "" {
 			if cred, ok := c.srv.hostToken(ctx, o.RepoHost, o.Repo); ok {
@@ -855,6 +868,12 @@ func (c *session) push(ctx context.Context) error {
 					o.GitName, o.GitEmail = cred.Identity.Name, cred.Identity.Email
 				}
 			}
+		}
+
+		// A fork's review never gets a Connection's token, which writes (issue #2262); where the App covers the
+		// repository, the node asks for the App's, read-only for a reviewer (githubapp.App.TokenOfDispatch).
+		if o.ReadOnly {
+			o.RepoToken = ""
 		}
 
 		// App offers carry identities only. A node that can refresh App tokens asks for one at each use.

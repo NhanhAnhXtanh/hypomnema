@@ -564,6 +564,23 @@ func TestWorkerRunsToSuccess(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "the spec with the token is gone once the worker runs")
 }
 
+// Scenario (issue #2262, acceptance 4): a fork's review runs none of the pull request's code. Its Claude Code worker
+// has no shell and no tool that edits, on top of what every worker is denied; it still reads with Read, Grep and
+// Glob.
+func TestAReadOnlyReviewHasNoShell(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "success")
+	r := newReporter("dsp_1")
+	d := g.dispatch("dsp_1")
+	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", true
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	assert.Contains(t, g.file("argv.txt"), "--disallowedTools AskUserQuestion,Task,Agent,WebSearch,WebFetch,"+
+		"Bash,BashOutput,KillShell,Edit,MultiEdit,Write,NotebookEdit")
+}
+
 // Scenario: the turn fails. It is a worker error with the result's text.
 func TestFailedTurnIsAWorkerError(t *testing.T) {
 	t.Parallel()

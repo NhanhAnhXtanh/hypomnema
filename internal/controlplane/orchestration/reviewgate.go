@@ -11,48 +11,95 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
+// ReviewHead is an open pull request's head as a signed pull_request delivery names it.
+type ReviewHead struct {
+	Branch string
+	SHA    string
+	// Base is the branch it merges into, Title its title.
+	Base  string
+	Title string
+	// Fork says its head is in another repository than its base: its review runs none of its code (issue #2262).
+	Fork bool
+	// Diff reads the pull request's diff, for a fork's review, which reads it instead of running anything.
+	Diff func(ctx context.Context) (string, error)
+}
+
 // ObserveGitHubReviewHead queues the merge status of an open head named by a signed pull_request delivery.
 // A Task can own the branch before its Dispatch finishes. An exemption for a quick Task requires its push
-// record, as in the follower. Only a branch and head with no worker association get "no review needed".
-func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request, branch, sha string) error {
-	head, pr := strings.ToLower(sha), requestURL(githost.GitHub, r)
-	if r.Repo.Host != githost.GitHubHost || r.Repo.Path == "" || r.Number <= 0 || branch == "" ||
+// record, as in the follower. A head with no worker association is reviewed too (issue #2262): it gets a reviewer
+// Task in a Run of its own and waits pending for its verdict, as ClawSweeper reviews every pull request on open and
+// on each push (openclaw/openclaw .github/workflows/clawsweeper-dispatch.yml).
+func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request, h ReviewHead) error {
+	head, pr := strings.ToLower(h.SHA), requestURL(githost.GitHub, r)
+	if r.Repo.Host != githost.GitHubHost || r.Repo.Path == "" || r.Number <= 0 || h.Branch == "" ||
 		!fullSHA.MatchString(head) {
 		return nil
 	}
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		taskID, quick, err := reviewTaskOfGitHubHead(ctx, q, r.Repo.Path, branch, head)
-		if err != nil {
-			return err
-		}
-		if err := q.RequeueMovedReviewStatus(ctx, store.RequeueMovedReviewStatusParams{
-			PullRequest: pr, HeadSha: head, Now: now,
-		}); err != nil {
-			return err
-		}
-
-		switch {
-		case taskID == "":
-			return q.QueueUnreviewedStatus(ctx, store.QueueUnreviewedStatusParams{
-				PullRequest: pr, HeadSha: head, Now: now,
-			})
-		case quick:
-			return q.QueueNoReviewStatus(ctx, store.QueueNoReviewStatusParams{
-				PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Now: now,
-			})
-		default:
-			return q.QueuePendingReviewStatus(ctx, store.QueuePendingReviewStatusParams{
-				PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Now: now,
-			})
-		}
-	})
+	outside, err := s.outsideReviewOf(ctx, r, pr, head, h)
 	if err != nil {
-		return fmt.Errorf("queueing the review status of %s at %s: %w", pr, short(head), err)
+		return err
+	}
+
+	queue := func(outside *outsideReview) error {
+		return s.write(ctx, func(q *store.Queries, now int64) error {
+			taskID, quick, err := reviewTaskOfGitHubHead(ctx, q, r.Repo.Path, h.Branch, head)
+			if err != nil {
+				return err
+			}
+			if err := q.RequeueMovedReviewStatus(ctx, store.RequeueMovedReviewStatusParams{
+				PullRequest: pr, HeadSha: head, Now: now,
+			}); err != nil {
+				return err
+			}
+
+			switch {
+			case taskID == "" && outside != nil:
+				if err := s.startOutsideReview(ctx, q, now, r, pr, head, h, outside); err != nil {
+					return refusedReviewError{err}
+				}
+
+				return nil
+			case taskID == "":
+				// Waits pending: nothing reviews it, and it never passes unreviewed.
+				return q.QueueUnreviewedStatus(ctx, store.QueueUnreviewedStatusParams{
+					PullRequest: pr, HeadSha: head, Now: now,
+				})
+			case quick:
+				return q.QueueNoReviewStatus(ctx, store.QueueNoReviewStatusParams{
+					PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Now: now,
+				})
+			default:
+				return q.QueuePendingReviewStatus(ctx, store.QueuePendingReviewStatusParams{
+					PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Now: now,
+				})
+			}
+		})
+	}
+
+	err = queue(outside)
+
+	var refused refusedReviewError
+	if errors.As(err, &refused) {
+		// Nothing of the review was kept; the head still waits pending (its repository is not registered, say).
+		if err = queue(nil); err == nil {
+			err = refused.err
+		}
+	}
+
+	if err != nil {
+		return fmt.Errorf("queueing the review of %s at %s: %w", pr, short(head), err)
 	}
 
 	return nil
 }
+
+// refusedReviewError is a review of a pull request no worker made that could not be created: its transaction is undone.
+type refusedReviewError struct{ err error }
+
+func (r refusedReviewError) Error() string { return r.err.Error() }
+
+func (r refusedReviewError) Unwrap() error { return r.err }
 
 func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch, head string) (string, bool, error) {
 	pusher, err := q.ReviewTaskOfPublishedHead(ctx, store.ReviewTaskOfPublishedHeadParams{

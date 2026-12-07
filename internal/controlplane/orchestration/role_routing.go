@@ -60,7 +60,8 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	}
 	chain = slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
 		return task.Profile == "reviewer" && profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor ||
-			task.Runtime.Valid && entry.Runtime != task.Runtime.String
+			task.Runtime.Valid && entry.Runtime != task.Runtime.String ||
+			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
 	})
 	if !task.Model.Valid {
 		return chain, nil
@@ -81,6 +82,10 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	}
 	return []profilestore.RoleEntry{{Runtime: runtime, Provider: provider, Model: model}}, nil
 }
+
+// readOnlyRuntime says whether a runtime's node can hold a worker to reading, as a fork's review needs (issue #2262;
+// nodeproto.Offer.ReadOnly): Claude Code without its shell and edit tools, Codex in its read-only sandbox.
+func readOnlyRuntime(runtime string) bool { return runtime == "claude" || runtime == "codex" }
 
 var routingKinds = []string{"broad", "narrow", "quick"}
 

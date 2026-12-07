@@ -261,6 +261,23 @@ func (g *rig) file(name string) string {
 	return string(raw)
 }
 
+// Scenario (issue #2262, acceptance 4): a fork's review runs in Codex's read-only sandbox, which writes nothing and
+// reaches no network, as ClawSweeper's review does; it is never given the bypass every other worker runs with.
+func TestAReadOnlyReviewRunsInCodexsReadOnlySandbox(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "success")
+	r := newReporter()
+	d := g.dispatch("")
+	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", true
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	argv := g.file("argv.txt")
+	assert.Contains(t, argv, "exec\n--json\n--skip-git-repo-check\n--ignore-user-config\n--sandbox\nread-only\n")
+	assert.NotContains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
+}
+
 // Scenario: a Codex worker's turn that succeeds. The CLI is pointed at the
 // control plane's gateway with the Dispatch's key in its environment, not on
 // its command line; it keeps its state in the Conversation's own directory;
