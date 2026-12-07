@@ -67,18 +67,22 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             </span>
           }
         >
-          <div className="ms-7.5 pb-1">
-            <Link
-              to="/chats/$chatId"
-              params={{ chatId: linkTo }}
-              aria-label={asking ? `Open the chat ${other} answers in` : `Back to ${other}'s chat`}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              {!asking && <LinkIcon aria-hidden className="size-3.25" />}
-              {asking ? "Open the answer chat" : `Back to ${other}'s chat`}
-              {asking && <LinkIcon aria-hidden className="size-3.25" />}
-            </Link>
-          </div>
+          {linkTo && (
+            <div className="ms-7.5 pb-1">
+              <Link
+                to="/chats/$chatId"
+                params={{ chatId: linkTo }}
+                aria-label={
+                  asking ? `Open the chat ${other} answers in` : `Back to ${other}'s chat`
+                }
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                {!asking && <LinkIcon aria-hidden className="size-3.25" />}
+                {asking ? "Open the answer chat" : `Back to ${other}'s chat`}
+                {asking && <LinkIcon aria-hidden className="size-3.25" />}
+              </Link>
+            </div>
+          )}
         </WorkLogRow>
       </div>
     </WorkLogBlock>

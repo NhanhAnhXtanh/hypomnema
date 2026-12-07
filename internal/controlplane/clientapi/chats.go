@@ -583,7 +583,7 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 			return nil
 		}
 
-		if !s.sendAskLines(ctx, w, chatID, after, asks) {
+		if !s.sendAskLines(ctx, w, chatID, after, display, asks) {
 			return nil
 		}
 
@@ -659,7 +659,7 @@ func (s *Server) sendRevised(ctx context.Context, w io.Writer, chatID string, af
 // sendAskLines sends again the line of each Bot's question of the chat whose state the stream has not sent (issue
 // #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still there.
 func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, after int64,
-	sent map[string]orchestration.BotAskState,
+	display orchestration.ToolDisplay, sent map[string]orchestration.BotAskState,
 ) bool {
 	msgs, err := s.svc.ListChatBotAskMessages(ctx, chatID)
 	if err != nil {
@@ -676,11 +676,16 @@ func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, a
 			continue
 		}
 
-		if !writeSSE(w, "", toChatMessage(m), "message") {
-			return false
+		sent[m.BotAsk.ID] = m.BotAsk.State
+
+		visible, ok := shownChatMessage(display, m)
+		if !ok {
+			continue
 		}
 
-		sent[m.BotAsk.ID] = m.BotAsk.State
+		if !writeSSE(w, "", toChatMessage(visible), "message") {
+			return false
+		}
 	}
 
 	return true

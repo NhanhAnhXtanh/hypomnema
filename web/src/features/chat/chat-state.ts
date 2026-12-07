@@ -83,6 +83,11 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
         }
       }
 
+      // A Bot's question sent again when its ask changed is older than the page when its chat has older history
+      // unread: it is not put at the top (issue #2250); the history brings it.
+      const top = view.messages[0]
+      if (m.bot_ask && view.earlier && top && m.seq < top.seq) return view
+
       const messages = [...view.messages, m].sort((a, b) => a.seq - b.seq)
 
       if (m.role === "coordinator") return { ...view, messages, live: {}, streamed: true }

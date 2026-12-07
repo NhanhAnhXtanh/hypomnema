@@ -25,7 +25,7 @@ SELECT * FROM bot_asks WHERE work_chat = @work_chat AND state = 'pending';
 
 -- name: WorkChatOfPair :one
 -- The work chat of an asking chat and an asked Bot: one for the pair, kept for each later ask (issue #2250).
-SELECT work_chat FROM bot_asks WHERE from_chat = @from_chat AND to_bot = @to_bot
+SELECT work_chat FROM bot_asks WHERE from_chat = @from_chat AND to_bot = @to_bot AND work_chat <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1;
 
 -- name: ListPendingBotAsks :many
@@ -88,6 +88,24 @@ RETURNING seq;
 -- name: SetBotAskRowSeq :exec
 UPDATE bot_asks SET row_seq = @row_seq WHERE id = @id;
 
--- name: SetChatLineDisplayText :exec
--- The plain words of a line of a chat (issue #2250): the row of an ask whose work chat is deleted keeps its state in them.
-UPDATE chat_messages SET display_text = @display_text WHERE chat_id = @chat_id AND seq = @seq;
+-- name: DetachBotAsksOfWorkChat :exec
+-- A deleted work chat leaves its asks, with no chat (issue #2250): the asking chat's row keeps its state.
+UPDATE bot_asks SET work_chat = '' WHERE work_chat = @work_chat;
+
+-- name: ListChatBotAskLines :many
+-- The lines of a chat that show an ask, each with the ask as it stands now (issue #2250): the rows of the asks made from
+-- the chat and the question lines of the asks it answers. The stream sends them again when an ask changes.
+SELECT sqlc.embed(chat_messages),
+       bot_asks.id         AS ask_id,
+       bot_asks.from_bot   AS ask_from_bot,
+       bot_asks.from_chat  AS ask_from_chat,
+       bot_asks.to_bot     AS ask_to_bot,
+       bot_asks.work_chat  AS ask_work_chat,
+       bot_asks.state      AS ask_state,
+       bot_asks.question   AS ask_question,
+       bot_asks.settled_at AS ask_settled_at
+FROM bot_asks
+JOIN chat_messages ON chat_messages.chat_id = @chat_id
+    AND ((bot_asks.from_chat = @chat_id AND chat_messages.seq = bot_asks.row_seq)
+      OR (bot_asks.work_chat = @chat_id AND chat_messages.seq = bot_asks.asked_seq))
+ORDER BY chat_messages.seq;

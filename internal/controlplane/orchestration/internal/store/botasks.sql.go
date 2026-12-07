@@ -54,6 +54,16 @@ func (q *Queries) CountPendingBotAsksOfChat(ctx context.Context, fromChat string
 	return count, err
 }
 
+const detachBotAsksOfWorkChat = `-- name: DetachBotAsksOfWorkChat :exec
+UPDATE bot_asks SET work_chat = '' WHERE work_chat = ?1
+`
+
+// A deleted work chat leaves its asks, with no chat (issue #2250): the asking chat's row keeps its state.
+func (q *Queries) DetachBotAsksOfWorkChat(ctx context.Context, workChat string) error {
+	_, err := q.db.ExecContext(ctx, detachBotAsksOfWorkChat, workChat)
+	return err
+}
+
 const getBotAsk = `-- name: GetBotAsk :one
 SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at, row_seq FROM bot_asks WHERE id = ?1
 `
@@ -324,6 +334,89 @@ func (q *Queries) ListBotAsksOfChat(ctx context.Context, chatID string) ([]BotAs
 	return items, nil
 }
 
+const listChatBotAskLines = `-- name: ListChatBotAskLines :many
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+       bot_asks.id         AS ask_id,
+       bot_asks.from_bot   AS ask_from_bot,
+       bot_asks.from_chat  AS ask_from_chat,
+       bot_asks.to_bot     AS ask_to_bot,
+       bot_asks.work_chat  AS ask_work_chat,
+       bot_asks.state      AS ask_state,
+       bot_asks.question   AS ask_question,
+       bot_asks.settled_at AS ask_settled_at
+FROM bot_asks
+JOIN chat_messages ON chat_messages.chat_id = ?1
+    AND ((bot_asks.from_chat = ?1 AND chat_messages.seq = bot_asks.row_seq)
+      OR (bot_asks.work_chat = ?1 AND chat_messages.seq = bot_asks.asked_seq))
+ORDER BY chat_messages.seq
+`
+
+type ListChatBotAskLinesRow struct {
+	ChatMessage  ChatMessage
+	AskID        string
+	AskFromBot   string
+	AskFromChat  string
+	AskToBot     string
+	AskWorkChat  string
+	AskState     string
+	AskQuestion  string
+	AskSettledAt sql.NullInt64
+}
+
+// The lines of a chat that show an ask, each with the ask as it stands now (issue #2250): the rows of the asks made from
+// the chat and the question lines of the asks it answers. The stream sends them again when an ask changes.
+func (q *Queries) ListChatBotAskLines(ctx context.Context, chatID string) ([]ListChatBotAskLinesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatBotAskLines, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatBotAskLinesRow{}
+	for rows.Next() {
+		var i ListChatBotAskLinesRow
+		if err := rows.Scan(
+			&i.ChatMessage.Seq,
+			&i.ChatMessage.ChatID,
+			&i.ChatMessage.Role,
+			&i.ChatMessage.Text,
+			&i.ChatMessage.Parts,
+			&i.ChatMessage.EventSeq,
+			&i.ChatMessage.DeliveredAt,
+			&i.ChatMessage.CreatedAt,
+			&i.ChatMessage.ToCoordinator,
+			&i.ChatMessage.Attachments,
+			&i.ChatMessage.ApprovalID,
+			&i.ChatMessage.SenderID,
+			&i.ChatMessage.SenderName,
+			&i.ChatMessage.ReadRun,
+			&i.ChatMessage.Recall,
+			&i.ChatMessage.WakeBy,
+			&i.ChatMessage.WakeTodo,
+			&i.ChatMessage.Via,
+			&i.ChatMessage.Kind,
+			&i.ChatMessage.DisplayText,
+			&i.AskID,
+			&i.AskFromBot,
+			&i.AskFromChat,
+			&i.AskToBot,
+			&i.AskWorkChat,
+			&i.AskState,
+			&i.AskQuestion,
+			&i.AskSettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLinesAfter = `-- name: ListLinesAfter :many
 SELECT seq, role, kind, text, created_at FROM chat_messages WHERE chat_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
 `
@@ -468,22 +561,6 @@ func (q *Queries) SetChatConsult(ctx context.Context, id string) error {
 	return err
 }
 
-const setChatLineDisplayText = `-- name: SetChatLineDisplayText :exec
-UPDATE chat_messages SET display_text = ?1 WHERE chat_id = ?2 AND seq = ?3
-`
-
-type SetChatLineDisplayTextParams struct {
-	DisplayText sql.NullString
-	ChatID      string
-	Seq         int64
-}
-
-// The plain words of a line of a chat (issue #2250): the row of an ask whose work chat is deleted keeps its state in them.
-func (q *Queries) SetChatLineDisplayText(ctx context.Context, arg SetChatLineDisplayTextParams) error {
-	_, err := q.db.ExecContext(ctx, setChatLineDisplayText, arg.DisplayText, arg.ChatID, arg.Seq)
-	return err
-}
-
 const settleBotAsk = `-- name: SettleBotAsk :execrows
 UPDATE bot_asks SET state = ?1, answer = ?2, settled_at = ?3
 WHERE id = ?4 AND state = 'pending'
@@ -511,7 +588,7 @@ func (q *Queries) SettleBotAsk(ctx context.Context, arg SettleBotAskParams) (int
 }
 
 const workChatOfPair = `-- name: WorkChatOfPair :one
-SELECT work_chat FROM bot_asks WHERE from_chat = ?1 AND to_bot = ?2
+SELECT work_chat FROM bot_asks WHERE from_chat = ?1 AND to_bot = ?2 AND work_chat <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 

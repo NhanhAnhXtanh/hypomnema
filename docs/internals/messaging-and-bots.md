@@ -88,10 +88,12 @@ Routines, Inbox workflows, and media/meeting pipelines.
   (`bot_asks.row_seq`, written with the ask, `to_coordinator = 0` so pi is never given it) and the **question line**
   in the work chat (`asked_seq`). The web draws both as `chat/bot-ask-row.tsx`: in the asking chat "Asked B: … ·
   waiting / answered / failed" with a link that opens the work chat; in the work chat "A asks: …" with a link back.
-  The answer follows as a notice from its `display_text`. Both rows show the ask's state as it is now: the chat's stream sends the line again, without an id, when the ask
-  settles (`clientapi` `sendAskLines`, as `sendRevised` does for an artifact) and the web replaces the one kept. A work
-  chat deleted takes its ask with it, so the asking chat's row keeps the state in its own words (`(failed)`). `hypomnema chat` prints them as `· Asked B: … [state; answered in chat <work chat>]` (in the work chat, `asked in chat <asking chat>`), and prints
-  `display_text` for any system line that has one.
+  The answer follows as a notice from its `display_text`. Both rows show the ask's state as it is now: the chat's
+  stream sends the line again, without an id, when the ask settles (`clientapi` `sendAskLines`, as `sendRevised` does
+  for an artifact) and the web replaces the one kept. A work chat that is deleted fails its open ask and leaves it
+  with no work chat (`work_chat` empty), so the asking chat's row stays, as failed, and its open stream is sent it;
+  the row then has no link. `hypomnema chat` prints them as `· Asked B: … [state; answered in chat <work chat>]` (in
+  the work chat, `asked in chat <asking chat>`), and prints `display_text` for any system line that has one.
 - **Limits.** One turn per ask; one open ask per (asking chat × asked Bot), the same question returns it; 4 open asks
   per chat; 8 per chain (the asks since the chat's last input that is not an answer).
 
