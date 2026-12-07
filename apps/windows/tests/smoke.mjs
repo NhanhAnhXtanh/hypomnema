@@ -20,7 +20,7 @@ function check(ok, what) {
 
 // -EncodedCommand keeps a script's quotes intact through Windows' command-line quoting.
 const powershell = (script) =>
-  execFileSync("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")])
+  execFileSync("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'; ${script}`, "utf16le").toString("base64")])
     .toString();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -132,17 +132,22 @@ check(new URL(page.url()).origin === origin, "after the return, github.com is ex
 
 // 6. Closing the window keeps the app running in the tray.
 await browser.close();
-powershell(`(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`);
+const user32 =
+  "Add-Type -Name W -Namespace U -MemberDefinition '" +
+  '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);' +
+  '[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);' +
+  '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);' +
+  '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' +
+  "'; ";
+const handle = powershell(`${user32}[U.W]::FindWindow($null, 'Hypomnema')`).trim();
+check(/^[1-9]\d*$/.test(handle), `the main window is found (${handle})`);
+// WM_CLOSE (0x10), what the title bar's close button sends.
+powershell(`${user32}[void][U.W]::SendMessage([IntPtr]${handle}, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)`);
 await sleep(3000);
 check(app.exitCode === null, "closing the window keeps the app running");
-const visible = powershell(
-  "Add-Type -Name W -Namespace U -MemberDefinition '" +
-    '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);' +
-    '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);' +
-    "'; $h = [U.W]::FindWindow($null, 'Hypomnema'); \"$h $([U.W]::IsWindowVisible($h))\"",
-);
-console.log(`main window handle and visibility: ${visible.trim()}`);
-check(/^[1-9]\d* False$/.test(visible.trim()), "the window is hidden, not closed");
+const after = powershell(`${user32}"$([U.W]::IsWindow([IntPtr]${handle})) $([U.W]::IsWindowVisible([IntPtr]${handle}))"`);
+console.log(`after close, the window exists and is visible: ${after.trim()}`);
+check(after.trim() === "True False", "the window is hidden, not destroyed");
 
 // 7. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
 await stop(app);
