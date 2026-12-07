@@ -74,6 +74,8 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// repoAccess verifies whether a git host Connection can read a repository before creating a Run (issue #2319).
+	repoAccess RepoAccess
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -142,6 +144,23 @@ type ShareVault interface {
 // cannot be read again.
 func (s *Service) WithShareVault(v ShareVault) *Service {
 	s.shareVault = v
+
+	return s
+}
+
+// RepoAccess checks whether a git host Connection can read a repository path
+// before a Run is created (issue #2319). The control plane wires connections
+// here via WithRepoAccess so orchestration never imports the vault or makes
+// network calls itself. When nil, non-github.com Connections cannot be proven
+// to hold a repository and are treated as not holding it.
+type RepoAccess interface {
+	CanReadRepo(ctx context.Context, kind githost.Kind, conn Connection, path string) (bool, error)
+}
+
+// WithRepoAccess gives the Service the git host repository access checker
+// (issue #2319), called outside the write transaction before creating a Run.
+func (s *Service) WithRepoAccess(r RepoAccess) *Service {
+	s.repoAccess = r
 
 	return s
 }
@@ -252,6 +271,16 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 
 	asked := nr
 
+	var checked *repoAccessCheck
+	if nr.Repo != "" && s.repoAccess != nil {
+		var err error
+
+		checked, err = s.probeRunRepoAccess(ctx, nr)
+		if err != nil {
+			return Run{}, fmt.Errorf("creating a run: %w", err)
+		}
+	}
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		var err error
 
@@ -282,7 +311,7 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 			}
 
 			if nr.Repo != "" {
-				resolved, registeredBase, err := s.resolveRunRepo(ctx, q, nr.Repo, nr.Uses, callerBot)
+				resolved, registeredBase, err := s.resolveRunRepo(ctx, q, nr.Repo, nr.Uses, callerBot, checked)
 				if err != nil {
 					return "", err
 				}

@@ -2,6 +2,9 @@ package controlplane
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -9,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
@@ -228,3 +232,64 @@ func TestSecretNameFitsTheVault(t *testing.T) {
 	assert.True(t, strings.HasPrefix(name, "conn-very-long-host-"))
 	assert.True(t, strings.HasSuffix(name, "-work"))
 }
+
+// Scenario (review of #2319): a GitLab Connection with a project access token
+// can read project A (HTTP 200) and gets HTTP 404 for project B. With
+// RepoAccess wired, creating a Run for bare team/project-a resolves to GitLab,
+// while creating a Run for bare team/project-b is refused before any Run or
+// Dispatch is created.
+func TestGitLabProjectAccessTokenRepoCheckOnCreateRun(t *testing.T) {
+	t.Parallel()
+
+	tokens, svc, _ := tokensWorld(t, true)
+	ctx := t.Context()
+
+	const host = "gitlab.company.example"
+
+	_, err := svc.AddGitHost(ctx, host, githost.GitLab)
+	require.NoError(t, err)
+
+	tokens.identities = &gitIdentities{
+		logger: slog.New(slog.DiscardHandler),
+		ways: &connproxy.Transports{
+			Direct: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Authorization") != "Bearer glpat-proj-a" || r.URL.Host != host {
+					return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(``))}, nil
+				}
+
+				switch r.URL.EscapedPath() {
+				case "/api/v4/projects/team%2Fproject-a":
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+				default:
+					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+				}
+			}),
+		},
+	}
+
+	require.NoError(t, tokens.Connect(ctx, host, "proj-a", "glpat-proj-a", nil))
+	svc.WithRepoAccess(tokens)
+
+	bot, err := svc.PutBot(ctx, orchestration.Bot{
+		Name:        "ProjA",
+		Connections: orchestration.AllowList{Limited: true, Names: []string{orchestration.Use(host, "proj-a")}},
+	})
+	require.NoError(t, err)
+
+	okRun, err := svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "work on project A", CreatedBy: "pi", Repo: "team/project-a", Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, host, okRun.RepoHost)
+	assert.Equal(t, "team/project-a", okRun.Repo)
+
+	_, err = svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "work on project B", CreatedBy: "pi", Repo: "team/project-b", Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid)
+	assert.Contains(t, err.Error(), host)
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

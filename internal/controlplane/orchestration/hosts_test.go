@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -272,11 +273,21 @@ func TestMigrationNamesTheHostOfRunsFromBeforeHosts(t *testing.T) {
 	assert.Empty(t, none.RepoHost)
 }
 
+type repoAccessFunc func(ctx context.Context, kind githost.Kind, conn Connection, path string) (bool, error)
+
+func (f repoAccessFunc) CanReadRepo(
+	ctx context.Context, kind githost.Kind, conn Connection, path string,
+) (bool, error) {
+	return f(ctx, kind, conn, path)
+}
+
 // Scenario: issue #2319. A Bot that reaches only a self-hosted GitLab creates a
-// Run without naming the host: it gets that GitLab host rather than github.com.
-// When more than one host fits or none does, the Run is refused naming the
-// hosts the Bot has, and no Dispatch is created for an unreachable repository.
-// A Bot that reaches github.com keeps today's behavior.
+// Run without naming the host: it gets that GitLab host rather than github.com
+// when its Connection can read the repository. When the Connection cannot read
+// the repository (e.g. a project access token on another project), when more
+// than one host fits, or when none does, the Run is refused naming the hosts
+// the Bot has, and no Dispatch is created. A Bot that reaches github.com keeps
+// today's behavior.
 func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	t.Parallel()
 
@@ -284,6 +295,16 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	ctx := t.Context()
 
 	const gitlabHost = "git-vmaps-devops.vtii.vn"
+
+	readable := map[string]bool{
+		gitlabHost + ":vmap/mobility/vmap-cdp":            true,
+		gitlabHost + ":vmap/mobility/data/vmap-cdp":       true,
+		githost.GitHubHost + ":default/kl3inIT/hypomnema": true,
+		githost.GitHubHost + ":default/mobility/vmap-cdp": true,
+	}
+	w.s.WithRepoAccess(repoAccessFunc(func(_ context.Context, _ githost.Kind, conn Connection, path string) (bool, error) {
+		return readable[Use(conn.Integration, conn.Label)+"/"+path], nil
+	}))
 
 	_, err := w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
 	require.NoError(t, err)
@@ -298,7 +319,7 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// 1. Only a GitLab Connection: bare owner/name and subgroup paths resolve to GitLab.
+	// 1. Only a GitLab Connection: bare owner/name and subgroup paths readable by it resolve to GitLab.
 	glRun, err := w.s.CreateRun(ctx, NewRun{
 		Objective: "fix cdp", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: vmapBot.ID,
 	})
@@ -311,6 +332,21 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, [2]string{gitlabHost, "mobility/data/vmap-cdp"}, [2]string{subRun.RepoHost, subRun.Repo})
+
+	// 1b. Another project on the same GitLab host that the Connection cannot read (e.g. project access token)
+	// is refused before saving any Run or creating any Dispatch.
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "unreadable project", CreatedBy: "pi", Repo: "mobility/other-project", Bot: vmapBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "unreadable explicit url", CreatedBy: "pi",
+		Repo: "https://" + gitlabHost + "/mobility/other-project", Bot: vmapBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
 
 	// 2. Unreachable explicit host is refused before any Run or Dispatch is created.
 	_, err = w.s.CreateRun(ctx, NewRun{

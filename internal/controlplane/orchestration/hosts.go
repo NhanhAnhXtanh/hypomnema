@@ -415,22 +415,151 @@ func (s *Service) resolveRepo(ctx context.Context, q *store.Queries, given strin
 	return parsed, "", nil
 }
 
+type repoAccessCheck struct {
+	allowed map[string]bool
+	errors  map[string]error
+}
+
+type repoAccessCandidate struct {
+	kind githost.Kind
+	conn Connection
+}
+
+// probeRunRepoAccess checks candidate git host Connections outside the SQLite
+// write transaction so network I/O never holds the writer lock (issue #2319).
+func (s *Service) probeRunRepoAccess(ctx context.Context, nr NewRun) (*repoAccessCheck, error) {
+	q := s.read()
+
+	targetHost, path, ok, err := probeRepoTarget(ctx, q, nr.Repo)
+	if err != nil {
+		return nil, err
+	}
+
+	if !ok {
+		return &repoAccessCheck{}, nil
+	}
+
+	var callerBot *Bot
+
+	if nr.Bot != "" {
+		if b, found, err := botIfAny(ctx, q, nr.Bot); err == nil && found {
+			callerBot = &b
+		}
+	} else if nr.ChatID != "" {
+		if chat, err := q.GetChat(ctx, nr.ChatID); err == nil && chat.BotID != "" {
+			if b, found, err := botIfAny(ctx, q, chat.BotID); err == nil && found {
+				callerBot = &b
+			}
+		}
+	}
+
+	knownHosts, conns, err := loadGitHostConnections(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	var candidates []repoAccessCandidate
+
+	for _, c := range conns {
+		kind, isGit := knownHosts[c.Integration]
+		if !isGit {
+			continue
+		}
+
+		if targetHost != "" && c.Integration != targetHost {
+			continue
+		}
+
+		use := Use(c.Integration, c.Label)
+		if callerBot != nil && !callerBot.Connections.Allows(use) {
+			continue
+		}
+
+		if c.Integration == githost.GitHubHost {
+			if strings.Count(path, "/") != 1 {
+				continue
+			}
+
+			if callerBot != nil {
+				if repos, limited := callerBot.GitHubRepos(use); limited && !slices.Contains(repos, strings.ToLower(path)) {
+					continue
+				}
+			}
+		}
+
+		candidates = append(candidates, repoAccessCandidate{kind: kind, conn: connectionFromRow(c)})
+	}
+
+	res := &repoAccessCheck{
+		allowed: make(map[string]bool, len(candidates)),
+		errors:  make(map[string]error),
+	}
+
+	for _, cand := range candidates {
+		allowed, err := s.repoAccess.CanReadRepo(ctx, cand.kind, cand.conn, path)
+		res.allowed[Use(cand.conn.Integration, cand.conn.Label)] = allowed
+		if err != nil && res.errors[cand.conn.Integration] == nil {
+			res.errors[cand.conn.Integration] = err
+		}
+	}
+
+	return res, nil
+}
+
+// probeRepoTarget extracts the host (if known) and repository path to probe for
+// given; ok is false when given is malformed or clones over SSH (no HTTPS token
+// check applies), leaving resolveRunRepo to handle it.
+func probeRepoTarget(
+	ctx context.Context, q *store.Queries, given string,
+) (targetHost, path string, ok bool, err error) {
+	switch {
+	case repoNamePattern.MatchString(given):
+		row, getErr := q.GetRepo(ctx, given)
+		if getErr == nil {
+			if row.SshUrl.Valid && row.SshUrl.String != "" {
+				return "", "", false, nil
+			}
+
+			return row.Host, row.Path, true, nil
+		}
+
+		if !errors.Is(getErr, sql.ErrNoRows) {
+			return "", "", false, fmt.Errorf("reading repository %s: %w", given, getErr)
+		}
+	case githost.HasHost(given):
+		if parsed, parseErr := githost.Parse(given); parseErr == nil {
+			return parsed.Host, parsed.Path, true, nil
+		}
+	default:
+		if p, parseErr := githost.ParseBare(given); parseErr == nil {
+			return "", p, true, nil
+		}
+	}
+
+	return "", "", false, nil
+}
+
 // resolveRunRepo turns what a new Run was given into a host, a path and any
 // registered base branch (issue #2319). Registered names and explicit URLs keep
 // their host; a bare path without a host is resolved from the Run's uses,
 // registered/owned repositories, or the Bot's git host Connections (cli/cli
 // DefaultHost + OpenMausBot connector-scopes + ConnectionFor's unique-match
-// rule: never guess when none or more than one host fits). For a Bot whose
-// Connections are limited (or scoped on github.com), a repository on a host it
-// cannot reach is refused before any Run or Dispatch is created.
+// rule: never guess when none or more than one host fits). A registered alias's
+// base branch applies only when the Run names that alias, not a bare path.
+// For a Bot whose Connections are limited (or any host with Connections when
+// access is checked), a repository that cannot be reached is refused before
+// any Run or Dispatch is created.
 func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given string, uses []string, bot *Bot,
+	checked *repoAccessCheck,
 ) (githost.Repo, string, error) {
 	if repoNamePattern.MatchString(given) {
 		row, err := q.GetRepo(ctx, given)
 		if err == nil {
 			repo := githost.Repo{Host: row.Host, Path: row.Path}
-			if err := checkBotRepoReachable(ctx, q, bot, repo); err != nil {
-				return githost.Repo{}, "", err
+			if !row.SshUrl.Valid || row.SshUrl.String == "" {
+				if err := checkBotRepoReachable(ctx, q, bot, repo, checked); err != nil {
+					return githost.Repo{}, "", err
+				}
 			}
 
 			return repo, row.Base.String, nil
@@ -452,7 +581,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 			return githost.Repo{}, "", err
 		}
 
-		if err := checkBotRepoReachable(ctx, q, bot, parsed); err != nil {
+		if err := checkBotRepoReachable(ctx, q, bot, parsed, checked); err != nil {
 			return githost.Repo{}, "", err
 		}
 
@@ -470,7 +599,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 		return githost.Repo{}, "", err
 	}
 
-	allHosts, matchingHosts := gitHostsForRepo(bot, path, knownHosts, conns)
+	allHosts, matchingHosts := gitHostsForRepo(bot, path, knownHosts, conns, checked)
 
 	// 1. Explicit git host(s) in the Run's --use.
 	if useHost, ok, err := uniqueUseGitHost(given, uses, knownHosts); err != nil {
@@ -481,7 +610,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 			return githost.Repo{}, "", fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 
-		if err := ensureBotCanReach(bot, repo, allHosts, matchingHosts, conns); err != nil {
+		if err := ensureBotCanReach(bot, repo, allHosts, matchingHosts, conns, checked); err != nil {
 			return githost.Repo{}, "", err
 		}
 
@@ -489,7 +618,8 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 	}
 
 	// 2. Registered repositories or Bot-owned repositories matching path on a reachable host.
-	regHost, regBase, ok, err := uniqueRegisteredHost(ctx, q, given, path, bot, allHosts, matchingHosts, conns)
+	// Only the host is resolved here; a registered alias's base branch applies only when naming the alias.
+	regHost, ok, err := uniqueRegisteredHost(ctx, q, given, path, bot, allHosts, matchingHosts, conns, checked)
 	if err != nil {
 		return githost.Repo{}, "", err
 	}
@@ -500,7 +630,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 			return githost.Repo{}, "", fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 
-		return repo, regBase, nil
+		return repo, "", nil
 	}
 
 	// 3. The Bot's (or system's) git host Connections that hold the repository.
@@ -514,7 +644,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 		return repo, "", nil
 	case 0:
 		if (bot != nil && bot.Connections.Limited) || len(allHosts) > 0 {
-			return githost.Repo{}, "", noMatchingHostError(given, bot, allHosts)
+			return githost.Repo{}, "", noMatchingHostError(given, bot, allHosts, checked)
 		}
 
 		// No git host Connections are configured at all and the Bot is unlimited: keep github.com default.
@@ -564,8 +694,9 @@ func loadGitHostConnections(ctx context.Context, q *store.Queries,
 // gitHostsForRepo returns (allHosts, matchingHosts) for bot and bare repository path:
 // allHosts are the distinct git hosts of Connections the bot is allowed to use;
 // matchingHosts are those whose Connection can hold path (respecting GitHub's owner/name
-// shape and any ConnectionScope.Repositories on github.com).
+// shape, any ConnectionScope.Repositories on github.com, and live RepoAccess verification).
 func gitHostsForRepo(bot *Bot, path string, known map[string]githost.Kind, conns []store.Connection,
+	checked *repoAccessCheck,
 ) (allHosts, matchingHosts []string) {
 	for _, c := range conns {
 		if _, isGit := known[c.Integration]; !isGit {
@@ -578,7 +709,7 @@ func gitHostsForRepo(bot *Bot, path string, known map[string]githost.Kind, conns
 
 		allHosts = append(allHosts, c.Integration)
 
-		if connectionHoldsRepo(c, bot, path) {
+		if connectionHoldsRepo(c, bot, path, checked) {
 			matchingHosts = append(matchingHosts, c.Integration)
 		}
 	}
@@ -592,20 +723,35 @@ func gitHostsForRepo(bot *Bot, path string, known map[string]githost.Kind, conns
 	return allHosts, matchingHosts
 }
 
-func connectionHoldsRepo(c store.Connection, bot *Bot, path string) bool {
+func connectionHoldsRepo(c store.Connection, bot *Bot, path string, checked *repoAccessCheck) bool {
+	use := Use(c.Integration, c.Label)
+
 	if c.Integration == githost.GitHubHost {
 		if strings.Count(path, "/") != 1 {
 			return false
 		}
 
 		if bot != nil {
-			if repos, limited := bot.GitHubRepos(Use(c.Integration, c.Label)); limited {
-				return slices.Contains(repos, strings.ToLower(path))
+			if repos, limited := bot.GitHubRepos(use); limited && !slices.Contains(repos, strings.ToLower(path)) {
+				return false
 			}
 		}
+
+		if checked != nil {
+			return checked.allowed[use]
+		}
+
+		return true
 	}
 
-	return true
+	// Non-github.com hosts (such as GitLab project/group access tokens) do not
+	// store their repository list in orchestration; require verified access and
+	// fail closed when it cannot be determined.
+	if checked == nil {
+		return false
+	}
+
+	return checked.allowed[use]
 }
 
 func uniqueUseGitHost(given string, uses []string, known map[string]githost.Kind) (string, bool, error) {
@@ -639,19 +785,18 @@ func uniqueUseGitHost(given string, uses []string, known map[string]githost.Kind
 
 func uniqueRegisteredHost(
 	ctx context.Context, q *store.Queries, given, path string, bot *Bot,
-	allHosts, matchingHosts []string, conns []store.Connection,
-) (host, base string, ok bool, err error) {
+	allHosts, matchingHosts []string, conns []store.Connection, checked *repoAccessCheck,
+) (host string, ok bool, err error) {
 	repos, err := q.ListRepos(ctx)
 	if err != nil {
-		return "", "", false, fmt.Errorf("listing repositories: %w", err)
+		return "", false, fmt.Errorf("listing repositories: %w", err)
 	}
 
 	botRepos, err := q.ListBotRepos(ctx)
 	if err != nil {
-		return "", "", false, fmt.Errorf("listing bot repositories: %w", err)
+		return "", false, fmt.Errorf("listing bot repositories: %w", err)
 	}
 
-	baseByHost := map[string]string{}
 	var hosts []string
 
 	for _, r := range repos {
@@ -659,14 +804,11 @@ func uniqueRegisteredHost(
 			continue
 		}
 
-		if ensureBotCanReach(bot, githost.Repo{Host: r.Host, Path: r.Path}, allHosts, matchingHosts, conns) != nil {
+		if ensureBotCanReach(bot, githost.Repo{Host: r.Host, Path: r.Path}, allHosts, matchingHosts, conns, checked) != nil {
 			continue
 		}
 
 		hosts = append(hosts, r.Host)
-		if baseByHost[r.Host] == "" && r.Base.String != "" {
-			baseByHost[r.Host] = r.Base.String
-		}
 	}
 
 	for _, r := range botRepos {
@@ -674,7 +816,7 @@ func uniqueRegisteredHost(
 			continue
 		}
 
-		if ensureBotCanReach(bot, githost.Repo{Host: r.Host, Path: r.Path}, allHosts, matchingHosts, conns) != nil {
+		if ensureBotCanReach(bot, githost.Repo{Host: r.Host, Path: r.Path}, allHosts, matchingHosts, conns, checked) != nil {
 			continue
 		}
 
@@ -686,18 +828,20 @@ func uniqueRegisteredHost(
 
 	switch len(hosts) {
 	case 0:
-		return "", "", false, nil
+		return "", false, nil
 	case 1:
-		return hosts[0], baseByHost[hosts[0]], true, nil
+		return hosts[0], true, nil
 	default:
-		return "", "", false, fmt.Errorf(
+		return "", false, fmt.Errorf(
 			"%w: repository %q is registered on more than one host (%s); pass its URL",
 			ErrInvalid, given, strings.Join(hosts, ", "))
 	}
 }
 
-func checkBotRepoReachable(ctx context.Context, q *store.Queries, bot *Bot, repo githost.Repo) error {
-	if bot == nil {
+func checkBotRepoReachable(ctx context.Context, q *store.Queries, bot *Bot, repo githost.Repo,
+	checked *repoAccessCheck,
+) error {
+	if bot == nil && checked == nil {
 		return nil
 	}
 
@@ -706,28 +850,34 @@ func checkBotRepoReachable(ctx context.Context, q *store.Queries, bot *Bot, repo
 		return err
 	}
 
-	allHosts, matchingHosts := gitHostsForRepo(bot, repo.Path, knownHosts, conns)
+	allHosts, matchingHosts := gitHostsForRepo(bot, repo.Path, knownHosts, conns, checked)
 
-	return ensureBotCanReach(bot, repo, allHosts, matchingHosts, conns)
+	return ensureBotCanReach(bot, repo, allHosts, matchingHosts, conns, checked)
 }
 
-func ensureBotCanReach(bot *Bot, repo githost.Repo, allHosts, matchingHosts []string, conns []store.Connection) error {
-	if bot == nil {
-		return nil
-	}
-
-	if bot.Connections.Limited {
+func ensureBotCanReach(bot *Bot, repo githost.Repo, allHosts, matchingHosts []string, conns []store.Connection,
+	checked *repoAccessCheck,
+) error {
+	if bot != nil && bot.Connections.Limited {
 		if slices.Contains(matchingHosts, repo.Host) {
 			return nil
 		}
 
-		return fmt.Errorf("%w: bot %s cannot reach %s (hosts: %s)", ErrInvalid, bot.Name, repo, formatHosts(allHosts))
+		return fmt.Errorf("%w: bot %s cannot reach %s (hosts: %s)%s",
+			ErrInvalid, bot.Name, repo, formatHosts(allHosts), repoCheckReason(checked, repo.Host))
 	}
 
-	// An unlimited Bot whose github.com Connection(s) are all scoped to specific repositories cannot reach others.
-	if repo.Host == githost.GitHubHost && hasConnectionOnHost(conns, githost.GitHubHost) &&
-		!slices.Contains(matchingHosts, githost.GitHubHost) {
-		return fmt.Errorf("%w: bot %s cannot reach %s (hosts: %s)", ErrInvalid, bot.Name, repo, formatHosts(allHosts))
+	// When the host has Connection(s), require at least one allowed Connection to hold repo
+	// (respecting GitHub scopes and live RepoAccess verification).
+	if (bot != nil || checked != nil) && hasConnectionOnHost(conns, repo.Host) &&
+		!slices.Contains(matchingHosts, repo.Host) {
+		if bot != nil {
+			return fmt.Errorf("%w: bot %s cannot reach %s (hosts: %s)%s",
+				ErrInvalid, bot.Name, repo, formatHosts(allHosts), repoCheckReason(checked, repo.Host))
+		}
+
+		return fmt.Errorf("%w: no connection on %s can read %s (hosts: %s)%s",
+			ErrInvalid, repo.Host, repo, formatHosts(allHosts), repoCheckReason(checked, repo.Host))
 	}
 
 	return nil
@@ -743,17 +893,42 @@ func hasConnectionOnHost(conns []store.Connection, host string) bool {
 	return false
 }
 
-func noMatchingHostError(given string, bot *Bot, allHosts []string) error {
+func noMatchingHostError(given string, bot *Bot, allHosts []string, checked *repoAccessCheck) error {
 	hosts := formatHosts(allHosts)
+	reason := repoCheckReason(checked, "")
+
 	if bot != nil {
 		return fmt.Errorf(
-			"%w: repository %q has no host and no git host connection of bot %s holds it (hosts: %s); pass its URL or grant a git host connection",
-			ErrInvalid, given, bot.Name, hosts)
+			"%w: repository %q has no host and no git host connection of bot %s holds it (hosts: %s)%s; pass its URL or grant a git host connection",
+			ErrInvalid, given, bot.Name, hosts, reason)
 	}
 
 	return fmt.Errorf(
-		"%w: repository %q has no host and no connected git host holds it (hosts: %s); pass its URL",
-		ErrInvalid, given, hosts)
+		"%w: repository %q has no host and no connected git host holds it (hosts: %s)%s; pass its URL",
+		ErrInvalid, given, hosts, reason)
+}
+
+func repoCheckReason(checked *repoAccessCheck, host string) string {
+	if checked == nil || len(checked.errors) == 0 {
+		return ""
+	}
+
+	if host != "" {
+		if err := checked.errors[host]; err != nil {
+			return fmt.Sprintf(" (access check failed: %v)", err)
+		}
+
+		return ""
+	}
+
+	hosts := make([]string, 0, len(checked.errors))
+	for h := range checked.errors {
+		hosts = append(hosts, h)
+	}
+
+	slices.Sort(hosts)
+
+	return fmt.Sprintf(" (access check failed on %s: %v)", hosts[0], checked.errors[hosts[0]])
 }
 
 func formatHosts(hosts []string) string {
