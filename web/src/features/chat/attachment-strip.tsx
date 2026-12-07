@@ -1,6 +1,5 @@
-import { QueryClientContext } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { useContext, useState } from "react"
+import { useState } from "react"
 
 import {
   Attachment,
@@ -13,13 +12,6 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from "@/components/ui/attachment"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { imageType, useImage } from "@/features/files/files-state"
 import { KindIcon } from "@/features/preview/kind-icon"
@@ -31,6 +23,7 @@ import {
   type Attachment as DraftAttachment,
   type Attachments,
 } from "./attachments"
+import { ExpandedImageDialog } from "./expanded-image-dialog"
 
 // The files of the message being written, as chips above the box: t3code's ComposerAttachmentStrip.tsx (MIT,
 // Copyright (c) 2026 T3 Tools Inc., https://github.com/pingdotgg/t3code) for the name with its size, or its upload's
@@ -39,7 +32,6 @@ import {
 // when pressed.
 
 export function AttachmentStrip({ attachments }: { attachments: Attachments }) {
-  const queryClient = useContext(QueryClientContext)
   if (attachments.items.length === 0) return null
 
   return (
@@ -51,7 +43,6 @@ export function AttachmentStrip({ attachments }: { attachments: Attachments }) {
             imageType(item.name) !== undefined ||
             imageType(item.path) !== undefined
           const needsRemotePreview =
-            Boolean(queryClient) &&
             !item.preview &&
             isImage &&
             item.state === "done" &&
@@ -147,19 +138,13 @@ function AttachmentChip({
         </AttachmentActions>
       </Attachment>
       {src && (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent size="image">
-            <DialogHeader>
-              <DialogTitle>{item.name}</DialogTitle>
-              <DialogDescription>{formatSize(item.size)}</DialogDescription>
-            </DialogHeader>
-            <img
-              src={src}
-              alt={item.name}
-              className="block max-h-[calc(100dvh-8rem)] max-w-[calc(92vw-1rem)] rounded-lg object-contain"
-            />
-          </DialogContent>
-        </Dialog>
+        <ExpandedImageDialog
+          open={open}
+          onOpenChange={setOpen}
+          src={src}
+          name={item.name}
+          size={item.size}
+        />
       )}
     </>
   )

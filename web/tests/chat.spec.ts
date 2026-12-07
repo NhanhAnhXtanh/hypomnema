@@ -1311,6 +1311,51 @@ test("files attached by button and paste are sent and shown with the message", a
   await shot(page, "chat-attachment-opened")
 })
 
+// Scenario: an image pasted into the composer opens large when its chip is pressed, Escape closes the dialog, and
+// reloading restores the draft chip with its thumbnail from the Bot's folder so it still opens large; Remove
+// removes the chip without opening the dialog (issue #2259).
+test("a composer image chip opens large and a restored draft keeps its thumbnail", async ({
+  page,
+}) => {
+  const calls = await fakeServer(page, (text) => ({
+    status: 201,
+    body: message(2, { role: "owner", text }),
+  }))
+  await open(page)
+  await write(page, state(false) + kept(1, { role: "owner", text: "add a health page" }))
+
+  await pasteImage(page)
+  const chips = page.getByLabel("Files to send")
+  await expect(chips.getByText("image.png")).toBeVisible()
+  await expect(chips.getByText("Uploading", { exact: false })).toHaveCount(0)
+
+  await chips.getByRole("button", { name: "Preview image.png" }).click()
+  const dialog = page.getByRole("dialog", { name: "image.png" })
+  await expect(dialog.getByRole("img", { name: "image.png" })).toBeVisible()
+  await shot(page, "chat-composer-image-dialog")
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+
+  await page.reload()
+  await expect.poll(() => streams(page)).toBe(1)
+  await write(page, state(false) + kept(1, { role: "owner", text: "add a health page" }))
+
+  const restored = page.getByLabel("Files to send")
+  await expect(restored.getByText("image.png")).toBeVisible()
+  await expect(restored.locator('img[src^="blob:"]')).toBeVisible()
+  await expect.poll(() => calls).toContain("GET raw attachments/cht_1/image.png")
+  await shot(page, "chat-restored-draft-thumbnail")
+
+  await restored.getByRole("button", { name: "Preview image.png" }).click()
+  await expect(dialog.getByRole("img", { name: "image.png" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+
+  await restored.getByRole("button", { name: "Remove image.png" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(restored).toHaveCount(0)
+})
+
 // Scenario: the owner picks a file over 50 MiB. It is refused with the reason above the box and never uploaded.
 test("a file over 50 MiB is refused before it uploads", async ({ page }) => {
   const calls = await fakeServer(page, (text) => ({

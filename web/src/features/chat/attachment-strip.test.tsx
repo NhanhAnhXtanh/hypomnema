@@ -25,6 +25,16 @@ function makeAttachments(items: Attachment[], overrides: Partial<Attachments> = 
   }
 }
 
+function renderStrip(attachments: Attachments) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  return render(
+    <QueryClientProvider client={client}>
+      <AttachmentStrip attachments={attachments} />
+    </QueryClientProvider>,
+  )
+}
+
 describe("AttachmentStrip", () => {
   test("clicking an attached image opens the preview dialog while remove stays separate", async () => {
     const user = userEvent.setup()
@@ -41,7 +51,7 @@ describe("AttachmentStrip", () => {
       },
     ])
 
-    render(<AttachmentStrip attachments={attachments} />)
+    renderStrip(attachments)
 
     await user.click(screen.getByRole("button", { name: "Preview image.png" }))
     expect(screen.getByRole("dialog")).toBeInTheDocument()
@@ -69,7 +79,6 @@ describe("AttachmentStrip", () => {
     })
 
     try {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
       const attachments = makeAttachments([
         {
           id: "att_restored",
@@ -82,11 +91,7 @@ describe("AttachmentStrip", () => {
         },
       ])
 
-      render(
-        <QueryClientProvider client={client}>
-          <AttachmentStrip attachments={attachments} />
-        </QueryClientProvider>,
-      )
+      renderStrip(attachments)
 
       const trigger = await screen.findByRole("button", { name: "Preview draft-shot.png" })
       await user.click(trigger)
@@ -120,7 +125,7 @@ describe("AttachmentStrip", () => {
       },
     ])
 
-    render(<AttachmentStrip attachments={attachments} />)
+    renderStrip(attachments)
 
     expect(screen.queryByRole("button", { name: /Preview/ })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeInTheDocument()
