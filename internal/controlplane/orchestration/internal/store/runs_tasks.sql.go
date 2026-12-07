@@ -1063,6 +1063,22 @@ func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) 
 	return items, nil
 }
 
+const takeBackTaskFailures = `-- name: TakeBackTaskFailures :exec
+UPDATE tasks SET failure_count = max(failure_count - ?1, 0) WHERE id = ?2
+`
+
+type TakeBackTaskFailuresParams struct {
+	N  int64
+	ID string
+}
+
+// Failed starts the Task got past on another node are not its own (issue #2261). updated_at stays, as the Task's
+// status does.
+func (q *Queries) TakeBackTaskFailures(ctx context.Context, arg TakeBackTaskFailuresParams) error {
+	_, err := q.db.ExecContext(ctx, takeBackTaskFailures, arg.N, arg.ID)
+	return err
+}
+
 const tasksPushingToOfOpenRuns = `-- name: TasksPushingToOfOpenRuns :many
 SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open'

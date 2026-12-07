@@ -1170,6 +1170,7 @@ type Node struct {
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
 	BootID              string
+	UnavailableReason   sql.NullString
 }
 
 type NodeToken struct {

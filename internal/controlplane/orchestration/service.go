@@ -74,6 +74,9 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// nodeMarks tells the owner a node was marked unavailable for failed starts, or that the mark cleared (issue
+	// #2261); nil tells no one.
+	nodeMarks func(context.Context, NodeMark)
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,

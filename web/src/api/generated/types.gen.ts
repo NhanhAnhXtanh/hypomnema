@@ -729,7 +729,14 @@ export type Node = {
   tools?: Array<NodeTool>;
   machine?: NodeMachine;
   last_seen_at?: string;
+  /**
+   * When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+   */
   unavailable_at?: string;
+  /**
+   * Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+   */
+  unavailable_reason?: 'expired' | 'start_failed';
   connected: boolean;
   /**
    * The node said at its last connect that it opens a terminal when asked. Left out for a node whose version has none or whose own configuration turned it off.

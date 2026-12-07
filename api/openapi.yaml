@@ -8599,7 +8599,19 @@ components:
             node that has not said.
         machine: { $ref: "#/components/schemas/NodeMachine" }
         last_seen_at: { type: string, format: date-time }
-        unavailable_at: { type: string, format: date-time }
+        unavailable_at:
+          type: string
+          format: date-time
+          description: >-
+            When the node was marked unavailable: it takes no new work until it connects again or the owner resumes
+            it. Absent while it is not marked.
+        unavailable_reason:
+          type: string
+          enum: [expired, start_failed]
+          description: >-
+            Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of
+            Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while
+            it is not marked.
         connected: { type: boolean }
         terminal:
           type: boolean

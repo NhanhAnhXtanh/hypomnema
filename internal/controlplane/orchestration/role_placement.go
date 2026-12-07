@@ -118,7 +118,7 @@ func (p *placement) asksAlone(r resolved) bool {
 }
 
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
-	recentExpiries map[string]bool, reason string, tried *[]string,
+	avoided map[string]avoid, reason string, tried *[]string,
 ) (*DispatchSpec, resolved, string, error) {
 	if task.Runtime.Valid || task.Model.Valid || current.routingAt+1 >= len(current.routing) {
 		return nil, current, reason, nil
@@ -207,7 +207,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			}
 		} else {
 			var wait string
-			spec, wait = placeNew(p, task, backup, host.asking(backup), recentExpiries)
+			spec, wait = placeNew(p, task, backup, host.asking(backup), avoided)
 			if spec == nil {
 				reason = wait
 				*tried = append(*tried, p.unplacedLine(name, backup, wait))

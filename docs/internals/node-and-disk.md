@@ -125,7 +125,8 @@ new runner record rather than keeping the old one.
    hypomnema nodes list
    ```
 
-   Confirm `<node>` keeps its original ID and shows `connected`. If you passed `--no-start`, start the daemon first
+   Confirm `<node>` keeps its original ID and shows `connected`, not `starts failing`: the restarted daemon's hello
+   clears the mark a node gets when Tasks' starts failed on it and they started elsewhere (issue #2261). If you passed `--no-start`, start the daemon first
    (`"<nodeHome>/bin/hypomnema-node" run --home "<nodeHome>"` or your service manager) before checking `connected` and
    revoking the old token: `install` runs a one-shot connectivity check (`Check`) that briefly updates `last_seen_at`
    and makes `nodes list` report `connected` even before the daemon is running.
