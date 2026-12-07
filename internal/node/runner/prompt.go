@@ -131,6 +131,11 @@ const rules =
 	// Codex codex-rs/linux-sandbox/src/linux_run_main.rs:59-61 uses bubblewrap for security isolation, not this.
 	"- Keep temporary files and directories under $TMPDIR, private to this task and removed after it ends. " +
 	"Never use /tmp or another hard-coded temp path, even for databases, sockets or clones you start yourself.\n" +
+	// Issue #2261: guard destructive deletes against empty or root paths. From: ShellCheck SC2115;
+	// buildkite/agent cache cleaner refusing empty, `.`, `/` (internal/cache/restore.go:699-708) and
+	// protected directories including home (internal/cache/restore.go:723-731).
+	"- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty or `/`: " +
+	"write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n" +
 	// Issue #672: finish the whole task, after Anthropic's Opus 5.5 page (its text for unattended runs) and Fable
 	// 5.2 page ("Finishing work"), omp's subagent ("While work remains ... continue with another tool call", and
 	// not to end "on a plan, a promise of further work, or a question", subagent-system-prompt.md:92,98) and Hermes's
