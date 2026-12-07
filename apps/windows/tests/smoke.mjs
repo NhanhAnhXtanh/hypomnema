@@ -30,19 +30,24 @@ function launch() {
 }
 
 async function attach() {
+  let last;
   for (let i = 0; i < 120; i++) {
     try {
+      const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
       const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      console.log(`attached to ${version.Browser}`);
       for (let j = 0; j < 60; j++) {
         const page = browser.contexts().flatMap((context) => context.pages())[0];
         if (page) return { browser, page };
         await sleep(500);
       }
-    } catch {
+    } catch (error) {
+      last = error;
+      if (i % 20 === 0) console.log(`waiting for WebView2's DevTools endpoint: ${error.message}`);
       await sleep(500);
     }
   }
-  throw new Error("WebView2's DevTools endpoint did not come up");
+  throw new Error(`WebView2's DevTools endpoint did not come up: ${last?.message}`);
 }
 
 const onServer = (page) => page.waitForURL((url) => url.origin === origin, { timeout: 30_000 });
