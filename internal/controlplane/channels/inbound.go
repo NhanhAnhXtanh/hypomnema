@@ -65,6 +65,11 @@ func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, 
 	if refusal := cn.refusal(ctx, ch, m); refusal != "" {
 		cn.all.logger.InfoContext(ctx, "a message was refused", slog.String("event", "channels.refused"),
 			slog.String("channel", cn.name), slog.String("sender", m.Sender), slog.String("reason", refusal))
+
+		if cn.caps.SenderIDs {
+			refusal += fmt.Sprintf("\nYour %s user id: %s", cn.caps.Platform, m.Sender)
+		}
+
 		out.notice(cn, m.ChatID, refusal)
 
 		return nil

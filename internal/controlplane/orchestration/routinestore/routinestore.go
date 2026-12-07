@@ -81,9 +81,13 @@ const (
 // DeliverNone is what the owner gives to deliver nowhere.
 const DeliverNone = "none"
 
-// DeliverIntegrations are the Integrations a Routine delivers to: WhatsApp (issue #1890) and Zalo (its row 7), each
-// through the owner's own account.
-var DeliverIntegrations = []string{"whatsapp", "zalo"}
+// DeliverIntegrations are what a Routine delivers to: WhatsApp (issue #1890) and Zalo (its row 7), each through the
+// owner's own account, and a Zalo Channel of the Routine's Bot (DeliverZaloChannel).
+var DeliverIntegrations = []string{"whatsapp", "zalo", DeliverZaloChannel}
+
+// DeliverZaloChannel names a Zalo Channel in a destination, zalo-channel:<channel>:<chat id>: the Routine's output
+// goes from the Channel's bot, not from the owner's own Zalo (issue #2267).
+const DeliverZaloChannel = "zalo-channel"
 
 // MaxDeliveredText bounds what a run delivers, in characters: Hermes's WhatsApp limit
 // (gateway/platforms/whatsapp_common.py L57-58, MAX_MESSAGE_LENGTH 4096, "practical UX limit, not the ~65K protocol
@@ -136,7 +140,8 @@ func ParseDestination(s string) (Destination, error) {
 			return unicode.IsSpace(r) || unicode.IsControl(r) || r == ','
 		}):
 		return Destination{}, fmt.Errorf("%w: a destination is <integration>:<label>:<chat id>, such as "+
-			"whatsapp:main:120363000000000000@g.us or zalo:main:<group id>", storeerr.ErrInvalid)
+			"whatsapp:main:120363000000000000@g.us, zalo:main:<group id> or zalo-channel:<channel>:<chat id>",
+			storeerr.ErrInvalid)
 	}
 
 	return d, nil

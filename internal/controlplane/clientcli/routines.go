@@ -55,7 +55,8 @@ func routineFlags(fs *flag.FlagSet) {
 	fs.String("chat", "", "the chat the routine is made in: where its results and a failure are told")
 	fs.Bool("quiet", false, "a run's result is not told in that chat")
 	fs.Var(&listFlag{}, "deliver", "owner only: send a script routine's output by itself, without asking each "+
-		"time, instead of to its chat, to whatsapp:<label>:<chat id> or zalo:<label>:<group id>; repeat it or join "+
+		"time, instead of to its chat, to whatsapp:<label>:<chat id>, zalo:<label>:<group id> or, from a Zalo "+
+		"channel's bot, zalo-channel:<channel>:<chat id>; repeat it or join "+
 		"several with commas for a list, which replaces the one it has; none to stop (default: keep what it has)")
 	jsonFlag(fs)
 }

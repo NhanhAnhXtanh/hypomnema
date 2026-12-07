@@ -2643,6 +2643,129 @@ export type WhatsAppChannelGroupSettings = {
   always?: boolean;
 };
 
+/**
+ * A Zalo Channel as the owner set it up, and whether it is connected: a bot of the Zalo Bot Platform, never the owner's own Zalo.
+ */
+export type ZaloChannel = {
+  /**
+   * The Channel's name.
+   */
+  name: string;
+  /**
+   * The id of the Bot a chat opened through the Channel talks with.
+   */
+  bot: string;
+  /**
+   * The Zalo bot's id
+   */
+  bot_id: string;
+  mode: ZaloChannelMode;
+  /**
+   * The owner's Zalo user id, by which his messages are known; empty until he names it.
+   */
+  owner: string;
+  /**
+   * Whether the Channel takes messages.
+   */
+  enabled: boolean;
+  /**
+   * Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group never has one.
+   */
+  web_link: boolean;
+  /**
+   * Whether the bot's updates are being taken.
+   */
+  connected: boolean;
+  /**
+   * Whether updates come by a webhook at the control plane's public address; false: by polling, as the control plane has no public address.
+   */
+  webhook: boolean;
+  /**
+   * The bot the connection was opened as, when the Channel's token was changed since: the control plane must start again to use the new one.
+   */
+  connected_bot_id?: string;
+  /**
+   * Why the last attempt to connect failed.
+   */
+  last_error?: string;
+  people: Array<ZaloChannelPerson>;
+  /**
+   * The Zalo groups someone named the bot in, the most recently asked first.
+   */
+  groups: Array<ZaloChannelGroup>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ZaloChannelList = {
+  data: Array<ZaloChannel>;
+};
+
+/**
+ * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the bot. In a group that is on, the same choice applies to each member.
+ */
+export type ZaloChannelMode = 'owner' | 'allowlist' | 'everyone';
+
+export type ZaloChannelSettings = {
+  /**
+   * The owner's Zalo user id, which the bot tells him when he writes to it.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: ZaloChannelMode;
+  enabled?: boolean;
+  web_link?: boolean;
+};
+
+export type ZaloChannelPerson = {
+  /**
+   * Their Zalo user id.
+   */
+  user_id: string;
+  /**
+   * Their name as their messages gave it; empty when none was seen.
+   */
+  name: string;
+  created_at: string;
+};
+
+export type NewZaloChannelPerson = {
+  /**
+   * Their Zalo user id, which the bot tells them when they write to it.
+   */
+  who: string;
+};
+
+/**
+ * A Zalo group someone named the Channel's bot in; Zalo's Bot API lists no groups.
+ */
+export type ZaloChannelGroup = {
+  /**
+   * The group's id at Zalo.
+   */
+  chat_id: string;
+  /**
+   * The group's name; empty
+   */
+  name: string;
+  /**
+   * Whether the bot answers in the group. A group is off until the owner switches it on.
+   */
+  enabled: boolean;
+  /**
+   * When someone last asked the bot in the group; absent when nobody has.
+   */
+  asked_at?: string;
+  created_at: string;
+};
+
+export type ZaloChannelGroupSettings = {
+  enabled: boolean;
+};
+
 export type IntegrationList = {
   data: Array<Integration>;
 };
@@ -5594,7 +5717,7 @@ export type Routine = {
    */
   announce: boolean;
   /**
-   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>, or zalo-channel:<channel>:<chat id> from the bot of a Zalo Channel of the Routine's Bot (issue #2267); absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
    */
   deliver?: Array<string>;
   /**
@@ -8040,6 +8163,24 @@ export type LarkChannelSettingsWritable = {
   /**
    * Whether a reply in a direct chat ends with a link to the chat in the web client. A new Channel has it when it is the first Channel, the owner's own, unless told otherwise.
    */
+  web_link?: boolean;
+};
+
+export type ZaloChannelSettingsWritable = {
+  /**
+   * The bot's token from Zalo Bot Creator; needed for a new Channel.
+   */
+  token?: string;
+  /**
+   * The owner's Zalo user id, which the bot tells him when he writes to it.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: ZaloChannelMode;
+  enabled?: boolean;
   web_link?: boolean;
 };
 
@@ -11455,6 +11596,219 @@ export type SetWhatsAppChannelGroupResponses = {
 };
 
 export type SetWhatsAppChannelGroupResponse = SetWhatsAppChannelGroupResponses[keyof SetWhatsAppChannelGroupResponses];
+
+export type ListZaloChannelsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/channels/zalo';
+};
+
+export type ListZaloChannelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListZaloChannelsError = ListZaloChannelsErrors[keyof ListZaloChannelsErrors];
+
+export type ListZaloChannelsResponses = {
+  /**
+   * The Channels.
+   */
+  200: ZaloChannelList;
+};
+
+export type ListZaloChannelsResponse = ListZaloChannelsResponses[keyof ListZaloChannelsResponses];
+
+export type DeleteZaloChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type DeleteZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteZaloChannelError = DeleteZaloChannelErrors[keyof DeleteZaloChannelErrors];
+
+export type DeleteZaloChannelResponses = {
+  /**
+   * The Channel is forgotten.
+   */
+  204: void;
+};
+
+export type DeleteZaloChannelResponse = DeleteZaloChannelResponses[keyof DeleteZaloChannelResponses];
+
+export type GetZaloChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type GetZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetZaloChannelError = GetZaloChannelErrors[keyof GetZaloChannelErrors];
+
+export type GetZaloChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: ZaloChannel;
+};
+
+export type GetZaloChannelResponse = GetZaloChannelResponses[keyof GetZaloChannelResponses];
+
+export type PutZaloChannelData = {
+  body: ZaloChannelSettingsWritable;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type PutZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutZaloChannelError = PutZaloChannelErrors[keyof PutZaloChannelErrors];
+
+export type PutZaloChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: ZaloChannel;
+};
+
+export type PutZaloChannelResponse = PutZaloChannelResponses[keyof PutZaloChannelResponses];
+
+export type AddZaloChannelPersonData = {
+  body: NewZaloChannelPerson;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/people';
+};
+
+export type AddZaloChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AddZaloChannelPersonError = AddZaloChannelPersonErrors[keyof AddZaloChannelPersonErrors];
+
+export type AddZaloChannelPersonResponses = {
+  /**
+   * The person.
+   */
+  200: ZaloChannelPerson;
+};
+
+export type AddZaloChannelPersonResponse = AddZaloChannelPersonResponses[keyof AddZaloChannelPersonResponses];
+
+export type RemoveZaloChannelPersonData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The person's Zalo user id.
+     */
+    person: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/people/{person}';
+};
+
+export type RemoveZaloChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RemoveZaloChannelPersonError = RemoveZaloChannelPersonErrors[keyof RemoveZaloChannelPersonErrors];
+
+export type RemoveZaloChannelPersonResponses = {
+  /**
+   * The person is off the list.
+   */
+  204: void;
+};
+
+export type RemoveZaloChannelPersonResponse = RemoveZaloChannelPersonResponses[keyof RemoveZaloChannelPersonResponses];
+
+export type SetZaloChannelGroupData = {
+  body: ZaloChannelGroupSettings;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The group's id at Zalo.
+     */
+    group: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/groups/{group}';
+};
+
+export type SetZaloChannelGroupErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetZaloChannelGroupError = SetZaloChannelGroupErrors[keyof SetZaloChannelGroupErrors];
+
+export type SetZaloChannelGroupResponses = {
+  /**
+   * The group.
+   */
+  200: ZaloChannelGroup;
+};
+
+export type SetZaloChannelGroupResponse = SetZaloChannelGroupResponses[keyof SetZaloChannelGroupResponses];
 
 export type ListMessagingChatsData = {
   body?: never;
