@@ -218,10 +218,11 @@ async function fakeServer(
 
         return json(nodes[1])
       case "POST /nodes/nod_1/resume": {
-        const { unavailable_at: _at, unavailable_reason: _reason, ...resumed } = nodes[0] as Record<
-          string,
-          unknown
-        >
+        const {
+          unavailable_at: _at,
+          unavailable_reason: _reason,
+          ...resumed
+        } = nodes[0] as Record<string, unknown>
         nodes = [resumed as (typeof nodes)[number], ...nodes.slice(1)]
 
         return json(nodes[0])

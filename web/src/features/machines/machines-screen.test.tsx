@@ -128,7 +128,9 @@ test("a machine whose starts fail says so and is resumed from its menu", async (
   await user.click(await screen.findByRole("button", { name: "Actions for builder" }))
   await user.click(await screen.findByRole("menuitem", { name: "Resume" }))
 
-  await vi.waitFor(() => expect(requests.map((r) => r.call)).toEqual(["POST /nodes/builder/resume"]))
+  await vi.waitFor(() =>
+    expect(requests.map((r) => r.call)).toEqual(["POST /nodes/builder/resume"]),
+  )
 })
 
 // Scenario: the owner shows only the offline machines from the View menu, in the grid and in the table; the choice
