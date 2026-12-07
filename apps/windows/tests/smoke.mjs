@@ -77,6 +77,47 @@ async function attach() {
   throw new Error(`WebView2's DevTools endpoint did not come up: ${last?.message}`);
 }
 
+function desktopShot(name) {
+  const path = join(shots, `${name}.png`).replaceAll("'", "''");
+  powershell(
+    "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; " +
+      "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; " +
+      "[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); " +
+      `$i.Save('${path}')`,
+  );
+}
+
+// Right-clicks the app's tray icon through UI Automation, opening the hidden-icons flyout first when the
+// taskbar keeps it there, and photographs the menu.
+function trayMenuShot(name) {
+  powershell(`
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Name M -Namespace U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);'
+$A = [Windows.Automation.AutomationElement]
+function Find($pattern) {
+  $buttons = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,
+    (New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+  foreach ($b in $buttons) { if ($b.Current.Name -match $pattern) { return $b } }
+}
+$icon = Find '^Hypomnema$'
+if (-not $icon) {
+  $chevron = Find '(?i)show hidden icons'
+  if (-not $chevron) { throw 'no tray icon and no hidden-icons button' }
+  $chevron.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Start-Sleep -Milliseconds 800
+  $icon = Find '^Hypomnema$'
+}
+if (-not $icon) { throw 'the tray icon is not found' }
+$r = $icon.Current.BoundingRectangle
+[void][U.M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+[U.M]::mouse_event(0x0008, 0, 0, 0, [System.UIntPtr]::Zero)
+[U.M]::mouse_event(0x0010, 0, 0, 0, [System.UIntPtr]::Zero)
+Start-Sleep -Milliseconds 800
+`);
+  desktopShot(name);
+  powershell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')");
+}
+
 const shot = (page, name) => page.screenshot({ path: join(shots, `${name}.png`) });
 const onServer = (page, origin) =>
   page.waitForURL((url) => url.origin === new URL(origin).origin, { timeout: 30_000 });
@@ -111,7 +152,7 @@ await page.waitForURL((url) => url.hostname === "tauri.localhost");
 check(true, `the Connection window is bundled (${page.url()})`);
 await statusIs(page, "not_configured");
 check(true, "status: no server yet");
-await shot(page, "01-connection-no-server");
+await shot(page, "01-connection-empty");
 
 // 2. Test: a public plain-http address is refused; a bare host name means https; the stand-in answers as Hypomnema.
 await page.fill("#server", "http://hypomnema.example.com");
@@ -122,26 +163,22 @@ await page.fill("#server", "localhost:8443");
 await page.click("#test");
 await page.locator('#result[data-kind="signed_out"]').waitFor();
 check(true, "Test of a bare host name reaches https://localhost:8443 as a Hypomnema server");
-await shot(page, "02-test-reachable");
+await shot(page, "02-connection-test-reachable");
 
-// 3. A wrong password is refused with a reason.
+// 3. The form filled in, then a wrong password refused with a reason.
+await page.fill("#name", "Lab");
 await page.fill("#username", "owner");
 await page.fill("#password", "x");
+await shot(page, "03-connection-filled");
 await page.click("#submit");
 await page.locator("#result", { hasText: "Wrong name or password" }).waitFor();
 check(true, "a wrong password is refused");
-await shot(page, "03-wrong-password");
+await shot(page, "04-connection-error-wrong-password");
 
 // 4. Sign in: the server's page opens in the window, carrying the session cookie for its host alone.
 await signIn(page, LAB, "Lab");
-await shot(page, "04-server-signed-in");
-const desktop = join(shots, "04-desktop.png").replaceAll("'", "''");
-powershell(
-  "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; " +
-    "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; " +
-    "[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); " +
-    `$i.Save('${desktop}')`,
-);
+await shot(page, "05-web-client-signed-in");
+desktopShot("05-desktop");
 const cookies = (await page.context().cookies(LAB)).filter((cookie) => cookie.name.includes("hypomnema_session"));
 console.log(JSON.stringify(cookies.map(({ value, ...rest }) => rest)));
 check(cookies.length === 1, "one session cookie");
@@ -160,7 +197,7 @@ check(new URL(page.url()).origin === LAB, "an external link does not leave the s
 await page.evaluate(() => (location.href = "https://github.com/apps/hypomnema/installations/new"));
 await page.waitForURL((url) => url.hostname === "github.com", { timeout: 30_000 });
 check(true, `the GitHub App install opens in the window (${page.url()})`);
-await shot(page, "05-github-app-install");
+await shot(page, "06-github-app-install");
 await page.evaluate((back) => (location.href = back), `${LAB}/api/v1/integrations/github/app/installed`);
 await onServer(page, LAB);
 await page.locator("#state").waitFor();
@@ -173,7 +210,7 @@ check(new URL(page.url()).origin === LAB, "after the return, github.com is exter
 await connectionWindow(page);
 await statusIs(page, "connected");
 check((await page.locator("#status-detail").textContent()).includes("Lab"), "status: connected to Lab");
-await shot(page, "06-connection-connected");
+await shot(page, "07-connection-connected");
 
 // 8. Servers: add a second server, then the saved list.
 await page.click("#tab-servers");
@@ -183,13 +220,13 @@ await connectionWindow(page);
 await page.click("#tab-servers");
 await page.locator("#server-list li").nth(1).waitFor();
 check((await page.locator("#server-list li").count()) === 2, "two saved servers");
-await shot(page, "07-servers-list");
+await shot(page, "08-servers-two-saved");
 
 // 9. About: the logo and the version.
 await page.click("#tab-about");
 check((await page.locator("#version").textContent()) === "Version 0.1.0", "About shows the version");
 check(await page.locator("#about img").evaluate((img) => img.naturalWidth > 0), "About shows the logo");
-await shot(page, "08-about");
+await shot(page, "09-about");
 
 // 10. Sign out: signed out.
 await page.click("#tab-connection");
@@ -197,7 +234,7 @@ await statusIs(page, "connected");
 await page.click("#sign-out");
 await statusIs(page, "signed_out");
 check(true, "status: signed out");
-await shot(page, "09-connection-signed-out");
+await shot(page, "10-connection-signed-out");
 
 // 11. Unreachable: the server is down.
 await signIn(page, SECOND, "Second");
@@ -206,19 +243,19 @@ await stopProcess(second);
 await page.reload();
 await statusIs(page, "unreachable");
 check(true, "status: unreachable");
-await shot(page, "10-connection-unreachable");
+await shot(page, "11-connection-unreachable");
 
 // 12. Session expired: the server is back and no longer knows the session.
 second = await startServer(SECOND);
 await page.click("#status-action");
 await statusIs(page, "expired");
 check(true, "status: session expired");
-await shot(page, "11-connection-expired");
+await shot(page, "12-connection-expired");
 
 // 13. Remove a server, then switch to the other one from the list.
 await page.click("#tab-servers");
 await page.locator('#server-list li[data-origin="https://localhost:8444"] button.danger').click();
-await shot(page, "12-servers-remove-confirm");
+await shot(page, "13-servers-remove-confirm");
 await page.locator("#server-list .confirm button.danger").click();
 await page.locator('#server-list li[data-origin="https://localhost:8444"]').waitFor({ state: "detached" });
 check((await page.locator("#server-list li").count()) === 1, "the removed server is gone");
@@ -245,6 +282,13 @@ await sleep(3000);
 check(app.exitCode === null, "closing the window keeps the app running");
 const after = powershell(`${user32}"$([U.W]::IsWindow([IntPtr]${handle})) $([U.W]::IsWindowVisible([IntPtr]${handle}))"`);
 check(after.trim() === "True False", "the window is hidden, not destroyed");
+// Taskbar automation differs between Windows images, so a missing picture is reported, not failed.
+try {
+  trayMenuShot("14-tray-menu");
+  console.log("ok: the tray menu photographed");
+} catch (error) {
+  console.log(`warning: no tray menu picture: ${error.message}`);
+}
 
 // 15. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
 await stopProcess(app);
@@ -254,6 +298,7 @@ app = launch();
 await onServer(page, LAB);
 await page.locator("#state").waitFor();
 check((await serverState(page)) === "signed in", "reopened signed in to Lab from the credential store");
+await shot(page, "15-reopened-signed-in");
 await browser.close();
 await stopProcess(app);
 await stopProcess(lab);
