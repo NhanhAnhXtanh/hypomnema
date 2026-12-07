@@ -562,3 +562,36 @@ func TestPromptCarriesUniversalWorkerRules(t *testing.T) {
 	roPrompt := Prompt(ro)
 	assert.NotContains(t, roPrompt, "Stage only intended files", "write rules are omitted for read-only workers")
 }
+
+// Scenario (issue #2261): every worker (readers and writers alike) gets the safe-delete rule before the task.
+func TestPromptCarriesSafeDeleteRuleForAllWorkers(t *testing.T) {
+	t.Parallel()
+
+	const want = "- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty " +
+		"or `/`: write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n"
+
+	for _, tc := range []struct {
+		name       string
+		roleRouted bool
+		profile    string
+	}{
+		{name: "unrouted implementer", roleRouted: false, profile: "implementer"},
+		{name: "routed implementer", roleRouted: true, profile: "implementer"},
+		{name: "architect", roleRouted: true, profile: "architect"},
+		{name: "explorer", roleRouted: true, profile: "explorer"},
+		{name: "reviewer", roleRouted: true, profile: "reviewer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			d := offered()
+			d.Offer.RoleRouted = tc.roleRouted
+			d.Offer.Profile = tc.profile
+
+			p := Prompt(d)
+			assert.Contains(t, p, want)
+			assert.Less(t, strings.Index(p, want), strings.Index(p, "Task ("+tc.profile+"):"),
+				"safe-delete rule comes before the task, for the prompt cache")
+		})
+	}
+}
