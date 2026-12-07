@@ -430,6 +430,8 @@ test("the owner makes a machine take only the work that names it", async ({ page
   await page.getByRole("button", { name: "table" }).click()
   await expect(page.getByRole("row", { name: /old-laptop/ })).toContainText("Named work only")
   await shot(page, "machines-named-only-table")
+  // The first menu, closing, would match the second's items until it unmounts (#2275).
+  await expect(page.getByRole("menu")).toHaveCount(0)
 
   await page.getByRole("button", { name: "Actions for old-laptop" }).click()
   await page.getByRole("menuitem", { name: "Take any work" }).click()
