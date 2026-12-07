@@ -304,9 +304,38 @@ func TestATasksBranchMergeRequestIsReviewedBesideOneItNamesInAnotherRepository(t
 	assert.Len(t, w.reviews(), 2)
 }
 
-// Scenario (issue #2278, case 1, as zm's Task reported it): a Task opens merge requests in two other repositories of
-// the host and names them only in its finish summary, with no evidence. Each gets its reviewer once green.
-func TestMergeRequestsNamedOnlyInTheSummaryAreReviewed(t *testing.T) {
+// Scenario (review of PR #2290): a Task opens a merge request on its own branch, the default, and reports a commit
+// as its evidence; its summary names its own and cites a green merge request of another team's repository, for reference. Its
+// own, found on its branch, gets a reviewer; the cited one none: the summary is not read (issue #1168), and finish
+// refuses one naming a merge request its evidence does not.
+func TestAMergeRequestCitedInTheSummaryIsNotReviewed(t *testing.T) {
+	t.Parallel()
+
+	w := newGitLabWorld(t)
+	task := w.tasks(NewTask{Ref: "bi", Profile: "implementer", Kind: "broad", Spec: "Write the BI design."})[0]
+	const otherRepo = "mobility/other-team"
+
+	own, cited := mrURL(cdpRepo, 44), mrURL(otherRepo, 12)
+	w.host.set(cdpRepo, 44, fakeMR{branch: TaskPushBranch(task.ID, ""), head: firstHead, state: "opened",
+		pipeline: "success"})
+	w.host.set(otherRepo, 12, fakeMR{branch: "team/other", head: secondHead, state: "opened", pipeline: "success"})
+
+	_, c := w.start(task.ID)
+	done := success("Opened " + own + ", laid out as " + cited + " is.")
+	done.Result.Evidence = []Evidence{{Kind: "commit", Ref: firstHead}}
+	require.NoError(t, w.finish(c, done))
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(own, firstHead))
+	assert.Equal(t, 0, w.reviewsOf(cited, secondHead), "a merge request the summary only cites is not reviewed")
+	assert.Len(t, w.reviews(), 1)
+}
+
+// Scenario (review of PR #2290): a report names two merge requests in its summary and one of them in its evidence.
+// Only the evidence's is followed; finish refuses such a report, so the worker puts both in its evidence.
+func TestOnlyTheEvidencesMergeRequestsAreReviewed(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -321,14 +350,14 @@ func TestMergeRequestsNamedOnlyInTheSummaryAreReviewed(t *testing.T) {
 
 	task := w.tasks(NewTask{Ref: "vault", Profile: "implementer", Kind: "broad", Spec: "Add the Vault paths."})[0]
 	_, c := w.start(task.ID)
-	done := success("Both MRs are open and Ready: " + infra + " (Vault paths), and " + deploy + ".")
-	done.Result.Evidence = nil
+	done := success("Both MRs are open and Ready: " + infra + " and " + deploy + ".")
+	done.Result.Evidence = []Evidence{{Kind: "merge_request", Ref: infra}}
 	require.NoError(t, w.finish(c, done))
 
 	w.follow()
 	w.follow()
 
 	assert.Equal(t, 1, w.reviewsOf(infra, firstHead))
-	assert.Equal(t, 1, w.reviewsOf(deploy, secondHead))
-	assert.Len(t, w.reviews(), 2)
+	assert.Equal(t, 0, w.reviewsOf(deploy, secondHead))
+	assert.Len(t, w.reviews(), 1)
 }
