@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { devices, expect, test, type Page } from "@playwright/test"
 
 import { shot } from "./shot.js"
 
@@ -213,60 +213,108 @@ async function assertWorkingStatusVisibleAboveComposer(page: Page) {
   expect(workingBox!.y + workingBox!.height).toBeLessThanOrEqual(formBox!.y + 1)
 }
 
-test("composer fits 390px and 360px phone viewports with keyboard open and keeps working status visible", async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== "phone", "phone viewport scenario")
-  await setupServer(page)
+const { defaultBrowserType: _iphoneBrowser, ...iPhone14Profile } = devices["iPhone 14"]
 
-  // iPhone 14/15/16 portrait width (390x844).
-  await page.setViewportSize({ width: 390, height: 844 })
-  await openWorkingChat(page)
+function composerDockLocator(page: Page) {
+  return page
+    .locator("form")
+    .filter({ has: page.getByRole("textbox", { name: "Message" }) })
+    .locator("..")
+}
 
-  // Focus the composer and simulate the software keyboard opening (~340px tall).
-  await page.getByRole("textbox", { name: "Message" }).click()
-  await page.setViewportSize({ width: 390, height: 504 })
-  await page.waitForTimeout(100)
-
-  await shot(page, "composer-390-keyboard")
-  await assertFooterControlsDoNotOverlap(page)
-  await assertWorkingStatusVisibleAboveComposer(page)
-
-  // Narrower Android phone portrait width (360px) with keyboard open.
-  await page.setViewportSize({ width: 360, height: 440 })
-  await page.waitForTimeout(100)
-
-  await shot(page, "composer-360-keyboard")
-  await assertFooterControlsDoNotOverlap(page)
-  await assertWorkingStatusVisibleAboveComposer(page)
-
-  // Simulate iOS Safari software keyboard: window.innerHeight stays full height while
-  // visualViewport.height shrinks by >150px. Bottom padding must drop safe-area clearance.
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.waitForTimeout(50)
-  const composerDock = page.locator("[data-composer-dock]")
-  await expect(composerDock).toBeVisible()
-  const closedPadding = await composerDock.evaluate((el) => {
+async function dockPaddingBottom(page: Page) {
+  const dock = composerDockLocator(page)
+  await expect(dock).toBeVisible()
+  return dock.evaluate((el) => {
     const view = el.ownerDocument.defaultView
     return view ? Number.parseFloat(view.getComputedStyle(el).paddingBottom) : 0
   })
-  expect(closedPadding).toBeGreaterThanOrEqual(15)
+}
 
+type ViewportGlobal = typeof globalThis & {
+  innerHeight: number
+  visualViewport?: EventTarget & { height: number }
+}
+
+async function openSimulatedKeyboard(page: Page, width: number, visibleHeight: number) {
+  // Keep window.innerHeight at the pre-keyboard iPhone viewport height while shrinking the
+  // viewport to the visible area above the software keyboard so both layout/scroll resize and
+  // visualViewport keyboard detection (innerHeight - visualViewport.height > 150px) fire together.
+  const fullHeight = await page.evaluate(
+    () => (globalThis as unknown as ViewportGlobal).innerHeight,
+  )
+  await page.evaluate((h) => {
+    Object.defineProperty(globalThis, "innerHeight", { configurable: true, get: () => h })
+  }, fullHeight)
+  await page.setViewportSize({ width, height: visibleHeight })
   await page.evaluate(() => {
-    const g = globalThis as unknown as {
-      visualViewport?: EventTarget & { height: number }
-    }
-    const vv = g.visualViewport
-    if (!vv) return
-    Object.defineProperty(vv, "height", { configurable: true, get: () => 500 })
-    vv.dispatchEvent(new Event("resize"))
+    const vv = (globalThis as unknown as ViewportGlobal).visualViewport
+    vv?.dispatchEvent(new Event("resize"))
   })
-  await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
-  const openPadding = await composerDock.evaluate((el) => {
-    const view = el.ownerDocument.defaultView
-    return view ? Number.parseFloat(view.getComputedStyle(el).paddingBottom) : 0
+  await page.waitForTimeout(100)
+}
+
+test.describe("iPhone 14 mobile composer", () => {
+  test.use(iPhone14Profile)
+
+  test("composer fits 390px and 360px phone viewports with keyboard open and keeps working status visible", async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone", "phone viewport scenario")
+    await setupServer(page)
+
+    // iPhone 14 portrait profile (390x664 Safari viewport, scale 3, touch, iOS UA).
+    await openWorkingChat(page)
+
+    const composerDock = composerDockLocator(page)
+    await expect(composerDock).not.toHaveAttribute("data-keyboard-open", "true")
+    expect(await dockPaddingBottom(page)).toBeGreaterThanOrEqual(15)
+
+    // Focus the composer and simulate the software keyboard opening (~300px tall -> 390x364 visible).
+    await page.getByRole("textbox", { name: "Message" }).click()
+    await openSimulatedKeyboard(page, 390, 364)
+
+    await shot(page, "composer-390-keyboard")
+    await assertFooterControlsDoNotOverlap(page)
+    await assertWorkingStatusVisibleAboveComposer(page)
+    await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
+    expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
+
+    // Narrower phone portrait width (360px) in the same keyboard-open state.
+    await page.setViewportSize({ width: 360, height: 364 })
+    await page.evaluate(() => {
+      const vv = (globalThis as unknown as ViewportGlobal).visualViewport
+      vv?.dispatchEvent(new Event("resize"))
+    })
+    await page.waitForTimeout(100)
+
+    await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
+    expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
+    await shot(page, "composer-360-keyboard")
+    await assertFooterControlsDoNotOverlap(page)
+    await assertWorkingStatusVisibleAboveComposer(page)
+
+    // Also verify iOS Safari's visualViewport-only shrink (layout height stays 664px while
+    // visualViewport.height shrinks to 364px): padding drops and Stop/Working checks still hold.
+    await page.setViewportSize({ width: 390, height: 664 })
+    await page.evaluate(() => {
+      const vv = (globalThis as unknown as ViewportGlobal).visualViewport
+      vv?.dispatchEvent(new Event("resize"))
+    })
+    await expect(composerDock).not.toHaveAttribute("data-keyboard-open", "true")
+    expect(await dockPaddingBottom(page)).toBeGreaterThanOrEqual(15)
+
+    await page.evaluate(() => {
+      const vv = (globalThis as unknown as ViewportGlobal).visualViewport
+      if (!vv) return
+      Object.defineProperty(vv, "height", { configurable: true, get: () => 364 })
+      vv.dispatchEvent(new Event("resize"))
+    })
+    await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
+    expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
+    await assertFooterControlsDoNotOverlap(page)
+    await assertWorkingStatusVisibleAboveComposer(page)
   })
-  expect(openPadding).toBeLessThanOrEqual(8)
 })
 
 test("desktop composer keeps full model and effort labels without overlap", async ({
