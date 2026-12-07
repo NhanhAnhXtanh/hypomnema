@@ -146,10 +146,8 @@ func newGitLabWorld(t *testing.T) *gitLabWorld {
 	w := &gitLabWorld{reviewWorld: newReviewWorld(t), host: &fakeGitLab{}}
 	_, err := w.s.AddGitHost(t.Context(), elsewhereHost, githost.GitLab)
 	require.NoError(t, err)
-	_, err = w.s.SetConnection(t.Context(), elsewhereHost, DefaultConnection, "", "conn-"+elsewhereHost, nil)
+	_, err = w.s.SetConnection(t.Context(), elsewhereHost, DefaultConnection, workerLogin, "conn-"+elsewhereHost, nil)
 	require.NoError(t, err)
-	require.NoError(t, w.s.SetConnectionGitIdentity(t.Context(), elsewhereHost, DefaultConnection, "v1",
-		workerLogin, workerLogin+"@example.com"))
 
 	w.run, err = w.s.CreateRun(t.Context(), NewRun{
 		Objective: "Ship the BI design", CreatedBy: "pi", ChatID: w.chat, Repo: "https://" + elsewhereHost + "/" + cdpRepo,

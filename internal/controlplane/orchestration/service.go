@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/alertingstore"
@@ -74,6 +75,9 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified
+	// not to belong to that Task, so subsequent follower ticks do not re-query the host (issue #2278).
+	summaryRejected sync.Map
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,

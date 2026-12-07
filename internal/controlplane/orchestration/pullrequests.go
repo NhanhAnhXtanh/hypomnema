@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -43,6 +44,9 @@ import (
 const (
 	LookUpEvery  = 15 * time.Second
 	lookUpWindow = 2 * time.Minute
+	// summaryCreatedSkew absorbs second-level RFC 3339 rounding and minor NTP drift when checking whether a pull
+	// request named only in a stored report's summary was created during the Task's dispatch (issue #2278).
+	summaryCreatedSkew = 5 * time.Second
 )
 
 // PullRequestState is the last state read of a Task's pull request (issue #1887; Orca HostedReviewState, t3code
@@ -245,6 +249,10 @@ type FollowedRequest struct {
 	MergeCommit string
 
 	lookedUp bool
+	// summaryOnly says Hint came only from a stored report's summary, not from pull_request_lookups or structured
+	// evidence; FollowPullRequests verifies that this Task opened or pushed it before noting or reviewing it
+	// (issue #2278).
+	summaryOnly bool
 	// readAt is when the host was asked, in Unix milliseconds: what the store learned after it makes the read stale
 	// (issue #1801).
 	readAt int64
@@ -308,7 +316,7 @@ func (s *Service) PullRequestsToFollow(ctx context.Context, found bool) ([]Follo
 			runs[task.RunID] = run
 		}
 
-		follow, err := followedRequestsOf(ctx, q, run, task, now)
+		follow, err := s.followedRequestsOf(ctx, q, run, task, now)
 		if err != nil {
 			return nil, err
 		}
@@ -328,7 +336,7 @@ func (s *Service) PullRequestsToFollow(ctx context.Context, found bool) ([]Follo
 // repository is read with the Task's branch: the branch's own one wins over a report naming another, and the named
 // one is kept when the branch has none, as when the worker pushed a branch it named itself (issue #2278). One in
 // another repository of the Run's host is read by its URL, with that repository's Connection (issue #2278).
-func followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, task store.Task, now int64,
+func (s *Service) followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, task store.Task, now int64,
 ) ([]FollowedRequest, error) {
 	if reviewerProfile(task.Profile) || run.Repo.String == "" || run.RepoHost.String == "" {
 		return nil, nil
@@ -359,15 +367,23 @@ func followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, ta
 		return nil, fmt.Errorf("reading the pull requests found for task %s: %w", task.ID, err)
 	}
 
-	var named []githost.Request
+	var (
+		named        []githost.Request
+		summaryNamed []githost.Request
+	)
+
 	if result, ok := dispatchResult(d); ok {
 		named = evidenceRequests(result, repo, kindOf)
+		summaryNamed = summaryRequests(result.Summary, repo, kindOf)
 	}
 
 	// The pull requests to read, found ones first; of the Run's repository, a named one only while none was found.
+	// URLs named only in a stored summary are checked separately (summaryOnly) and verified on read before they
+	// are noted or reviewed (issue #2278).
 	type candidate struct {
-		req   githost.Request
-		found bool
+		req         githost.Request
+		found       bool
+		summaryOnly bool
 	}
 
 	var (
@@ -376,27 +392,35 @@ func followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, ta
 		foundHere  = false
 	)
 
-	add := func(r githost.Request, found bool) {
+	add := func(r githost.Request, found, summaryOnly bool) {
 		key := strings.ToLower(requestURL(host.Kind, r))
 		if key == "" || seen[key] {
 			return
 		}
 
+		if summaryOnly && s.isSummaryRejected(d.ID, key) {
+			return
+		}
+
 		seen[key] = true
-		candidates = append(candidates, candidate{req: r, found: found})
+		candidates = append(candidates, candidate{req: r, found: found, summaryOnly: summaryOnly})
 	}
 
 	for _, l := range lookups {
 		if r := requestOnHost(l.Url, repo, kindOf); r != nil {
 			foundHere = foundHere || r.Repo == repo
-			add(*r, true)
+			add(*r, true, false)
 		}
 	}
 
 	for _, r := range named {
 		if r.Repo != repo || !foundHere {
-			add(r, false)
+			add(r, false, false)
 		}
+	}
+
+	for _, r := range summaryNamed {
+		add(r, false, true)
 	}
 
 	var out []FollowedRequest
@@ -416,22 +440,22 @@ func followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, ta
 		}
 
 		f := base
-		f.Hint, f.Found, f.lookedUp = &c.req, c.found, c.found
+		f.Hint, f.Found, f.lookedUp, f.summaryOnly = &c.req, c.found, c.found, c.summaryOnly
 
-		if c.req.Repo != repo {
+		if c.req.Repo != repo || c.summaryOnly {
 			f.Repo, f.Branch = c.req.Repo, ""
 		}
 
 		out = append(out, f)
 	}
 
-	if slices.ContainsFunc(candidates, func(c candidate) bool { return c.req.Repo == repo }) {
+	if slices.ContainsFunc(candidates, func(c candidate) bool { return c.req.Repo == repo && !c.summaryOnly }) {
 		return out, nil
 	}
 
 	// None of the Run's repository is known yet: its branch is looked up too, beside those of other repositories,
 	// as the worker opens its own on the branch it was given (node/runner's prompt).
-	if len(candidates) == 0 {
+	if !slices.ContainsFunc(candidates, func(c candidate) bool { return !c.summaryOnly }) {
 		settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
 			TaskID: nullString(task.ID), DispatchID: nullString(d.ID),
 		})
@@ -484,8 +508,9 @@ func evidenceHint(result Result, repo githost.Repo, kindOf func(string) (githost
 }
 
 // evidenceRequests are the pull requests a report's evidence names on the host of repo, in any of its repositories
-// (issue #2278), each once. Its summary is not read (issue #1168): finish refuses a summary naming one its evidence
-// does not (node/workertools).
+// (issue #2278), each once. New reports are required by finish (node/workertools) to list every PR/MR they opened
+// in evidence; stored reports that named one only in summary are recovered via summaryRequests and verified against
+// host and dispatch evidence before following.
 func evidenceRequests(result Result, repo githost.Repo, kindOf func(string) (githost.Kind, bool)) []githost.Request {
 	var out []githost.Request
 
@@ -500,6 +525,187 @@ func evidenceRequests(result Result, repo githost.Repo, kindOf func(string) (git
 	}
 
 	return out
+}
+
+// summaryRequests are the pull requests named by full URL in a stored report's summary on the host of repo, each
+// once. They are only followed after taskOwnsSummaryRequest verifies that the Task opened or pushed them (issue
+// #2278).
+func summaryRequests(summary string, repo githost.Repo, kindOf func(string) (githost.Kind, bool)) []githost.Request {
+	var out []githost.Request
+
+	for _, raw := range reviewURL.FindAllString(summary, -1) {
+		ref := strings.TrimRight(raw, ".,;:!?")
+		if r := requestOnHost(ref, repo, kindOf); r != nil && !slices.Contains(out, *r) {
+			out = append(out, *r)
+		}
+	}
+
+	return out
+}
+
+func summaryRejectKey(dispatchID, url string) string {
+	return dispatchID + "\x00" + strings.ToLower(url)
+}
+
+func (s *Service) isSummaryRejected(dispatchID, url string) bool {
+	_, ok := s.summaryRejected.Load(summaryRejectKey(dispatchID, url))
+	return ok
+}
+
+func (s *Service) noteSummaryRejected(dispatchID, url string) {
+	if url == "" {
+		return
+	}
+
+	s.summaryRejected.Store(summaryRejectKey(dispatchID, url), struct{}{})
+}
+
+// taskOwnsSummaryRequest decides whether a pull request named only in a stored report's summary was opened or
+// pushed by the Task, as opposed to merely cited (issue #2278). It uses objective evidence from the control plane
+// and the host rather than parsing prose:
+//  1. Head branch matches the Task's push branch or a completed git_push effect of the Task (branch matching, as in
+//     Coder gitsync / Orca / t3code / Hermes, issue #1168).
+//  2. Head commit matches a completed git_push effect or a commit entry in the report's evidence.
+//  3. The PR/MR was created during the Task's execution window by the git account of the worker's Connection
+//     (inference for stored reports of shell-pushed MRs in other repositories where no git_push effect exists).
+func (s *Service) taskOwnsSummaryRequest(ctx context.Context, f FollowedRequest, st githost.RequestState,
+) (bool, error) {
+	q := s.read()
+
+	task, err := q.GetTask(ctx, f.TaskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("reading task %s to verify summary pull request: %w", f.TaskID, err)
+	}
+
+	d, err := q.GetDispatch(ctx, f.DispatchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("reading dispatch %s to verify summary pull request: %w", f.DispatchID, err)
+	}
+
+	if branch := pushBranchOf(task); st.Branch != "" && branch != "" && st.Branch == branch {
+		return true, nil
+	}
+
+	head := strings.ToLower(st.Head)
+
+	heads, err := q.ListTaskPublishedHeads(ctx, f.TaskID)
+	if err != nil {
+		return false, fmt.Errorf("reading published heads of task %s: %w", f.TaskID, err)
+	}
+
+	for _, h := range heads {
+		if st.Branch != "" && h.Branch != "" && st.Branch == h.Branch {
+			return true, nil
+		}
+
+		if head != "" && h.Sha != "" && strings.EqualFold(head, h.Sha) {
+			return true, nil
+		}
+	}
+
+	if result, ok := dispatchResult(d); ok && head != "" {
+		for _, e := range result.Evidence {
+			if e.Kind != "commit" {
+				continue
+			}
+
+			ref := strings.ToLower(strings.TrimSpace(e.Ref))
+			if len(ref) >= 7 && strings.HasPrefix(head, ref) {
+				return true, nil
+			}
+		}
+	}
+
+	createdAt, ok := parseTimestamp(st.CreatedAt)
+	if !ok {
+		return false, nil
+	}
+
+	startMs := d.CreatedAt
+	if d.StartedAt.Valid {
+		startMs = d.StartedAt.Int64
+	}
+
+	if _, prevErr := q.PreviousDispatchOfTask(ctx, d.ID); prevErr == nil {
+		startMs = task.CreatedAt
+	} else if !errors.Is(prevErr, sql.ErrNoRows) {
+		return false, fmt.Errorf("reading previous dispatch of task %s: %w", task.ID, prevErr)
+	}
+
+	endMs := d.UpdatedAt
+	if d.SettledAt.Valid {
+		endMs = d.SettledAt.Int64
+	}
+
+	windowStart := time.UnixMilli(startMs).Add(-summaryCreatedSkew)
+	windowEnd := time.UnixMilli(endMs).Add(summaryCreatedSkew)
+	if createdAt.Before(windowStart) || createdAt.After(windowEnd) {
+		return false, nil
+	}
+
+	workerAccount, err := s.workerGitAccount(ctx, f.RunID, f.Repo)
+	if err != nil {
+		return false, err
+	}
+
+	if workerAccount != "" {
+		return st.Author != "" && strings.EqualFold(st.Author, workerAccount), nil
+	}
+
+	return true, nil
+}
+
+// workerGitAccount returns the git host username/login of the Connection used for repo (falling back to the Run's
+// repository Connection when repo is not separately registered on a multi-connection host).
+func (s *Service) workerGitAccount(ctx context.Context, runID string, repo githost.Repo) (string, error) {
+	conn, ok, err := s.ConnectionFor(ctx, repo.Host, repo.Path)
+	if err != nil {
+		return "", err
+	}
+
+	if ok {
+		if account := cmp.Or(conn.GitName, conn.Account); account != "" {
+			return account, nil
+		}
+	}
+
+	run, err := s.read().GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+
+		return "", fmt.Errorf("reading run %s for worker git account: %w", runID, err)
+	}
+
+	if run.Repo.String == "" || strings.EqualFold(run.Repo.String, repo.Path) {
+		return "", nil
+	}
+
+	conn, ok, err = s.ConnectionFor(ctx, repo.Host, run.Repo.String)
+	if err != nil || !ok {
+		return "", err
+	}
+
+	return cmp.Or(conn.GitName, conn.Account), nil
+}
+
+func parseTimestamp(raw string) (time.Time, bool) {
+	if raw == "" {
+		return time.Time{}, false
+	}
+
+	t, err := time.Parse(time.RFC3339Nano, raw)
+
+	return t, err == nil
 }
 
 // hintOf reads a pull request's URL, kept only when it is of repo.
@@ -813,6 +1019,10 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 		r, st, err := read(ctx, f)
 
 		switch {
+		case f.summaryOnly && (errors.Is(err, ErrCannotFollow) || errors.Is(err, githost.ErrNoRequest) ||
+			errors.Is(err, githost.ErrRequestGone)):
+			// A pull request named only in a stored summary that cannot be read or does not exist is ignored rather
+			// than settled as unfollowed or recorded as an empty lookup.
 		case errors.Is(err, ErrCannotFollow) && f.Hint != nil:
 			f.URL = requestURL(f.Kind, *f.Hint)
 			outcome, err := s.settlePullRequest(ctx, f, PullRequestUnfollowed, "not followed: no token for its repository",
@@ -840,6 +1050,21 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			f.Request, f.URL = r, requestURL(f.Kind, r)
 			if st.Head != "" {
 				f.Head = strings.ToLower(st.Head)
+			}
+
+			if f.summaryOnly {
+				owned, err := s.taskOwnsSummaryRequest(ctx, f, st)
+				if err != nil {
+					errs = append(errs, err)
+
+					continue
+				}
+
+				if !owned {
+					s.noteSummaryRejected(f.DispatchID, f.URL)
+
+					continue
+				}
 			}
 
 			if !f.Found || f.Hint == nil || *f.Hint != r {
