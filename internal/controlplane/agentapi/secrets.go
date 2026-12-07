@@ -52,7 +52,9 @@ func (s *Server) WithSecrets(v Secrets, mask *secretmask.Masker) *Server {
 // worker and the owner. A Routine's read run, which may not reach outside (no web_fetch, no node_exec), is refused
 // them by its own rule (agenttool.ReadRunAllows), as every tool it has no use for. The reviewer of a fork's pull
 // request gets none: a secret could write where its read-only GitHub token cannot (issue #2262).
-func (s *Server) readsSecrets(a agent) bool { return s.secrets != nil && a.hasAgentTools() && !a.readOnly }
+func (s *Server) readsSecrets(a agent) bool {
+	return s.secrets != nil && a.hasAgentTools() && !a.readOnly
+}
 
 func secretTools(s *Server, a agent) []agenttool.BrowserTool {
 	if !s.readsSecrets(a) {
