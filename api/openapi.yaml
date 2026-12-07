@@ -722,8 +722,8 @@ paths:
     patch:
       operationId: UpdateNode
       summary: >-
-        Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it
-        runs stay
+        Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that
+        name it (owner only); its id, its tokens and what it runs stay
       requestBody:
         required: true
         content:
@@ -7946,7 +7946,8 @@ components:
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
             available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
             active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node,
-            no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free
+            no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and
+            named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
             for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
             after it, a line for each other entry of the chain saying why it cannot run now: resting until when,
             skipped because it already answered the Task or is of the author's vendor, or no node or account fits;
@@ -7965,6 +7966,9 @@ components:
         pr_base:
           type: string
           description: The base of the pull request it opens when it is not the Run's base.
+        node_id:
+          type: string
+          description: The node the Task names and runs only on (issue #2297); left out for a Task that names none.
     PullRequestStatus:
       type: string
       enum: [open, draft, merged, closed]
@@ -8310,6 +8314,14 @@ components:
           description: >-
             With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the
             Run's base.
+        node:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs
+            stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs
+            on any node that is not named_only. Refused when no node has that id or name.
     DispatchStatus:
       type: string
       enum: [queued, starting, running, stopping, unknown, stop_unknown, succeeded, failed, gated, canceled, expired, abandoned]
@@ -8555,7 +8567,7 @@ components:
     Node:
       type: object
       required:
-        [id, name, status, reserved, allocatable, requested, runtimes, connected, active, created_at]
+        [id, name, status, named_only, reserved, allocatable, requested, runtimes, connected, active, created_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -8567,6 +8579,11 @@ components:
           description: >-
             The node's optional cap on the Dispatches it runs at once; left out for none, when the requests of its
             Dispatches against its allocatable decide (issue #731).
+        named_only:
+          type: boolean
+          description: >-
+            The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however
+            free it is.
         reserved:
           $ref: "#/components/schemas/Resources"
           description: What the owner keeps back from the node's capacity for what else runs on it.
@@ -8655,6 +8672,11 @@ components:
           description: >-
             What the owner keeps back from the node's capacity for what else runs on it (issue #731); both parts
             are set together.
+        named_only:
+          type: boolean
+          description: >-
+            Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries,
+            hand-offs and recovery never go there. What it runs goes on.
     NewTerminal:
       type: object
       additionalProperties: false

@@ -1170,6 +1170,7 @@ type Node struct {
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
 	BootID              string
+	NamedOnly           int64
 }
 
 type NodeToken struct {
@@ -1620,6 +1621,7 @@ type Task struct {
 	PushBranch        sql.NullString
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
+	NodeID            sql.NullString
 }
 
 type TaskDep struct {

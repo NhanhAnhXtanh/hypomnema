@@ -70,6 +70,15 @@ worker itself.
   limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
   and model take when the routing is applied and lowered to the nearest level they take when it runs
   (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **Named-only nodes and Tasks that name a node.** A Task may name a node (`tasks.node_id`, `tasks create --node`, by
+  id or name, checked at create); a node may be `named_only` (`hypomnema nodes set <node> --named-only on|off`, the
+  API's `named_only`, the Machines page menu). `nodeLoad.chooses` (`placement.go`) filters every new Conversation:
+  a Task that names a node goes only there, one that names none never goes to a `named_only` node, and the waiting
+  reasons (`anyReaches`, `anyHas`, `anyAtLimit`, ...) count only those nodes. Retries, hand-offs to another chain
+  entry and recovery after a lost node all start new Conversations through `pickNode`, so they keep to it too; a
+  Conversation that goes on stays on its node, as a Kubernetes cordon leaves running pods. While the named node is
+  offline or its machine is off, the Task waits with `named_node_offline:<name>`, which is not escalated
+  (issue #2297).
 - **Per-repository review commit status.** `repos.review_status` (`reviewstatus.go`, `reviewgate.go`, issue #2265)
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record

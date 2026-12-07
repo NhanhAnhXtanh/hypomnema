@@ -361,6 +361,10 @@ const (
 	// ReasonNoNodeHasTool is followed by the tool: "no_node_has_tool:gws". The
 	// Run uses an account whose tool no connected node has installed yet.
 	ReasonNoNodeHasTool = "no_node_has_tool:"
+	// ReasonNamedNodeOffline is followed by the node's name: "named_node_offline:laptop". The Task names a node that
+	// is not connected now, or whose machine is off, and waits for it rather than run elsewhere (issue #2297). The
+	// owner's computer being off is expected, so the wait is not escalated.
+	ReasonNamedNodeOffline = "named_node_offline:"
 	// ReasonNodesFull: a node could run the Task and would fit its request
 	// when empty, but every such node is full now, by the requests of what it
 	// runs or by its cap (issues #660, #731). Unlike ReasonNoNode it resolves

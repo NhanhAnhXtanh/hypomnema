@@ -428,6 +428,8 @@ func waitingCode(code string) string {
 		return "no node reaches " + arg
 	case "no_node_has_tool":
 		return "no node has " + arg + " installed"
+	case "named_node_offline":
+		return "node " + arg + ", the only one it runs on, is offline"
 	}
 
 	return code

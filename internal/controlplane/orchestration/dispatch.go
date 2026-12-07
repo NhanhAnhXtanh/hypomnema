@@ -233,6 +233,10 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 		return "", "", false, fmt.Errorf("%w: a new conversation needs a node, worktree, runtime and account", ErrInvalid)
 	}
 
+	if host.node != "" && spec.NodeID != host.node {
+		return "", "", false, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
+	}
+
 	if err := p.checkNode(spec.NodeID, spec.Runtime, host); err != nil {
 		return "", "", false, err
 	}

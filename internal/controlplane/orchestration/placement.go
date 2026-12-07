@@ -557,7 +557,7 @@ func (p *placement) tooSmall(id, runtime string, w where) bool {
 // Conversation of the runtime but is full now.
 func (p *placement) anyAtLimit(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.row.WorktreeRoot.String != "" && p.atLimit(n.row.ID, runtime, w)
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.atLimit(n.row.ID, runtime, w)
 	})
 }
 
@@ -565,7 +565,7 @@ func (p *placement) anyAtLimit(runtime string, w where) bool {
 // Conversation of the runtime but for its size.
 func (p *placement) anyTooSmall(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.row.WorktreeRoot.String != "" && p.tooSmall(n.row.ID, runtime, w)
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.tooSmall(n.row.ID, runtime, w)
 	})
 }
 
@@ -582,6 +582,21 @@ type where struct {
 	tools        []string
 	req          request
 	taskBranches bool
+	// node is the node the Task names, "" for none (issue #2297).
+	node string
+}
+
+// chooses reports whether placement may choose the node for a new Conversation of the work: the node the Task names,
+// and only it, or for a Task that names none, any node that is not named-only (issue #2297). Every path that starts
+// a new Conversation goes through pickNode, so a retry, a hand-off to another chain entry and a recovery after a node
+// is lost keep to it too. As a cordon in Kubernetes keeps new pods off a node and lets those on it run, a Conversation
+// that goes on stays on its node.
+func (n *nodeLoad) chooses(w where) bool {
+	if w.node != "" {
+		return n.row.ID == w.node
+	}
+
+	return n.row.NamedOnly == 0
 }
 
 func (n *nodeLoad) supportsBranches(w where) bool {
@@ -607,10 +622,11 @@ func (n *nodeLoad) lacks(tools []string) string {
 	return ""
 }
 
-// anyHas reports whether a node that takes work has every one of the tools.
-func (p *placement) anyHas(tools []string) (missing string) {
+// anyHas reports whether a node that takes the work has every one of its tools.
+func (p *placement) anyHas(w where) (missing string) {
+	tools := w.tools
 	for _, n := range p.order {
-		if !p.takesWork(n) {
+		if !n.chooses(w) || !p.takesWork(n) {
 			continue
 		}
 
@@ -628,11 +644,27 @@ func (p *placement) anyHas(tools []string) (missing string) {
 	return missing
 }
 
-// anyReaches reports whether a node that takes work reaches the git host.
-func (p *placement) anyReaches(host string) bool {
+// anyReaches reports whether a node that takes the work reaches its git host.
+func (p *placement) anyReaches(w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return p.takesWork(n) && n.reaches(host)
+		return n.chooses(w) && p.takesWork(n) && n.reaches(w.host)
 	})
+}
+
+// namedDown is why a Task that names a node waits for it to come back: not connected, or its machine is off; "" for
+// a node that is up, or a Task that names none (issue #2297). It never goes to another node meanwhile, as an Omnara
+// agent bound to a machine waits for it unless it is moved (docs/agents/failure-handling.mdx:17).
+func (p *placement) namedDown(w where) string {
+	n, ok := p.nodes[w.node]
+	if w.node == "" || !ok || NodeStatus(n.row.Status) != NodeActive {
+		return ""
+	}
+
+	if !p.connected(n) || n.row.MachinePower.Valid {
+		return ReasonNamedNodeOffline + n.row.Name
+	}
+
+	return ""
 }
 
 // accountUsable reports whether an account can take a Dispatch now, and
@@ -654,7 +686,7 @@ func (p *placement) pickNode(runtime string, host where, recentExpiries map[stri
 	var best *nodeLoad
 
 	for _, n := range p.order {
-		if !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid || n.row.WorktreeRoot.String == "" ||
+		if !n.chooses(host) || !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid || n.row.WorktreeRoot.String == "" ||
 			p.lowMemory(n) {
 			continue
 		}
@@ -762,7 +794,7 @@ func (p *placement) lowMemory(n *nodeLoad) bool {
 // Conversation of the runtime but for its memory.
 func (p *placement) anyLowMemory(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && p.lowMemory(n)
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && p.lowMemory(n)
 	})
 }
 
@@ -942,6 +974,7 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 	return Node{
 		Stats: stats, Machine: machineOut(n.row), Disk: diskStatus(n.row, p.now),
 		ID: n.row.ID, Name: n.row.Name, Status: NodeStatus(n.row.Status), MaxDispatches: int(n.row.MaxDispatches.Int64),
+		NamedOnly:    n.row.NamedOnly == 1,
 		Reserved:     Resources{CPUMillis: n.row.ReservedCpuMillis, MemoryBytes: n.row.ReservedMemoryBytes},
 		Allocatable:  Resources{CPUMillis: alloc.cpuMillis, MemoryBytes: alloc.memoryBytes},
 		Requested:    Resources{CPUMillis: n.requested.cpuMillis, MemoryBytes: n.requested.memoryBytes},

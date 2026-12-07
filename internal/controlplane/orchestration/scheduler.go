@@ -587,7 +587,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 
 		fits := p.checkNodeFit(conv.NodeID, conv.Runtime, host) == nil
 		if !fits {
-			return nil, ReasonNoNode, nil
+			return nil, or(p.namedDown(host), ReasonNoNode), nil
 		}
 		if len(r.chain) > 0 && r.gateway {
 			if !p.gatewayHasAccount(r.accounts) {
@@ -638,12 +638,16 @@ func placeNew(p *placement, task store.Task, r resolved, host where, recentExpir
 
 	n := p.pickNode(runtime, host, recentExpiries)
 	if runtime == "" || n == nil {
+		if down := p.namedDown(host); down != "" {
+			return nil, down
+		}
+
 		// A Run without a repository has no host to reach: with no node connected, it has no node.
-		if host.host != "" && !p.anyReaches(host.host) {
+		if host.host != "" && !p.anyReaches(host) {
 			return nil, ReasonNoNodeReaches + host.host
 		}
 
-		if missing := p.anyHas(host.tools); missing != "" {
+		if missing := p.anyHas(host); missing != "" {
 			return nil, ReasonNoNodeHasTool + missing
 		}
 
@@ -708,6 +712,7 @@ func hostOf(run store.Run, task store.Task) where {
 	return where{
 		host: run.RepoHost.String, tools: toolsOf(splitUses(run.Uses)),
 		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid,
+		node:         task.NodeID.String,
 	}
 }
 
@@ -754,11 +759,11 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 }
 
 // resolvesByItself reports whether a wait ends without anyone acting: a
-// cooling account, or every node that could run it full now. Such a wait is
-// not escalated.
+// cooling account, every node that could run it full now, or the node it
+// names offline. Such a wait is not escalated.
 func resolvesByItself(reason string) bool {
 	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
-		reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+		reason == ReasonNodesFull || reason == ReasonNodesLowDisk || strings.HasPrefix(reason, ReasonNamedNodeOffline)
 }
 
 // waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane

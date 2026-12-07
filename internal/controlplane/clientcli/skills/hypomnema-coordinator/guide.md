@@ -147,6 +147,10 @@ its branch does not hold another Task's unmerged changes. So:
   in `depends_on`: its worktree starts from that branch, and its pull request targets it (`"pr_base":
   "start_from"`, the default) or the Run's base (`"pr_base": "run_base"`). `start_from` may also name another
   branch of the repository. Never write a branch to check out or merge in the spec: set the field.
+- Work that must run on one machine, such as the owner's own computer, sets `"node": "<node id or name>"` (`tasks
+  create --node`): it runs only there, and its retries and hand-offs stay there; while that node is offline it
+  waits (`named_node_offline:<name>`). A node the owner marked named-only takes no other work. Set it only when the
+  owner asks for that machine.
 - When a Task needs what an earlier Task found (fixing the items an audit listed), paste that Task's report, the
   summary in `hypomnema tasks show <task_id> --json`, into the spec word for word, under a heading that names its
   Task id, such as `## Report of task <task_id>`. Do not shorten or reword it.
