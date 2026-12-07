@@ -63,12 +63,16 @@ func TestReadRequest(t *testing.T) {
 	assert.Equal(t, map[string]any{"owner": "kl3inIT", "name": "hypomnema", "number": float64(1054)}, sent.Variables)
 
 	host = &answering{body: `{"data":{"repository":{"pullRequest":{"state":"MERGED","mergeable":"UNKNOWN",
-		"headRefOid":"abc1234def","baseRefName":"main","mergeCommit":{"oid":"c124f205"},"commits":{"nodes":[]}}}}}`}
+		"headRefOid":"abc1234def","baseRefName":"main","createdAt":"2026-12-07T09:15:00Z","author":{"login":"kl3inIT"},
+		"mergeCommit":{"oid":"c124f205"},"commits":{"nodes":[]}}}}}`}
 	r.Repo.Host = "github.company.example"
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitHub, r, "the-token")
 	require.NoError(t, err)
-	assert.Equal(t, RequestState{Status: RequestMerged, Head: "abc1234def", Base: "main", MergeCommit: "c124f205"}, got,
-		"a merged pull request says the branch it merged into and its merge commit (issue #1780)")
+	assert.Equal(t, RequestState{
+		Status: RequestMerged, Head: "abc1234def", Base: "main", MergeCommit: "c124f205",
+		Author: "kl3inIT", CreatedAt: "2026-12-07T09:15:00Z",
+	}, got,
+		"a merged pull request says the branch it merged into, its merge commit, author and creation time (issues #1780, #2278)")
 	assert.Equal(t, "https://github.company.example/api/graphql", host.asked.URL.String())
 
 	host = &answering{body: `{"state":"opened","has_conflicts":false,"sha":"0123abcd",
@@ -297,8 +301,8 @@ func (h *hosting) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Scenario (issue #1168): the control plane finds a Task's pull request by its branch, as Coder's gitsync does. A
 // hint whose head is the Task's branch is read alone, even once it merged and left the branch's open list; a hint
-// naming a pull request of another branch is dropped for the branch's own, looked up with head=owner:branch; a
-// branch with no open pull request is ErrNoRequest. Whether auto-merge is armed is read from the host.
+// naming a pull request of another branch is dropped for the branch's own, looked up with head=owner:branch, and
+// kept when the branch has none open (issue #2278); a branch with no open pull request and no hint is ErrNoRequest. Whether auto-merge is armed is read from the host.
 func TestFindRequestFindsTheBranchsPullRequest(t *testing.T) {
 	t.Parallel()
 
@@ -348,6 +352,16 @@ func TestFindRequestFindsTheBranchsPullRequest(t *testing.T) {
 	_, _, err = FindRequest(t.Context(), client, GitHub, repo, "hyp/tsk_c", nil, "the-token")
 	require.ErrorIs(t, err, ErrNoRequest)
 
+	// Issue #2278: the worker pushed a branch it named itself; the branch has none open, so the one it named is kept.
+	host.asked = nil
+	r, st, err = FindRequest(t.Context(), client, GitHub, repo, "hyp/tsk_c", &other, "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, other, r)
+	assert.Equal(t, "hyp/tsk_b", st.Branch)
+	assert.Equal(t, []string{
+		"graphql #1156", "api.github.com/repos/kl3inIT/hypomnema/pulls?head=kl3inIT:hyp/tsk_c&state=open",
+	}, host.asked)
+
 	host.asked = nil
 	enterprise := Repo{Host: "github.company.example", Path: "team/app"}
 	_, _, err = FindRequest(t.Context(), client, GitHub, enterprise, "hyp/tsk_a", nil, "the-token")
@@ -371,10 +385,14 @@ func TestFindRequestOnGitLab(t *testing.T) {
 		"order_by=updated_at&per_page=1&sort=desc&source_branch=hyp%2Ftsk_a&state=opened", list.asked.URL.String())
 
 	mr := &answering{body: `{"state":"opened","has_conflicts":false,"sha":"0123abcd","source_branch":"hyp/tsk_a",
-		"merge_when_pipeline_succeeds":true,"head_pipeline":null}`}
+		"merge_when_pipeline_succeeds":true,"created_at":"2026-12-07T09:15:00.123Z","author":{"username":"worker-bot"},
+		"head_pipeline":null}`}
 	st, err := ReadRequest(t.Context(), &http.Client{Transport: mr}, GitLab, r, "the-token")
 	require.NoError(t, err)
-	assert.Equal(t, RequestState{Status: RequestOpen, Head: "0123abcd", Branch: "hyp/tsk_a", AutoMerge: true}, st)
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Branch: "hyp/tsk_a", AutoMerge: true,
+		Author: "worker-bot", CreatedAt: "2026-12-07T09:15:00.123Z",
+	}, st)
 }
 
 // Scenario (issue #1820, P2 3): GitLab's head_pipeline populates Checks, Pending, Failing, Failed and Completed so
