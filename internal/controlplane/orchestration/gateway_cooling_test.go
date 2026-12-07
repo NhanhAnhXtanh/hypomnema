@@ -139,10 +139,10 @@ func TestRoleGatewayAliasHandsOffInTheSameWorktree(t *testing.T) {
 	assert.Equal(t, reset.UnixMilli(), row.ResetsAt.Int64)
 }
 
-// Scenario (issue #2318): a Codex worker hits a short burst 429 (<= 1m, plain rate_limit_error with Retry-After) and
-// exits early with stream_max_retries=1 ("exceeded retry limit, last status: 429 Too Many Requests", no resets_at
-// on the worker report). The control plane still records the gateway's resets_at on the settled Dispatch and starts the
-// fallback at once with fallback_until = resets_at.
+// Scenario (issue #2318): a Codex worker hits a 30 s cooling (> 10 s worker threshold) on /v1/responses; the gateway
+// returns usage_limit_reached with resets_at so Codex exits immediately without sleeping Retry-After, and the control
+// plane records the gateway's resets_at on the settled Dispatch and starts the fallback at once with
+// fallback_until = resets_at.
 func TestCodexShortBurst429EarlyExitPreservesResetsAtAndFallsBack(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
@@ -158,11 +158,11 @@ func TestCodexShortBurst429EarlyExitPreservesResetsAtAndFallsBack(t *testing.T) 
 	response := w.askGateway(service, mux, first, "/v1/responses", `{"model":%q,"input":"review"}`)
 	require.Equal(t, http.StatusTooManyRequests, response.Code, response.Body.String())
 	assert.Equal(t, "30", response.Header().Get("Retry-After"))
-	assert.Contains(t, response.Body.String(), `"type":"rate_limit_error"`)
+	assert.Contains(t, response.Body.String(), `"type":"usage_limit_reached"`)
 
 	require.NoError(t, w.finish(call, Outcome{
 		Class:  FailureRateLimited,
-		Result: Result{Summary: "exceeded retry limit, last status: 429 Too Many Requests"},
+		Result: Result{Summary: "You've hit your usage limit."},
 	}))
 
 	row, err := w.s.read().GetDispatch(ctx, first.ID)
