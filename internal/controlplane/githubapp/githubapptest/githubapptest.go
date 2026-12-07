@@ -96,6 +96,8 @@ type GitHub struct {
 	conversation []ConversationComment
 	edits        int
 	diffs        map[int]string
+	// onDiff runs once, without g.mu, when a diff is next read (OnDiff).
+	onDiff func()
 	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
 	outside map[string]bool
 }
@@ -145,6 +147,15 @@ func author(auth string) Person {
 	}
 
 	return Person{Login: "kl3inIT", ID: OwnerUserID}
+}
+
+// OnDiff runs fn once, when a pull request's diff is next read and before it is answered: what GitHub receives while
+// the control plane waits for a diff, such as a push and its delivery.
+func (g *GitHub) OnDiff(fn func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.onDiff = fn
 }
 
 // OutsideDiff makes path:line a place off the diff: a review with a line comment there is refused whole, with 422, as
@@ -662,6 +673,14 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 	case r.Method == http.MethodGet && r.Header.Get("Accept") == "application/vnd.github.diff" &&
 		strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/pulls/"):
 		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		if fn := g.onDiff; fn != nil {
+			g.onDiff = nil
+
+			g.mu.Unlock()
+			fn()
+			g.mu.Lock()
+		}
 
 		diff, ok := g.diffs[number]
 		if !ok {

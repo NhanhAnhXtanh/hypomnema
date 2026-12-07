@@ -414,6 +414,46 @@ func TestALateDeliveryOfAnOldHeadKeepsTheCurrentReview(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2262, second review of PR #2280): a fork's pull request is opened at A and pushed to B while the
+// delivery of A waits for its diff. B's delivery reviews B and posts pending first; A's, when its diff comes, finds the
+// review of B already there and leaves it: the older head never cancels the current head's review.
+func TestADeliveryThatWaitedForItsDiffKeepsTheNewerHeadsReview(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	w.gh.SetDiff(1807, "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n")
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	w.gh.Push(outsideHead)
+	h.heads[1807] = githost.RequestState{Status: githost.RequestOpen, Branch: "main", Head: outsideHead}
+
+	w.gh.OnDiff(func() {
+		w.gh.Push(outsideNext)
+		h.heads[1807] = githost.RequestState{Status: githost.RequestOpen, Branch: "main", Head: outsideNext}
+		w.openPullRequest("synchronize", 1807, "main", outsideNext, "outsider/hypomnema")
+		require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	})
+	w.openPullRequest("opened", 1807, "main", outsideHead, "outsider/hypomnema")
+
+	require.NotEmpty(t, h.posted)
+	current := h.posted[0]
+	require.Equal(t, outsideNext, current.Head)
+	require.NotEmpty(t, current.TaskID)
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+
+	review, err := w.svc.GetTask(t.Context(), current.TaskID)
+	require.NoError(t, err)
+	assert.NotEqual(t, orchestration.TaskCanceled, review.Status, "the current head's review goes on")
+	assert.Nil(t, review.CancelRequestedAt, "the current head's review goes on")
+
+	for _, s := range h.posted {
+		assert.Equal(t, outsideNext, s.Head, "the old head is not reviewed")
+	}
+}
+
 // Scenario (issue #2262, review of PR #2280): a review names one place on the diff and one outside it, which GitHub
 // refuses a line comment at. The finding on the diff still gets its line comment; the other stays in the summary.
 func TestAFindingOutsideTheDiffKeepsTheOthersLineComments(t *testing.T) {
