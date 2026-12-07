@@ -276,7 +276,7 @@ func TestMigrationNamesTheHostOfRunsFromBeforeHosts(t *testing.T) {
 // Run without naming the host: it gets that GitLab host rather than github.com.
 // When more than one host fits or none does, the Run is refused naming the
 // hosts the Bot has, and no Dispatch is created for an unreachable repository.
-// A Bot that reaches github.com keeps today's behaviour.
+// A Bot that reaches github.com keeps today's behavior.
 func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	t.Parallel()
 
@@ -319,7 +319,7 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.Contains(t, err.Error(), gitlabHost)
 
-	// 3. Only a GitHub Connection: bare owner/name keeps today's github.com behaviour.
+	// 3. Only a GitHub Connection: bare owner/name keeps today's github.com behavior.
 	ghBot, err := w.s.PutBot(ctx, Bot{
 		Name:        "GitHubOnly",
 		Connections: AllowList{Limited: true, Names: []string{Use(githost.GitHubHost, "default")}},
@@ -333,7 +333,8 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	assert.Equal(t, [3]string{githost.GitHubHost, "kl3inIT/hypomnema", DefaultBase},
 		[3]string{ghRun.RepoHost, ghRun.Repo, ghRun.Base})
 
-	// 4. Both GitHub (unscoped) and GitLab: bare path without host is refused naming both hosts.
+	// 4. Both GitHub (unscoped) and GitLab: bare path without host is refused naming both hosts,
+	// unless --use or a registered repository disambiguates it.
 	bothBot, err := w.s.PutBot(ctx, Bot{
 		Name: "BothHosts",
 		Connections: AllowList{
@@ -349,6 +350,13 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.Contains(t, err.Error(), gitlabHost)
 	assert.Contains(t, err.Error(), githost.GitHubHost)
+
+	useRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "via use", CreatedBy: "pi", Repo: "mobility/vmap-cdp",
+		Uses: []string{Use(gitlabHost, "vmap")}, Bot: bothBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, gitlabHost, useRun.RepoHost)
 
 	// 5. GitHub scoped to another repository + unscoped GitLab: only GitLab holds mobility/vmap-cdp.
 	scopedBot, err := w.s.PutBot(ctx, Bot{

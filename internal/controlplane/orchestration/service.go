@@ -257,12 +257,32 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 
 		id, err = once(ctx, q, now, o, "runs.create", nr, func() (string, error) {
 			var (
-				repo githost.Repo
-				base string
+				repo      githost.Repo
+				base      string
+				callerBot *Bot
 			)
 
+			if nr.Bot != "" {
+				b, found, err := botIfAny(ctx, q, nr.Bot)
+				if err != nil {
+					return "", err
+				}
+
+				if !found {
+					return "", fmt.Errorf("%w: bot %s", ErrNotFound, nr.Bot)
+				}
+
+				callerBot = &b
+			} else if nr.ChatID != "" {
+				if chat, err := q.GetChat(ctx, nr.ChatID); err == nil && chat.BotID != "" {
+					if b, found, err := botIfAny(ctx, q, chat.BotID); err == nil && found {
+						callerBot = &b
+					}
+				}
+			}
+
 			if nr.Repo != "" {
-				resolved, registeredBase, err := s.resolveRepo(ctx, q, nr.Repo)
+				resolved, registeredBase, err := s.resolveRunRepo(ctx, q, nr.Repo, nr.Uses, callerBot)
 				if err != nil {
 					return "", err
 				}
@@ -276,9 +296,8 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 				return "", err
 			}
 
-			var bot *Bot
-
-			if nr.Bot != "" {
+			bot := callerBot
+			if nr.Bot != "" && (bot == nil || bot.ID != nr.Bot) {
 				b, found, err := botIfAny(ctx, q, nr.Bot)
 				if err != nil {
 					return "", err
