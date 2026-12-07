@@ -686,8 +686,8 @@ func (p *placement) pickNode(runtime string, host where, recentExpiries map[stri
 	var best *nodeLoad
 
 	for _, n := range p.order {
-		if !n.chooses(host) || !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid || n.row.WorktreeRoot.String == "" ||
-			p.lowMemory(n) {
+		if !n.chooses(host) || !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid ||
+			n.row.WorktreeRoot.String == "" || p.lowMemory(n) {
 			continue
 		}
 
