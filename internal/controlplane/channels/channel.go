@@ -136,6 +136,12 @@ type Downloader interface {
 	Download(ctx context.Context, messageID string, f File, limit int64) ([]byte, error)
 }
 
+// GroupMembers is a Conn that reads who is in a group now, as every id the
+// service names each participant by (issue #2283).
+type GroupMembers interface {
+	GroupMembers(ctx context.Context, chatID string) ([]string, error)
+}
+
 // Reply is a reply being written. Its text is replaced as more is written,
 // and set once more when it ends; how a change is counted is the service's.
 type Reply interface {

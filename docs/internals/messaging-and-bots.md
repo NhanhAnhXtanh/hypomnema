@@ -69,7 +69,10 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
   WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
-  is used from the next start.
+  is used from the next start. WhatsApp Channels also support mode `groups` (issue #2283): in a switched-on group or
+  by DM, the owner and any current participant of a switched-on group of that Channel are admitted, checked at message
+  time via `GetGroupInfo` (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match
+  for DMs, refusing and logging on read failure); Lark and Zalo keep refusing `groups`.
 - **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
   the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
   token is in the API's address, so an error is cut to its cause and never carries it. With a public address
