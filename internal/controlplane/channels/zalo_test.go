@@ -52,6 +52,8 @@ type botAPI struct {
 	// updates wait for getUpdates, which answers one at a time, as Zalo does.
 	updates chan string
 	sent    int
+	// hold, when set, keeps the first setWebhook waiting until it is closed; held says it is waiting.
+	hold, held chan struct{}
 }
 
 func newBotAPI(t *testing.T) *botAPI {
@@ -125,6 +127,16 @@ func (a *botAPI) serve(rw http.ResponseWriter, r *http.Request) {
 			"can_join_groups": true,
 		})
 	case "setWebhook", "deleteWebhook", "sendChatAction":
+		a.mu.Lock()
+		hold := a.hold
+		a.hold = nil
+		a.mu.Unlock()
+
+		if method == "setWebhook" && hold != nil {
+			close(a.held)
+			<-hold
+		}
+
 		a.ok(rw, map[string]any{})
 	case "getUpdates":
 		select {
@@ -352,6 +364,55 @@ func TestAZaloChannelSetUpAgainAfterItIsRemovedListens(t *testing.T) {
 	dm := w.chatOf(zaloOwner)
 	require.Eventually(t, func() bool { return len(w.texts(dm)) == 1 }, eventual, tick)
 	assert.Equal(t, []string{"owner: hello again"}, w.texts(dm))
+}
+
+// Scenario (review of #2270): the owner removes a Channel while Zalo has not yet answered the setting of its webhook,
+// and sets it up again with the same name and bot. The connection that was being opened is not kept: the Channel
+// sets its webhook again with a new secret and is answered through it.
+func TestAZaloChannelRemovedWhileItsWebhookIsBeingSetListensWhenSetUpAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newZaloWorld(t)
+	w.zaloPublic = w.hooks.URL
+	w.start()
+
+	hold := make(chan struct{})
+	w.botAPI.hold, w.botAPI.held = hold, make(chan struct{})
+
+	on := true
+	settings := zalochannel.Settings{Token: zaloToken, Owner: zaloOwner, Enabled: &on}
+	_, err := w.zaloSvc.Set(t.Context(), zaloChannel, settings)
+	require.NoError(t, err)
+
+	w.running = true
+
+	go w.runAll()
+
+	select {
+	case <-w.botAPI.held:
+	case <-time.After(eventual):
+		t.Fatal("the webhook was never set")
+	}
+
+	require.NoError(t, w.zaloSvc.Remove(t.Context(), zaloChannel))
+	_, err = w.zaloSvc.Set(t.Context(), zaloChannel, settings)
+	require.NoError(t, err)
+	close(hold)
+
+	var hooks []botCall
+
+	require.Eventually(t, func() bool { hooks = w.botAPI.of("setWebhook"); return len(hooks) == 2 }, eventual, tick,
+		"the webhook is set again")
+	require.Eventually(t, func() bool { return w.channels.State(zaloChannel).Connected }, eventual, tick)
+
+	secret := hooks[1].body["secret_token"]
+	hello := zaloDirect("m1", zaloOwner, "hello again")
+	assert.Equal(t, http.StatusUnauthorized, w.post(hooks[0].body["secret_token"], hello),
+		"the removed Channel's secret is refused")
+	assert.Equal(t, http.StatusOK, w.post(secret, hello))
+
+	dm := w.chatOf(zaloOwner)
+	require.Eventually(t, func() bool { return len(w.texts(dm)) == 1 }, eventual, tick)
 }
 
 // Scenario (issue #2267): with a public address, the Channel sets its webhook there with a secret made for it. An
