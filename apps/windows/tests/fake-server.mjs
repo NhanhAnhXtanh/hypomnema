@@ -1,6 +1,6 @@
 // A stand-in for the control plane's session routes, for the Windows smoke test only: POST /api/v1/session sets
-// the session cookie as internal/controlplane/clientapi/session.go does over HTTPS, GET /api/v1/me answers by it,
-// and every other page says whether the request carried it, as the owner's pages check it (githubapp.go ownerPage).
+// the session cookie as internal/controlplane/clientapi/session.go does over HTTPS, DELETE ends it, GET /api/v1/me
+// answers by it, and every other page says whether the request carried it, as the owner's pages check it.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -9,12 +9,14 @@ const [pfx, passphrase, port] = process.argv.slice(2);
 const sessions = new Set();
 const COOKIE = "__Host-hypomnema_session";
 
-function signedIn(req) {
+function cookieOf(req) {
   const cookies = Object.fromEntries(
     (req.headers.cookie ?? "").split(/;\s*/).filter(Boolean).map((pair) => pair.split(/=(.*)/s, 2)),
   );
-  return sessions.has(cookies[COOKIE]);
+  return cookies[COOKIE];
 }
+
+const signedIn = (req) => sessions.has(cookieOf(req));
 
 createServer({ pfx: readFileSync(pfx), passphrase }, (req, res) => {
   const url = new URL(req.url, "https://localhost");
@@ -37,6 +39,12 @@ createServer({ pfx: readFileSync(pfx), passphrase }, (req, res) => {
       });
       res.end();
     });
+    return;
+  }
+  if (req.method === "DELETE" && url.pathname === "/api/v1/session") {
+    sessions.delete(cookieOf(req));
+    res.writeHead(204);
+    res.end();
     return;
   }
   if (url.pathname === "/api/v1/me") {

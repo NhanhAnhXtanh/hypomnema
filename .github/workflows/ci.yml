@@ -515,13 +515,8 @@ jobs:
           New-ItemProperty -Force -Path $policy -Name hypomnema.exe -Value '--remote-debugging-port=9222' | Out-Null
           npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $server = Start-Process node -ArgumentList '../tests/fake-server.mjs', "$work\server.pfx", 'smoke', '8443' -PassThru -NoNewWindow
-          try {
-            node ../tests/smoke.mjs target/release/hypomnema.exe https://localhost:8443 $env:SCREENSHOTS $work
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
-          }
+          node ../tests/smoke.mjs target/release/hypomnema.exe "$work\server.pfx" smoke $env:SCREENSHOTS $work
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

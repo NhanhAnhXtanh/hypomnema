@@ -1,11 +1,13 @@
 # Windows app
 
-- Native (`src-tauri`) owns the connection page (`ui/`), the session in the Windows credential store and its
-  WebView2 cookie (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`) and the tray.
-- The server's web client (`web/`) owns every product screen and setting. Add none to `ui/` or to Rust; the app
+- Native owns the Connection window (`ui/`: tabs Connection, Servers, About, after OpenClaw's Mac
+  `ConnectionWindow.swift`), the saved servers and their sessions in the Windows credential store and the WebView2
+  cookie (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`) and the tray (Open,
+  Connection…, Quit).
+- The server's web client (`web/`) owns every product screen and setting; `ui/` holds the Connection window alone. The app
   reaches the control plane only through the Client API, as `web/` does.
-- The server's pages get no Tauri command: `capabilities/connection.json` grants `resume` and `sign_in` to the
-  bundled page alone. A new command is declared in `build.rs` and granted there, never to a remote origin.
+- The server's pages get no Tauri command: `capabilities/connection.json` grants the commands to the bundled page
+  alone. A new command is declared in `build.rs` and granted there, never to a remote origin.
 - Run from `apps/windows/src-tauri`. Build: `cargo build`. Test: `cargo test`. Lint:
   `cargo clippy --all-targets -- -D warnings`. Format: `cargo fmt --check`. The installer:
   `npx --yes @tauri-apps/cli@2.13.0 build --ci`. All of them need Windows; on Linux, `cargo check --target

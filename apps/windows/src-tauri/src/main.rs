@@ -139,72 +139,172 @@ fn open_main(app: &AppHandle, session: &session::Session) -> Result<(), String> 
     }
 }
 
+/// The current server's state, as the Connection tab shows it with an icon.
 #[derive(Serialize)]
-struct Resumed {
-    /// The saved server, to fill the address in.
-    server: Option<String>,
-    /// Why the saved session did not open.
-    problem: Option<String>,
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Status {
+    /// No server is saved yet.
+    NotConfigured,
+    Connected,
+    /// The server answers, and this app holds no session for it.
+    SignedOut,
+    /// The saved session is one the server no longer knows.
+    Expired,
+    Unreachable {
+        detail: String,
+    },
+}
+
+async fn status_of(origin: &str) -> Result<Status, String> {
+    let Some(saved) = session::load(origin)? else {
+        return Ok(Status::SignedOut);
+    };
+    Ok(match session::check(&saved).await {
+        session::Check::Valid => Status::Connected,
+        session::Check::Ended => Status::Expired,
+        session::Check::Unreachable(detail) => Status::Unreachable { detail },
+    })
+}
+
+#[derive(Serialize)]
+struct ServerView {
+    origin: String,
+    name: String,
+    current: bool,
+    signed_in: bool,
+}
+
+#[derive(Serialize)]
+struct Overview {
+    version: String,
+    current: Option<ServerView>,
+    servers: Vec<ServerView>,
+    status: Status,
     /// The window is on its way to the server.
     opened: bool,
 }
 
-/// Opens the saved session, when there is one the server still knows.
-#[tauri::command]
-async fn resume(app: AppHandle) -> Resumed {
-    let saved = match session::load() {
-        Ok(Some(saved)) => saved,
-        Ok(None) => {
-            return Resumed {
-                server: None,
-                problem: None,
-                opened: false,
-            }
-        }
-        Err(problem) => {
-            return Resumed {
-                server: None,
-                problem: Some(problem),
-                opened: false,
-            }
-        }
-    };
-    let server = Some(saved.origin.clone());
-    let problem = match session::check(&saved).await {
-        session::Check::Valid => match open_main(&app, &saved) {
-            Ok(()) => {
-                return Resumed {
-                    server,
-                    problem: None,
-                    opened: true,
-                }
-            }
-            Err(problem) => problem,
-        },
-        session::Check::Ended => {
-            let _ = session::forget();
-            "Your session on this server ended. Sign in again.".to_string()
-        }
-        session::Check::Unreachable(problem) => problem,
-    };
-    Resumed {
-        server,
-        problem: Some(problem),
-        opened: false,
+async fn overview(app: &AppHandle, open: bool) -> Result<Overview, String> {
+    let registry = session::load_registry()?;
+    let mut servers = Vec::new();
+    for server in &registry.servers {
+        servers.push(ServerView {
+            origin: server.origin.clone(),
+            name: server.name.clone(),
+            current: registry.current.as_deref() == Some(server.origin.as_str()),
+            signed_in: session::load(&server.origin)?.is_some(),
+        });
     }
+    let (status, opened) = match registry.current_server() {
+        None => (Status::NotConfigured, false),
+        Some(server) => {
+            let status = status_of(&server.origin).await?;
+            let opened = open
+                && matches!(status, Status::Connected)
+                && match session::load(&server.origin)? {
+                    Some(saved) => open_main(app, &saved).is_ok(),
+                    None => false,
+                };
+            (status, opened)
+        }
+    };
+    let current = servers
+        .iter()
+        .find(|server| server.current)
+        .map(|server| ServerView {
+            origin: server.origin.clone(),
+            name: server.name.clone(),
+            current: true,
+            signed_in: server.signed_in,
+        });
+    Ok(Overview {
+        version: app.package_info().version.to_string(),
+        current,
+        servers,
+        status,
+        opened,
+    })
+}
+
+/// The Connection window's state, without leaving it.
+#[tauri::command]
+async fn connection(app: AppHandle) -> Result<Overview, String> {
+    overview(&app, false).await
+}
+
+/// On start: opens the current server when its saved session still works.
+#[tauri::command]
+async fn resume(app: AppHandle) -> Result<Overview, String> {
+    overview(&app, true).await
+}
+
+/// Test: whether the address answers as a Hypomnema server, and whether the saved session still works.
+#[tauri::command]
+async fn test(server: String) -> Result<Status, String> {
+    let server = server::normalize(&server)?;
+    let origin = server.origin().ascii_serialization();
+    if session::load(&origin)?.is_some() {
+        return status_of(&origin).await;
+    }
+    Ok(match session::probe(&server).await {
+        Ok(()) => Status::SignedOut,
+        Err(detail) => Status::Unreachable { detail },
+    })
 }
 
 #[tauri::command]
 async fn sign_in(
     app: AppHandle,
     server: String,
+    name: String,
     username: String,
     password: String,
 ) -> Result<(), String> {
     let server = server::normalize(&server)?;
     let session = session::sign_in(&server, &username, &password).await?;
     session::save(&session)?;
+    let mut registry = session::load_registry()?;
+    registry.remember(&server, &name);
+    session::save_registry(&registry)?;
     open_main(&app, &session)
+}
+
+/// Makes a saved server the current one and opens it when its session still works.
+#[tauri::command]
+async fn open_server(app: AppHandle, origin: String) -> Result<Overview, String> {
+    let mut registry = session::load_registry()?;
+    let server = registry
+        .servers
+        .iter()
+        .find(|server| server.origin == origin)
+        .ok_or("That server is not saved.")?;
+    registry.current = Some(server.origin.clone());
+    session::save_registry(&registry)?;
+    overview(&app, true).await
+}
+
+/// Signs this app out of a server: the server ends the session, and the saved one is forgotten even when the
+/// server cannot be reached.
+#[tauri::command]
+async fn sign_out(app: AppHandle, origin: String) -> Result<Overview, String> {
+    if let Some(saved) = session::load(&origin)? {
+        let _ = session::sign_out(&saved).await;
+    }
+    session::forget(&origin)?;
+    overview(&app, false).await
+}
+
+/// Removes a saved server and signs this app out of it.
+#[tauri::command]
+async fn remove_server(app: AppHandle, origin: String) -> Result<Overview, String> {
+    if let Some(saved) = session::load(&origin)? {
+        let _ = session::sign_out(&saved).await;
+    }
+    session::forget(&origin)?;
+    let mut registry = session::load_registry()?;
+    registry.remove(&origin);
+    session::save_registry(&registry)?;
+    overview(&app, false).await
 }
 
 fn show_main(app: &AppHandle) {
@@ -212,6 +312,21 @@ fn show_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+/// The tray's Connection…: the main window shows the bundled Connection window again.
+fn show_connection(app: &AppHandle) {
+    show_main(app);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let page = if cfg!(target_os = "windows") {
+            "http://tauri.localhost/index.html#connection"
+        } else {
+            "tauri://localhost/index.html#connection"
+        };
+        if let Ok(url) = Url::parse(page) {
+            let _ = window.navigate(url);
+        }
     }
 }
 
@@ -223,7 +338,15 @@ fn main() {
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![resume, sign_in])
+        .invoke_handler(tauri::generate_handler![
+            connection,
+            resume,
+            test,
+            sign_in,
+            open_server,
+            sign_out,
+            remove_server
+        ])
         .setup(|app| {
             window_builder(app.handle(), MAIN, WebviewUrl::App("index.html".into()))
                 .title("Hypomnema")

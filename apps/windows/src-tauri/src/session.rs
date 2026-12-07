@@ -9,7 +9,6 @@ use std::time::Duration;
 use url::Url;
 
 const KEYRING_SERVICE: &str = "dev.hypomnema.windows";
-const KEYRING_ACCOUNT: &str = "session";
 const COOKIE_NAMES: [&str; 2] = ["__Host-hypomnema_session", "hypomnema_session"];
 
 /// A signed-in session, as kept in the credential store.
@@ -97,27 +96,74 @@ pub async fn sign_in(server: &Url, username: &str, password: &str) -> Result<Ses
     })
 }
 
+/// What `GET /api/v1/me` says of a server, with the session cookie when there is one.
+async fn me(
+    origin: &Url,
+    cookie: Option<String>,
+) -> Result<(reqwest::StatusCode, Option<String>), String> {
+    let endpoint = origin
+        .join("api/v1/me")
+        .map_err(|error| error.to_string())?;
+    let mut request = client()?.get(endpoint);
+    if let Some(cookie) = cookie {
+        request = request.header(reqwest::header::COOKIE, cookie);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| unreachable_message(origin, &error))?;
+    let status = response.status();
+    let code = response
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|body| {
+            body.get("code")
+                .and_then(|c| c.as_str())
+                .map(str::to_string)
+        });
+    Ok((status, code))
+}
+
 pub async fn check(session: &Session) -> Check {
     let Ok(origin) = session.origin_url() else {
         return Check::Ended;
     };
-    let Ok(endpoint) = origin.join("api/v1/me") else {
-        return Check::Ended;
-    };
-    let client = match client() {
-        Ok(client) => client,
-        Err(error) => return Check::Unreachable(error),
-    };
-    match client
-        .get(endpoint)
+    match me(&origin, Some(session.cookie_header())).await {
+        Ok((status, _)) if status.is_success() => Check::Valid,
+        Ok((reqwest::StatusCode::UNAUTHORIZED, _)) => Check::Ended,
+        Ok((status, _)) => Check::Unreachable(format!(
+            "{} answered {status}.",
+            origin.origin().ascii_serialization()
+        )),
+        Err(problem) => Check::Unreachable(problem),
+    }
+}
+
+/// Ends the session on the server (`DELETE /api/v1/session`, DeleteSession), so its cookie in WebView2 is dead too.
+pub async fn sign_out(session: &Session) -> Result<(), String> {
+    let origin = session.origin_url()?;
+    let endpoint = origin
+        .join("api/v1/session")
+        .map_err(|error| error.to_string())?;
+    client()?
+        .delete(endpoint)
         .header(reqwest::header::COOKIE, session.cookie_header())
         .send()
         .await
-    {
-        Ok(response) if response.status().is_success() => Check::Valid,
-        Ok(response) if response.status() == reqwest::StatusCode::UNAUTHORIZED => Check::Ended,
-        Ok(response) => Check::Unreachable(format!("{origin} answered {}.", response.status())),
-        Err(error) => Check::Unreachable(unreachable_message(&origin, &error)),
+        .map_err(|error| unreachable_message(&origin, &error))?;
+    Ok(())
+}
+
+/// Whether an address answers as a Hypomnema server before anyone signs in: its Client API refuses `/me`
+/// without a session with its own error body (`api/openapi.yaml`, Error, code `unauthorized`).
+pub async fn probe(server: &Url) -> Result<(), String> {
+    match me(server, None).await? {
+        (reqwest::StatusCode::UNAUTHORIZED, Some(code)) if code == "unauthorized" => Ok(()),
+        (status, _) => Err(format!(
+            "{} answered {status}, not as a Hypomnema server.",
+            server.origin().ascii_serialization()
+        )),
     }
 }
 
@@ -148,25 +194,106 @@ pub fn session_from_cookies(server: &Url, headers: &[String]) -> Option<Session>
     })
 }
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).map_err(credential_error)
+/// The saved servers and which one the window shows: no secret, kept beside the sessions as OpenClaw keeps its
+/// Gateway registry in the credential store (`gateway_profiles.rs`, `REGISTRY_ACCOUNT`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registry {
+    pub current: Option<String>,
+    pub servers: Vec<Server>,
 }
 
-pub fn load() -> Result<Option<Session>, String> {
-    match entry()?.get_password() {
-        Ok(saved) => Ok(serde_json::from_str(&saved).ok()),
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Server {
+    pub origin: String,
+    pub name: String,
+}
+
+impl Registry {
+    /// Adds or renames a server and makes it the current one. A blank name keeps the old one, or the host.
+    pub fn remember(&mut self, origin: &Url, name: &str) {
+        let key = origin.origin().ascii_serialization();
+        let name = name.trim();
+        match self.servers.iter_mut().find(|server| server.origin == key) {
+            Some(server) if !name.is_empty() => server.name = name.to_string(),
+            Some(_) => {}
+            None => self.servers.push(Server {
+                origin: key.clone(),
+                name: if name.is_empty() {
+                    default_name(origin)
+                } else {
+                    name.to_string()
+                },
+            }),
+        }
+        self.current = Some(key);
+    }
+
+    pub fn remove(&mut self, origin: &str) {
+        self.servers.retain(|server| server.origin != origin);
+        if self.current.as_deref() == Some(origin) {
+            self.current = None;
+        }
+    }
+
+    pub fn current_server(&self) -> Option<&Server> {
+        let current = self.current.as_deref()?;
+        self.servers.iter().find(|server| server.origin == current)
+    }
+}
+
+/// A server's name when none is given: its host, and its port when it has one.
+pub fn default_name(origin: &Url) -> String {
+    let host = origin.host_str().unwrap_or_default();
+    match origin.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    }
+}
+
+const REGISTRY_ACCOUNT: &str = "servers";
+
+fn entry(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, account).map_err(credential_error)
+}
+
+fn read(account: &str) -> Result<Option<String>, String> {
+    match entry(account)?.get_password() {
+        Ok(saved) => Ok(Some(saved)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(error) => Err(credential_error(error)),
     }
 }
 
-pub fn save(session: &Session) -> Result<(), String> {
-    let saved = serde_json::to_string(session).map_err(|error| error.to_string())?;
-    entry()?.set_password(&saved).map_err(credential_error)
+fn session_account(origin: &str) -> String {
+    format!("session {origin}")
 }
 
-pub fn forget() -> Result<(), String> {
-    match entry()?.delete_credential() {
+pub fn load_registry() -> Result<Registry, String> {
+    Ok(read(REGISTRY_ACCOUNT)?
+        .and_then(|saved| serde_json::from_str(&saved).ok())
+        .unwrap_or_default())
+}
+
+pub fn save_registry(registry: &Registry) -> Result<(), String> {
+    let saved = serde_json::to_string(registry).map_err(|error| error.to_string())?;
+    entry(REGISTRY_ACCOUNT)?
+        .set_password(&saved)
+        .map_err(credential_error)
+}
+
+pub fn load(origin: &str) -> Result<Option<Session>, String> {
+    Ok(read(&session_account(origin))?.and_then(|saved| serde_json::from_str(&saved).ok()))
+}
+
+pub fn save(session: &Session) -> Result<(), String> {
+    let saved = serde_json::to_string(session).map_err(|error| error.to_string())?;
+    entry(&session_account(&session.origin))?
+        .set_password(&saved)
+        .map_err(credential_error)
+}
+
+pub fn forget(origin: &str) -> Result<(), String> {
+    match entry(&session_account(origin))?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(credential_error(error)),
     }
@@ -225,6 +352,38 @@ mod tests {
         assert!(
             session_from_cookies(&server, &["hypomnema_session=; Max-Age=0".to_string()]).is_none()
         );
+    }
+
+    #[test]
+    fn the_registry_remembers_renames_and_removes_servers() {
+        let mut registry = Registry::default();
+        let zm = Url::parse("https://zm.example.com/").unwrap();
+        let lab = Url::parse("https://localhost:8443/").unwrap();
+        registry.remember(&zm, "");
+        registry.remember(&lab, " Lab ");
+        assert_eq!(registry.current.as_deref(), Some("https://localhost:8443"));
+        assert_eq!(
+            registry.servers,
+            vec![
+                Server {
+                    origin: "https://zm.example.com".into(),
+                    name: "zm.example.com".into()
+                },
+                Server {
+                    origin: "https://localhost:8443".into(),
+                    name: "Lab".into()
+                },
+            ]
+        );
+        registry.remember(&zm, "");
+        assert_eq!(registry.current_server().unwrap().name, "zm.example.com");
+        registry.remember(&zm, "Production");
+        assert_eq!(registry.current_server().unwrap().name, "Production");
+        registry.remove("https://zm.example.com");
+        assert_eq!(registry.current, None);
+        assert_eq!(registry.servers.len(), 1);
+        registry.remove("https://nowhere.example.com");
+        assert_eq!(registry.servers.len(), 1);
     }
 
     #[test]
