@@ -47,6 +47,14 @@ async function attach() {
       await sleep(500);
     }
   }
+  console.log(
+    execFileSync("powershell", [
+      "-NoProfile",
+      "-Command",
+      "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'hypomnema|msedgewebview2' } | " +
+        "Format-List ProcessId,ParentProcessId,SessionId,CommandLine; netstat -ano | Select-String LISTENING",
+    ]).toString(),
+  );
   throw new Error(`WebView2's DevTools endpoint did not come up: ${last?.message}`);
 }
 
