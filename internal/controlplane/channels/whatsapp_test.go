@@ -704,6 +704,29 @@ func TestWhatsAppChannelGroupsMode(t *testing.T) {
 		assert.Contains(t, w.texts(dmChat)[0], "lid dm")
 	})
 
+	t.Run("LID-only participant passes when message carries both LID and phone number", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		waLIDPhone := types.NewJID("15550100005", types.DefaultUserServer)
+
+		// Group message: Sender is LID, SenderAlt is phone number (participant_pn), while GetGroupInfo only has LID.
+		w.phone.receive(waGroupMsg("42", groupOn1User, waLIDOnly, waLIDPhone, "@100000000000001 lid with pn",
+			waBotLID))
+		groupChat := w.chatOf(groupOn1)
+		require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(groupChat)[0], "lid with pn")
+
+		// DM: Sender is LID, SenderAlt is phone number (sender_pn), while GetGroupInfo only has LID.
+		dm := waDirect("43", waLIDPhone, "lid dm with pn")
+		dm.Info.Sender = waLIDOnly
+		dm.Info.SenderAlt = waLIDPhone
+		w.phone.receive(dm)
+		dmChat := w.chatOf(waLIDPhone.String())
+		require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(dmChat)[0], "lid dm with pn")
+	})
+
 	t.Run("failed members read refuses", func(t *testing.T) {
 		t.Parallel()
 
@@ -724,6 +747,25 @@ func TestWhatsAppChannelGroupsMode(t *testing.T) {
 		assert.Equal(t, waMember.String()+": This bot takes messages from its owner and members of its groups.",
 			w.phone.texts()[0])
 		assert.Empty(t, w.larkChats(), "failed GetGroupInfo refuses DM")
+	})
+
+	t.Run("DM refuses when first switched-on group read fails", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		w.phone.clearGroupReads()
+		w.phone.mu.Lock()
+		w.phone.groupInfoErr = map[string]error{
+			groupOn1: whatsmeow.ErrNotInGroup,
+		}
+		w.phone.mu.Unlock()
+
+		w.phone.receive(waDirect("52", waMember, "dm during partial read failure"))
+		require.Eventually(t, func() bool { return len(w.phone.texts()) == 1 }, eventual, tick)
+		assert.Equal(t, waMember.String()+": This bot takes messages from its owner and members of its groups.",
+			w.phone.texts()[0])
+		assert.Empty(t, w.larkChats(), "DM is refused when a group read fails even if another group has the sender")
+		assert.Equal(t, []string{groupOn1}, w.phone.groupReads(), "stops on first read failure")
 	})
 
 	t.Run("DM stops at first matching group", func(t *testing.T) {
