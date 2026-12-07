@@ -27,6 +27,16 @@ public struct NavigationPolicy: Sendable {
     }
 
     static let mcpCallbackPath = "/api/v1/integrations/mcp/oauth/callback"
+    /// The control plane's own page for registering and installing the GitHub App (`docs/github-app.md`,
+    /// `internal/controlplane/clientapi/githubapp.go`).
+    static let gitHubAppSetupPath = "/api/v1/integrations/github/app/setup"
+
+    /// The GitHub App's page on server, an origin from `ServerAddress.origin`.
+    public static func gitHubAppSetup(on server: URL) -> URL {
+        var components = URLComponents(url: server, resolvingAgainstBaseURL: false) ?? URLComponents()
+        components.path = gitHubAppSetupPath
+        return components.url ?? server
+    }
 
     public let server: URL
     /// Whether a flow that returns to the server has left it and not come back yet.

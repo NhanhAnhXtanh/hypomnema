@@ -6,7 +6,7 @@ import Foundation
 /// (`internal/controlplane/nodeapi/install.go:22`), so the check reads the list of releases, not `/releases/latest`.
 public enum ReleaseCheck {
     public static let tagPrefix = "mac-v"
-    public static let releasesURL = URL(string: "https://api.github.com/repos/kl3inIT/hypomnema/releases?per_page=50")!
+    public static let releasesURL = URL(string: "https://api.github.com/repos/kl3inIT/hypomnema/releases?per_page=100")!
 
     public struct Release: Decodable, Equatable, Sendable {
         public let tagName: String
