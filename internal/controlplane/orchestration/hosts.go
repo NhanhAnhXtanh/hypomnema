@@ -497,13 +497,7 @@ func (s *Service) probeRunRepoAccess(ctx context.Context, nr NewRun) (*repoAcces
 		errors:      make(map[string]error),
 	}
 
-	hasGitHubCandidate := false
-
 	for _, cand := range candidates {
-		if cand.conn.Integration == githost.GitHubHost {
-			hasGitHubCandidate = true
-		}
-
 		allowed, err := s.repoAccess.CanReadRepo(ctx, cand.kind, cand.conn, path)
 		res.allowed[Use(cand.conn.Integration, cand.conn.Label)] = allowed
 		if err != nil && res.errors[cand.conn.Integration] == nil {
@@ -511,10 +505,12 @@ func (s *Service) probeRunRepoAccess(ctx context.Context, nr NewRun) (*repoAcces
 		}
 	}
 
-	// A GitHub App installation can grant workers access to github.com even when
-	// no github.com PAT Connection exists; check it for unrestricted callers.
-	if !hasGitHubCandidate && (targetHost == "" || targetHost == githost.GitHubHost) &&
-		strings.Count(path, "/") == 1 && (callerBot == nil || !callerBot.Connections.Limited) {
+	// A GitHub App installation can grant workers access to github.com only when
+	// there is truly no github.com Connection and the Bot is not limited on
+	// Connections or GitHub repositories.
+	if !hasConnectionOnHost(conns, githost.GitHubHost) && (targetHost == "" || targetHost == githost.GitHubHost) &&
+		strings.Count(path, "/") == 1 &&
+		(callerBot == nil || (!callerBot.Connections.Limited && !hasGitHubScope(callerBot))) {
 		allowed, err := s.repoAccess.CanReadRepo(ctx, githost.GitHub, Connection{Integration: githost.GitHubHost}, path)
 		if allowed {
 			res.hostAllowed[githost.GitHubHost] = true
@@ -665,7 +661,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 
 		return repo, "", nil
 	case 0:
-		if (bot != nil && bot.Connections.Limited) || len(allHosts) > 0 {
+		if (bot != nil && (bot.Connections.Limited || hasGitHubScope(bot))) || len(allHosts) > 0 {
 			return githost.Repo{}, "", noMatchingHostError(given, bot, allHosts, checked)
 		}
 
@@ -736,7 +732,9 @@ func gitHostsForRepo(bot *Bot, path string, known map[string]githost.Kind, conns
 		}
 	}
 
-	if checked != nil && checked.hostAllowed[githost.GitHubHost] && (bot == nil || !bot.Connections.Limited) {
+	if !hasConnectionOnHost(conns, githost.GitHubHost) &&
+		checked != nil && checked.hostAllowed[githost.GitHubHost] &&
+		(bot == nil || (!bot.Connections.Limited && !hasGitHubScope(bot))) {
 		allHosts = append(allHosts, githost.GitHubHost)
 		matchingHosts = append(matchingHosts, githost.GitHubHost)
 	}
@@ -913,6 +911,20 @@ func ensureBotCanReach(bot *Bot, repo githost.Repo, allHosts, matchingHosts []st
 func hasConnectionOnHost(conns []store.Connection, host string) bool {
 	for _, c := range conns {
 		if c.Integration == host {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hasGitHubScope(bot *Bot) bool {
+	if bot == nil {
+		return false
+	}
+
+	for use := range bot.Scopes {
+		if integration, _, ok := SplitUse(use); ok && integration == githost.GitHubHost {
 			return true
 		}
 	}

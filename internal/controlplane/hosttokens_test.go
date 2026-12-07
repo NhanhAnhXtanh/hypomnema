@@ -491,7 +491,7 @@ func TestGitHubAppRespectsBotRepositoryScope(t *testing.T) {
 	runs, err := w.svc.ListRuns(ctx, orchestration.RunFilter{}, nil, 10)
 	require.NoError(t, err)
 	assert.Empty(t, runs.Runs, "no Run or Dispatch may be created for a repository outside the Bot's --github-repos scope")
-	assert.Equal(t, tokensBefore, len(w.gh.TokenBodies()),
+	assert.Len(t, w.gh.TokenBodies(), tokensBefore,
 		"no GitHub App token may be minted for a repository outside the Bot's --github-repos scope")
 
 	// The repository inside the Bot's --github-repos scope still succeeds via the App.
