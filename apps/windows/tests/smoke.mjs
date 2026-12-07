@@ -139,7 +139,8 @@ const user32 =
   '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);' +
   '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' +
   "'; ";
-const handle = powershell(`${user32}[U.W]::FindWindow($null, 'Hypomnema')`).trim();
+// PowerShell passes $null to a string parameter as "", which FindWindow would take as a class name.
+const handle = powershell(`${user32}[U.W]::FindWindow([NullString]::Value, 'Hypomnema')`).trim();
 check(/^[1-9]\d*$/.test(handle), `the main window is found (${handle})`);
 // WM_CLOSE (0x10), what the title bar's close button sends.
 powershell(`${user32}[void][U.W]::SendMessage([IntPtr]${handle}, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)`);
