@@ -69,6 +69,10 @@ type RequestState struct {
 	// the merge. Read on GitHub only, whose App alone tells when that CI ends.
 	Base        string
 	MergeCommit string
+	// Author is the login (GitHub) or username (GitLab) that opened the pull request, and CreatedAt is when it was
+	// opened, RFC 3339 in UTC; "" when unknown (issue #2278).
+	Author    string
+	CreatedAt string
 }
 
 // ErrNoRequest says a branch has no open pull request (yet).
@@ -343,6 +347,8 @@ const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: In
       headRefOid
       headRefName
       baseRefName
+      createdAt
+      author { login }
       mergeCommit { oid }
       autoMergeRequest { enabledAt }
       commits(last: 1) {
@@ -451,7 +457,11 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 					HeadRefOid     string `json:"headRefOid"`
 					HeadRefName    string `json:"headRefName"`
 					BaseRefName    string `json:"baseRefName"`
-					MergeCommit    *struct {
+					CreatedAt      string `json:"createdAt"`
+					Author         *struct {
+						Login string `json:"login"`
+					} `json:"author"`
+					MergeCommit *struct {
 						OID string `json:"oid"`
 					} `json:"mergeCommit"`
 					AutoMergeRequest *struct{} `json:"autoMergeRequest"`
@@ -502,7 +512,10 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 
 	state := RequestState{
 		Draft: pr.IsDraft, Head: pr.HeadRefOid, Branch: pr.HeadRefName, Conflict: pr.Mergeable == "CONFLICTING",
-		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName,
+		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName, CreatedAt: pr.CreatedAt,
+	}
+	if pr.Author != nil {
+		state.Author = pr.Author.Login
 	}
 
 	switch pr.ReviewDecision {
@@ -752,7 +765,11 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		SHA            string `json:"sha"`
 		SourceBranch   string `json:"source_branch"`
 		AutoMerge      bool   `json:"merge_when_pipeline_succeeds"`
-		HeadPipeline   *struct {
+		CreatedAt      string `json:"created_at"`
+		Author         *struct {
+			Username string `json:"username"`
+		} `json:"author"`
+		HeadPipeline *struct {
 			Status     string `json:"status"`
 			FinishedAt string `json:"finished_at"`
 			UpdatedAt  string `json:"updated_at"`
@@ -765,7 +782,10 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 
 	state := RequestState{
 		Draft: mr.Draft || mr.WorkInProgress, Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge,
-		Conflict: mr.HasConflicts,
+		Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt,
+	}
+	if mr.Author != nil {
+		state.Author = mr.Author.Username
 	}
 
 	switch mr.State {
