@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/toolsmcp"
 )
@@ -721,11 +724,63 @@ func (s *server) finish(raw json.RawMessage) (map[string]any, error) {
 		return nil, err
 	}
 
+	if missing := requestsOutOfEvidence(final); len(missing) > 0 {
+		return nil, fmt.Errorf("finish refused, nothing was recorded: the summary names %s, not in the evidence. "+
+			"The control plane follows and reviews only the pull requests the evidence names: put each pull or "+
+			"merge request you opened or pushed to in the evidence (kind pull_request), and remove or reword a "+
+			"link you only mention; then call finish again", strings.Join(missing, ", "))
+	}
+
 	if err := bridge.Finish(s.dir, final); err != nil {
 		return nil, fmt.Errorf("recording the final report: %w", err)
 	}
 
 	return toolsmcp.Text("Recorded. End your turn now, without calling more tools.", false), nil
+}
+
+// requestURL is a URL in a summary, as the control plane read them (orchestration's reviewURL).
+var requestURL = regexp.MustCompile(`https://[^\s<>\x60"'\[\]()*]+`)
+
+// requestsOutOfEvidence lists the pull and merge request URLs final's summary names that its evidence does not:
+// the control plane follows only those of the evidence, not a sentence of the summary (issue #1168), so one named
+// only there would never be followed or reviewed (issue #2278). The node does not know which hosts the control plane
+// has, so a URL is a request when either kind's adapter reads it as one.
+func requestsOutOfEvidence(final bridge.Final) []string {
+	parse := func(ref string) (githost.Request, bool) {
+		for _, kind := range []githost.Kind{githost.GitHub, githost.GitLab} {
+			r, ok := githost.ParseRequest(ref, func(string) (githost.Kind, bool) { return kind, true })
+			if ok {
+				r.Repo.Host, r.Repo.Path = strings.ToLower(r.Repo.Host), strings.ToLower(r.Repo.Path)
+
+				return r, true
+			}
+		}
+
+		return githost.Request{}, false
+	}
+
+	var named []githost.Request
+
+	for _, e := range final.Evidence {
+		if e.Kind != "pull_request" && e.Kind != "merge_request" {
+			continue
+		}
+
+		if r, ok := parse(e.Ref); ok {
+			named = append(named, r)
+		}
+	}
+
+	var missing []string
+
+	for _, ref := range requestURL.FindAllString(final.Summary, -1) {
+		ref = strings.TrimRight(ref, ".,;:!?")
+		if r, ok := parse(ref); ok && !slices.Contains(named, r) && !slices.Contains(missing, ref) {
+			missing = append(missing, ref)
+		}
+	}
+
+	return missing
 }
 
 // ParseFinish validates the finish tool arguments for delivery or recovery;

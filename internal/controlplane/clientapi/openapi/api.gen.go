@@ -4042,6 +4042,7 @@ func (e WebSearchRest) Valid() bool {
 const (
 	WhatsAppChannelModeAllowlist WhatsAppChannelMode = "allowlist"
 	WhatsAppChannelModeEveryone  WhatsAppChannelMode = "everyone"
+	WhatsAppChannelModeGroups    WhatsAppChannelMode = "groups"
 	WhatsAppChannelModeOwner     WhatsAppChannelMode = "owner"
 )
 
@@ -4051,6 +4052,8 @@ func (e WhatsAppChannelMode) Valid() bool {
 	case WhatsAppChannelModeAllowlist:
 		return true
 	case WhatsAppChannelModeEveryone:
+		return true
+	case WhatsAppChannelModeGroups:
 		return true
 	case WhatsAppChannelModeOwner:
 		return true
@@ -6048,7 +6051,16 @@ type Dispatch struct {
 	Activity *string `json:"activity,omitempty"`
 
 	// ChainEntry One-based position in the Task's effective routing chain.
-	ChainEntry   *int      `json:"chain_entry,omitempty"`
+	ChainEntry *int `json:"chain_entry,omitempty"`
+
+	// CpuSystemUsec The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+	CpuSystemUsec *int64 `json:"cpu_system_usec,omitempty"`
+
+	// CpuUsec The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+	CpuUsec *int64 `json:"cpu_usec,omitempty"`
+
+	// CpuUserUsec The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+	CpuUserUsec  *int64    `json:"cpu_user_usec,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	Effort       *string   `json:"effort,omitempty"`
 	Epoch        int       `json:"epoch"`
@@ -6061,10 +6073,13 @@ type Dispatch struct {
 	FallbackUntil *time.Time `json:"fallback_until,omitempty"`
 
 	// Handoff With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
-	Handoff *bool   `json:"handoff,omitempty"`
-	Id      string  `json:"id"`
-	Model   *string `json:"model,omitempty"`
-	NodeId  string  `json:"node_id"`
+	Handoff *bool  `json:"handoff,omitempty"`
+	Id      string `json:"id"`
+
+	// MemoryPeakBytes The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
+	Model           *string `json:"model,omitempty"`
+	NodeId          string  `json:"node_id"`
 
 	// ProfileVersionId The profile version it ran with; absent for Dispatches from before profiles.
 	ProfileVersionId *string         `json:"profile_version_id,omitempty"`
@@ -6551,7 +6566,7 @@ type GatewayRequest struct {
 	// ModelBase The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
 	ModelBase *string `json:"model_base,omitempty"`
 
-	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+	// MovedOnReason Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
 	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
 	Outcome       GatewayRequestOutcome `json:"outcome"`
 
@@ -11754,7 +11769,7 @@ type WhatsAppChannel struct {
 	// LastError Why the last attempt to connect failed.
 	LastError *string `json:"last_error,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode WhatsAppChannelMode `json:"mode"`
 
 	// Name The Channel's name.
@@ -11814,7 +11829,7 @@ type WhatsAppChannelList struct {
 	Data []WhatsAppChannel `json:"data"`
 }
 
-// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 type WhatsAppChannelMode string
 
 // WhatsAppChannelPerson defines model for WhatsAppChannelPerson.
@@ -11834,7 +11849,7 @@ type WhatsAppChannelSettings struct {
 	Bot     *string `json:"bot,omitempty"`
 	Enabled *bool   `json:"enabled,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode *WhatsAppChannelMode `json:"mode,omitempty"`
 
 	// Owner The owner's own WhatsApp number, with its country code; needed to link a new Channel.

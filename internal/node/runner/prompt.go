@@ -131,6 +131,10 @@ const rules =
 	// Codex codex-rs/linux-sandbox/src/linux_run_main.rs:59-61 uses bubblewrap for security isolation, not this.
 	"- Keep temporary files and directories under $TMPDIR, private to this task and removed after it ends. " +
 	"Never use /tmp or another hard-coded temp path, even for databases, sockets or clones you start yourself.\n" +
+	// Issue #2212 / #2338: ShellCheck SC2115 ("Use \"${var:?}\" to ensure this never expands to /*");
+	// Buildkite internal/cache/restore.go:699-708; deploy/coordinator/setup-box.sh:15.
+	"- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty or `/`: " +
+	"write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n" +
 	// Issue #2261: guard destructive deletes against empty or root paths. From: ShellCheck SC2115;
 	// buildkite/agent cache cleaner refusing empty, `.`, `/` (internal/cache/restore.go:699-708) and
 	// protected directories including home (internal/cache/restore.go:723-731).
@@ -195,9 +199,15 @@ const rules =
 // last. That the recovery note, a follow-up and a Gate come after the spec
 // follows Anthropic's Fable 5.2 page, which puts what changed in the newest
 // turn; the exact order is inferred.
+// isReadOnlyOffer reports whether an offer is for a read-only role-routed worker (any role other than implementer),
+// shared by Prompt, followUp, and canPublish so their predicates stay in sync (issue #1682).
+func isReadOnlyOffer(o nodeproto.Offer) bool {
+	return o.RoleRouted && o.Profile != "implementer"
+}
+
 func Prompt(d statedb.Dispatch) string {
 	o := d.Offer
-	readOnly := o.RoleRouted && o.Profile != "implementer"
+	readOnly := isReadOnlyOffer(o)
 
 	// Issue #952: a read-only worker may also use its scratch copy (below), so every "only here" line names it.
 	here := "this directory"
@@ -418,7 +428,7 @@ func followUp(d statedb.Dispatch) string {
 
 	next := "Continue in this directory, then call `finish` again.\n"
 	switch {
-	case d.Offer.Repo != "" && d.Offer.RoleRouted && d.Offer.Profile != "implementer":
+	case d.Offer.Repo != "" && isReadOnlyOffer(d.Offer):
 		next = "Continue in this worktree and leave it unchanged: do not edit, commit or push. " +
 			"Report through `finish` again.\n"
 	case d.Offer.Repo != "":

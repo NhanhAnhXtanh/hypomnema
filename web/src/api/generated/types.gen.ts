@@ -547,6 +547,22 @@ export type Dispatch = {
    * One line about the newest thing the worker said or did.
    */
   activity?: string;
+  /**
+   * The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+   */
+  memory_peak_bytes?: number;
+  /**
+   * The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+   */
+  cpu_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+   */
+  cpu_user_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+   */
+  cpu_system_usec?: number;
 };
 
 export type TranscriptItemKind = 'message' | 'reasoning' | 'tool_call' | 'tool_result' | 'notice';
@@ -2577,9 +2593,9 @@ export type WhatsAppChannelList = {
 };
 
 /**
- * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+ * Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
  */
-export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'everyone';
+export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'groups' | 'everyone';
 
 export type WhatsAppChannelSettings = {
   /**
@@ -4799,7 +4815,7 @@ export type GatewayRequest = {
   error?: string;
   cooling_code?: CoolingCode;
   /**
-   * Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+   * Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
    */
   moved_on_reason?: string;
   /**
