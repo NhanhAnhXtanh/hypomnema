@@ -70,6 +70,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The GitHub App's page in the signed-in window, where `docs/github-app.md` registers and installs it.
+    @objc func openGitHubApp(_: Any?) {
+        guard let main, let server = savedServer else {
+            showConnection()
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        main.showWindow(nil)
+        main.open(NavigationPolicy.gitHubAppSetup(on: server))
+    }
+
     @objc func openConnection(_: Any?) {
         showConnection()
     }
@@ -96,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if connection == nil {
             connection = ConnectionWindowController(
                 server: savedServer,
-                signedIn: savedServer.flatMap { keychain.load(origin: $0) } != nil,
+                signedIn: savedServer.flatMap { keychain.load(origin: $0) }.map { !$0.isExpired() } ?? false,
                 signIn: { [weak self] session in self?.signedIn(session) },
                 signOut: { [weak self] in self?.signOut() })
         }
@@ -159,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withTitle: "Connection…", action: #selector(openConnection(_:)), keyEquivalent: "")
         connection.target = self
         connection.identifier = NSUserInterfaceItemIdentifier("status-connection")
+        let gitHubApp = menu.addItem(
+            withTitle: "GitHub App…", action: #selector(openGitHubApp(_:)), keyEquivalent: "")
+        gitHubApp.target = self
+        gitHubApp.identifier = NSUserInterfaceItemIdentifier("status-github-app")
         menu.addItem(.separator())
         let quit = menu.addItem(
             withTitle: "Quit Hypomnema", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
