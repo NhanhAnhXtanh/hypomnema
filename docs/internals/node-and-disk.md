@@ -77,3 +77,65 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   forking children do not race open directory handles (valid because the node never spawns with `CLONE_NEWUSER`).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
+
+## Repairing a node whose home or binary was lost
+
+When a node's home (`~/.hypomnema-node`) or binary (`<nodeHome>/bin/hypomnema-node`) is deleted, repair it in place
+without registering a new node. `hypomnema-node install` is repeatable: it rewrites `config.json`, replaces the binary,
+checks connectivity, and restarts the service (`internal/node/install.go`). This follows the same in-place re-registration
+pattern as GitHub Actions runner (`config.sh --replace`), Buildkite agent (`install.sh` + reusable registration token),
+and Gitea `act_runner` (`scripts/run.sh` re-running `register` when its state file is missing).
+
+1. **Mint a replacement token on the control plane** (with `HYPOMNEMA_DATABASE_PATH` set):
+
+   ```sh
+   hypomnema nodes token add <node> recovery
+   ```
+
+   `<node>` is the existing node's name or ID. The command prints the token secret once.
+
+2. **Reinstall the node on the machine** using that token:
+
+   - If the binary or node home was lost, re-run the control plane's install script (pass `HYPOMNEMA_NODE_TOKEN`, or
+     omit it on a TTY to paste the token at the prompt):
+
+     ```sh
+     curl -fsSL https://<control-plane>/install/node.sh | HYPOMNEMA_NODE_TOKEN=<token> sh
+     ```
+
+     If the node used non-default install flags, forward them after `sh -s --`:
+
+     ```sh
+     curl -fsSL https://<control-plane>/install/node.sh | HYPOMNEMA_NODE_TOKEN=<token> sh -s -- \
+       [--home <dir>] [--worktree-root <dir>] [--device android] [--no-start]
+     ```
+
+   - If `hypomnema-node` is already on the machine, run `install` directly:
+
+     ```sh
+     HYPOMNEMA_NODE_TOKEN=<token> hypomnema-node install --url https://<control-plane> \
+       [--home <dir>] [--worktree-root <dir>] [--device android] [--no-start]
+     ```
+
+3. **Verify the node reconnected** on the control plane:
+
+   ```sh
+   hypomnema nodes list
+   ```
+
+   Confirm `<node>` keeps its original ID and shows `connected`.
+
+4. **Revoke the lost token** on the control plane:
+
+   ```sh
+   hypomnema nodes token list <node>
+   hypomnema nodes token revoke <token-id>
+   ```
+
+- **What is kept:** the node keeps its ID, name, status, capacity and reserve settings (`--max`, `--reserve-cpu`,
+  `--reserve-memory`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
+- **What is lost:** local state under `<nodeHome>` (`state.db`, `config.json`, `bin/hypomnema-node`), bare mirrors and
+  per-Task worktrees under `<worktreeRoot>` (default `<nodeHome>/worktrees`), per-Dispatch run directories and private
+  temp (`<nodeHome>/run/<dispatch>/tmp`), shared caches (`<nodeHome>/cache`), and locally installed managed CLIs/skills
+  (which the daemon re-syncs from the control plane after reconnecting). Any in-flight Dispatches whose shims or
+  worktrees were removed cannot complete and will time out or be retried by the control plane.
