@@ -57,7 +57,8 @@ Two deployables, all Go:
   (Claude Code through `ANTHROPIC_BASE_URL`, issue #381; Codex as its model provider, issue #107), and the owner's
   own tools ([decision](decisions/2026-11-10-model-gateway.md)); between that decision and those issues a vendor's
   CLI was meant to talk to its vendor directly. It is an OpenAI-compatible API over a declared model table, with
-  one adapter per kind of provider, translation through one hub format when the upstream speaks another, an account pinned per session, and usage recorded per key.
+  one adapter per kind of provider, translation through one hub format when the upstream speaks another,
+  an account pinned per session, and usage recorded per key.
 - **One store of accounts.** The owner adds an API key or a subscription (Claude, Codex, Antigravity) once
   in the web client; the secret is kept by the vault, and only the control plane refreshes a subscription's refresh
   token. An account is served only by the gateway, through an adapter that builds the request as the vendor's client
