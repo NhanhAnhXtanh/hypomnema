@@ -444,7 +444,11 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	cn.mu.Unlock()
 
 	go cn.questions(ctx)
-	go cn.roster(ctx)
+
+	if !cn.caps.Unlisted {
+		go cn.roster(ctx)
+	}
+
 	go cn.drain(ctx)
 }
 

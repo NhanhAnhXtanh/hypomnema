@@ -127,7 +127,15 @@ func TestTheOwnersListOfDestinations(t *testing.T) {
 		assert.True(t, list.None(), none)
 	}
 
-	for _, bad := range []string{"none," + wa, "telegram:main:1", "zalo:main:", "zalo::1", "whatsapp:main:a b"} {
+	// A Zalo Channel of the Routine's Bot is named by the Channel's name (issue #2267).
+	zc := "zalo-channel:support:zgr-0000000000000001"
+	list, err = routinestore.ParseDestinations(zc, za)
+	require.NoError(t, err)
+	assert.Equal(t, []string{zc, za}, list.Strings())
+
+	for _, bad := range []string{
+		"none," + wa, "telegram:main:1", "zalo:main:", "zalo::1", "whatsapp:main:a b", "zalo-channel::zgr-1",
+	} {
 		_, err = routinestore.ParseDestinations(bad)
 		require.ErrorIs(t, err, orchestration.ErrInvalid, bad)
 	}

@@ -68,6 +68,22 @@ func (f *messenger) send(_ context.Context, integration, label string, out messa
 	return messaging.Message{ID: fmt.Sprintf("msg.%d", len(f.sent))}, nil
 }
 
+// post stands in for a Zalo Channel's bot (issue #2267): it records what was posted, as send does, with the Bot.
+func (f *messenger) post(_ context.Context, bot, channel, chat, text, fileName string, file []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	line := bot + " via " + routinestore.DeliverZaloChannel + ":" + channel + ":" + chat + "|" + text
+	if fileName != "" {
+		line += "|" + fileName
+		f.files = append(f.files, file)
+	}
+
+	f.sent = append(f.sent, line)
+
+	return nil
+}
+
 // fails queues the next send's error through an integration.
 func (f *messenger) fails(integration string, err error) {
 	f.mu.Lock()
@@ -115,7 +131,7 @@ func delivering(t *testing.T, wrap ...func(*world, routines.Routines) routines.R
 	m := &messenger{}
 	w.runner = routines.New(w.svc, kept, routines.Config{
 		Command: []string{"hypomnema-routine"}, Coordinator: w.pi, Owner: w.lark, Now: w.clock.Now, Exec: w.script.exec,
-		Deliver: routines.Messaging{Judge: proxy, Send: m.send, Bots: w.svc},
+		Deliver: routines.Messaging{Judge: proxy, Send: m.send, Bots: w.svc, Post: m.post},
 	})
 
 	return w, m
@@ -364,6 +380,33 @@ func TestAFileIsDeliveredWithItsText(t *testing.T) {
 	alone := w.run(stats.ID, 2)
 	assert.Equal(t, routinestore.DeliveryDelivered, alone.Delivery, alone.Deliveries)
 	assert.Equal(t, wa+"||report.xlsx", m.messages()[3], "a file with no text goes alone")
+}
+
+// Scenario (issue #2267): a Routine delivers to a Zalo Channel of its Bot, zalo-channel:<channel>:<chat>, beside the
+// owner's own Zalo: the text first, then the file, which the Channel's bot sends as a link. The Channel's bot is the
+// Bot's own account, so the service proxy, which judges the owner's Connections, asks nothing.
+func TestARoutineDeliversThroughAZaloChannelOfItsBot(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	chat := w.chat()
+	zc := "zalo-channel:support:zgr-0000000000000001"
+	stats := w.stats(chat, to(zc, "zalo:main:"+zaloGroup))
+
+	report := []byte("PK\x03\x04 a workbook")
+	dir := "/home/coordinator/.hypomnema-coordinator/run/" + stats.ID + "/out"
+	w.script.then(w.leaves(stats.ID, routines.Attachment{Dir: dir, Name: "report.xlsx", Data: report},
+		"Hôm qua: 12 đơn\nMEDIA:"+dir+"/report.xlsx\n"))
+	run := w.run(stats.ID, 1)
+
+	assert.Equal(t, routinestore.DeliveryDelivered, run.Delivery, run.Deliveries)
+	assert.Equal(t, []string{
+		orchestration.DefaultBotID + " via " + zc + "|Hôm qua: 12 đơn",
+		orchestration.DefaultBotID + " via " + zc + "||report.xlsx",
+		"zalo:main:" + zaloGroup + "|Hôm qua: 12 đơn",
+		"zalo:main:" + zaloGroup + "||report.xlsx",
+	}, m.messages(), "the Channel's bot posts the text, then the file, as the Routine's Bot")
+	assert.Empty(t, w.approvals(), "nothing asks the owner")
 }
 
 // Scenario (row 8): a file is delivered only when it is the run's own, at the top of its output directory, and
