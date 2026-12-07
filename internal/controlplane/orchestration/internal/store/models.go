@@ -1174,6 +1174,9 @@ type Node struct {
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
 	BootID              string
+	WorkersCpuPercent   sql.NullFloat64
+	WorkersMemoryBytes  sql.NullInt64
+	RecentStats         sql.NullString
 }
 
 type NodeToken struct {

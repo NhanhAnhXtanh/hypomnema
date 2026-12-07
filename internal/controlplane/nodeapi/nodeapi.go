@@ -1062,6 +1062,7 @@ func (c *session) stats(ctx context.Context, payload json.RawMessage) {
 		err = c.srv.svc.NodeStats(ctx, c.nodeID, orchestration.SystemStats{
 			CPUPercent: hb.Stats.CPUPercent, MemoryUsedBytes: hb.Stats.MemoryUsedBytes,
 			DiskUsedBytes: hb.Stats.DiskUsedBytes, Load1: hb.Stats.Load1, GPUs: gpusOf(hb.Stats.GPUs),
+			WorkersCPUPercent: hb.Stats.WorkersCPUPercent, WorkersMemoryBytes: hb.Stats.WorkersMemoryBytes,
 		})
 	}
 

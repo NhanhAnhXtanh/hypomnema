@@ -74,6 +74,9 @@ type Limit struct {
 	OOMPolicy bool
 	// Reason says why it is off.
 	Reason string
+	// Slice is WorkerSlice's cgroup directory, whose use the node reports with each heartbeat (issue #2287 part 5);
+	// empty when it is off.
+	Slice string
 }
 
 // On says the workers run in WorkerSlice.
@@ -289,6 +292,52 @@ func ScopeResources(dir string) *nodeproto.Resources {
 	}
 
 	return &out
+}
+
+// SlicePath is a systemd slice's cgroup path under its manager: each dash of its name nests it in the slice named by
+// what comes before (systemd.slice(5)), so hypomnema-workers.slice is hypomnema.slice/hypomnema-workers.slice.
+func SlicePath(name string) string {
+	base := strings.TrimSuffix(name, ".slice")
+	parts := make([]string, 0, strings.Count(base, "-")+1)
+
+	for i, r := range base {
+		if r == '-' {
+			parts = append(parts, base[:i]+".slice")
+		}
+	}
+
+	return filepath.Join(append(parts, name)...)
+}
+
+// SliceUsage is what the processes in a cgroup directory use now: its CPU time so far in microseconds (cpu.stat
+// usage_usec, which cgroup v2 keeps whether or not the cpu controller is on) and its memory.current, which every
+// kernel with cgroup v2 has, unlike memory.peak (Documentation/admin-guide/cgroup-v2.rst). A directory that does not
+// exist holds nothing yet: systemd makes a slice's directory when its first unit starts.
+func SliceUsage(dir string) (cpuUsec, memoryBytes int64, err error) {
+	stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat")) //nolint:gosec // the kernel's file
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+
+	if err != nil {
+		return 0, 0, err
+	}
+
+	if cpuUsec, err = eventCount(stat, "usage_usec"); err != nil {
+		return 0, 0, err
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "memory.current")) //nolint:gosec // the kernel's file
+	if err != nil {
+		return 0, 0, err
+	}
+
+	memoryBytes, err = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || memoryBytes < 0 {
+		return 0, 0, fmt.Errorf("memory.current is %q", strings.TrimSpace(string(raw)))
+	}
+
+	return cpuUsec, memoryBytes, nil
 }
 
 // eventCount is the count of a key of a cgroup's flat-keyed events file, such as memory.events or cgroup.events.

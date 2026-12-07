@@ -90,7 +90,13 @@ const fleet = (on: boolean) => ({
   ],
 })
 
-async function fakeServer(page: Page, diskPressure = false, memoryLimits = false, clis = false) {
+async function fakeServer(
+  page: Page,
+  diskPressure = false,
+  memoryLimits = false,
+  clis = false,
+  others = false,
+) {
   let nodes = [
     // This one runs agy beside Claude Code, as its workers can since issue #1956.
     node("nod_1", "aioffice-app", {
@@ -156,6 +162,23 @@ async function fakeServer(page: Page, diskPressure = false, memoryLimits = false
         ],
       }),
       nodes[1],
+      nodes[2],
+    ]
+  }
+  if (others) {
+    nodes = [
+      node("nod_1", "aioffice-app", {
+        stats: {
+          cpu_percent: 68,
+          memory_used_bytes: 20 * GiB,
+          disk_used_bytes: 150 * GiB,
+          load1: 5.4,
+          others_cpu_percent: 52.4,
+          others_memory_bytes: 9 * GiB,
+          at: now,
+        },
+      }),
+      node("nod_2", "gpu-box"),
       nodes[2],
     ]
   }
@@ -259,6 +282,23 @@ for (const theme of ["light", "dark"] as const) {
       "Memory not limited",
     )
     await shot(page, `machines-memory-${theme}`)
+  })
+}
+
+// Scenario: a machine that measures its workers says what its other processes use under its CPU and memory, the
+// share of a CI runner or a local model that keeps new work away from it (issue #2287); one that does not measure
+// its workers says nothing of them.
+for (const theme of ["light", "dark"] as const) {
+  test(`a machine says what its other processes use in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    await fakeServer(page, false, false, false, true)
+    await page.goto("/settings/machines")
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    const shared = page.getByRole("article", { name: "aioffice-app" })
+    await expect(shared).toContainText("Others 52%")
+    await expect(shared).toContainText("Others 9.0 GiB")
+    await expect(page.getByRole("article", { name: "gpu-box" })).not.toContainText("Others")
+    await shot(page, `machines-others-${theme}`)
   })
 }
 

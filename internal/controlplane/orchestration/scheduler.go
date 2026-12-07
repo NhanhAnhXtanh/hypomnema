@@ -662,6 +662,10 @@ func placeNew(p *placement, task store.Task, r resolved, host where, recentExpir
 			return nil, ReasonNodesFull
 		}
 
+		if runtime != "" && p.anyBusy(runtime, host) {
+			return nil, ReasonNodesBusy
+		}
+
 		if runtime != "" && p.anyLowMemory(runtime, host) {
 			return nil, ReasonNodesLowMemory
 		}
@@ -754,11 +758,11 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 }
 
 // resolvesByItself reports whether a wait ends without anyone acting: a
-// cooling account, or every node that could run it full now. Such a wait is
+// cooling account, or every node that could run it full or busy now. Such a wait is
 // not escalated.
 func resolvesByItself(reason string) bool {
 	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
-		reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+		reason == ReasonNodesFull || reason == ReasonNodesLowDisk || reason == ReasonNodesBusy
 }
 
 // waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane
