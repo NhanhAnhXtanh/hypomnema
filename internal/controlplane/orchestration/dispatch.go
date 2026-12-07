@@ -236,6 +236,9 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 	if host.node != "" && spec.NodeID != host.node {
 		return "", "", false, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
 	}
+	if n, ok := p.nodes[spec.NodeID]; ok && !n.chooses(host) {
+		return "", "", false, fmt.Errorf("%w: node %s takes only work that names it", ErrInvalid, n.row.Name)
+	}
 
 	if err := p.checkNode(spec.NodeID, spec.Runtime, host); err != nil {
 		return "", "", false, err

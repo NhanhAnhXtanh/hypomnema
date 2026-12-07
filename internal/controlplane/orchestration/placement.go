@@ -587,10 +587,10 @@ type where struct {
 }
 
 // chooses reports whether placement may choose the node for a new Conversation of the work: the node the Task names,
-// and only it, or for a Task that names none, any node that is not named-only (issue #2297). Every path that starts
-// a new Conversation goes through pickNode, so a retry, a hand-off to another chain entry and a recovery after a node
-// is lost keep to it too. As a cordon in Kubernetes keeps new pods off a node and lets those on it run, a Conversation
-// that goes on stays on its node.
+// and only it, or for a Task that names none, any node that is not named-only (issue #2297). pickNode, placeHandoff
+// and conversationFor ask it before a new Conversation, so a retry, a hand-off and a recovery after a node is lost
+// keep to it too. As a cordon in Kubernetes keeps new pods off a node and lets those on it run, a Conversation that
+// goes on stays on its node.
 func (n *nodeLoad) chooses(w where) bool {
 	if w.node != "" {
 		return n.row.ID == w.node

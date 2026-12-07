@@ -329,7 +329,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 					return err
 				}
 			}
+			// A Task waiting for the node it names says so, however busy its accounts are (issue #2297).
 			full := spec == nil && !r.gateway && !bound && p.full(r.runtime) &&
+				!strings.HasPrefix(reason, ReasonNamedNodeOffline) &&
 				(resolvesByItself(reason) || reason == ReasonNodesLowMemory)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
@@ -470,9 +472,19 @@ func groupOfRun(ctx context.Context, q *store.Queries, run store.Run) (string, i
 // node, where the worktree is, in that worktree. No reference has more than
 // one machine; Orca and t3code keep the working directory when a session
 // moves to another agent, and here that directory is on one node (inferred).
-func placeHandoff(p *placement, conv store.Conversation, b resolved, host where) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+// A node made named-only since takes no new Conversation of a Task that does
+// not name it (issue #2297), so the backup starts as new work does instead.
+func placeHandoff(p *placement, task store.Task, conv store.Conversation, b resolved, host where,
+	recentExpiries map[string]bool,
+) (*DispatchSpec, string) {
+	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) {
 		return nil, ""
+	}
+	if n, ok := p.nodes[conv.NodeID]; ok && !n.chooses(host) {
+		return placeNew(p, task, b, host, recentExpiries)
+	}
+	if p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+		return nil, p.namedDown(host)
 	}
 
 	account := profilestore.GatewayAccountRef
@@ -566,7 +578,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// A Task the routing moved to another entry leaves its Conversation, which no model answered, for a new one in
 	// its worktree, as going back up its chain does (issue #1446).
 	if open && r.moved {
-		spec, reason := placeHandoff(p, conv, r, host)
+		spec, reason := placeHandoff(p, task, conv, r, host, recentExpiries)
 		return spec, reason, nil
 	}
 
@@ -612,7 +624,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// worktree on the same node with a fresh Conversation so edited files are preserved (issue #688).
 	if last, err := q.LastDispatchOfTask(ctx, task.ID); err == nil && last.ResumeFailed == 1 {
 		if prevConv, err := q.GetConversation(ctx, last.ConversationID); err == nil {
-			spec, reason := placeHandoff(p, prevConv, r, host)
+			spec, reason := placeHandoff(p, task, prevConv, r, host, recentExpiries)
 			if spec != nil || reason != "" {
 				return spec, reason, nil
 			}
@@ -1004,7 +1016,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		var spec *DispatchSpec
 		var wait string
 		if open {
-			spec, wait = placeHandoff(p, conv, earlier, host.asking(earlier))
+			spec, wait = placeHandoff(p, task, conv, earlier, host.asking(earlier), recentExpiries)
 		} else {
 			spec, wait = placeNew(p, task, earlier, host.asking(earlier), recentExpiries)
 		}
