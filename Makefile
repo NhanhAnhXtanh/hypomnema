@@ -22,7 +22,7 @@ BINARIES := hypomnema hypomnema-node
 .PHONY: help verify verify-static fmt-check tidy-check lint deps-check cross-build-check sqlc-generate sqlc-check migration-check \
 	migration-create migration-fix goose-version-check \
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
-	web-api-check web-build web-e2e release-node release-controlplane web-doctor \
+	web-api-check swift-api-generate swift-api-check web-build web-e2e release-node release-controlplane web-doctor \
 	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate
 
 help: ## List the targets
@@ -192,6 +192,19 @@ web-api-check: ## Fail when the web client's generated API client is not what th
 	$(WEB) generate:api
 	@git diff --exit-code -- web/src/api/generated
 	@test -z "$$(git status --porcelain -- web/src/api/generated)" || 		{ echo 'the web API client has generated files that are not committed'; exit 1; }
+
+SWIFT_API_GEN := apps/shared/HypomnemaKit/Sources/HypomnemaAPI/Generated
+
+swift-api-generate: ## Regenerate the Swift apps' Client API client from api/openapi.yaml (needs Swift 6.2)
+	swift run --package-path apps/shared/tools swift-openapi-generator generate \
+		--config apps/shared/HypomnemaKit/openapi-generator-config.yaml --output-directory $(SWIFT_API_GEN) \
+		api/openapi.yaml
+
+# As web-api-check, for the Swift apps' generated client; it runs in the Mac app job, which has Swift.
+swift-api-check: swift-api-generate ## Fail when the Swift apps' generated API client is not what the contract generates
+	@git diff --exit-code -- $(SWIFT_API_GEN)
+	@test -z "$$(git status --porcelain -- $(SWIFT_API_GEN))" || \
+		{ echo 'the Swift API client has generated files that are not committed'; exit 1; }
 
 web-build: ## Build the web client into web/dist
 	$(WEB) build
