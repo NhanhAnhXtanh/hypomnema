@@ -121,6 +121,7 @@ export function Conversation({
           )}
           {view.working && <WorkingFor />}
         </StickToBottom.Content>
+        <FollowViewportResize />
         <ScrollDown />
       </StickToBottom>
       {quote.selection && onQuote && (
@@ -412,6 +413,52 @@ function WorkingFor() {
       <span>for {elapsed}</span>
     </div>
   )
+}
+
+// use-stick-to-bottom only observes contentRef, so a shrinking scroll container (software keyboard opening or
+// composer growing) leaves the bottom—including WorkingFor—hidden behind the composer. Keep the bottom pinned
+// whenever the viewport shrinks while the reader has not scrolled up (assistant-ui's thread-viewport-auto-scroll.ts).
+function FollowViewportResize() {
+  const { scrollRef, scrollToBottom, state } = useStickToBottomContext()
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+
+    let prevHeight = el.clientHeight
+    const followIfPinned = () => {
+      if (!state.escapedFromLock) {
+        void scrollToBottom("instant")
+      }
+    }
+
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight
+      if (nextHeight < prevHeight) {
+        followIfPinned()
+      }
+      prevHeight = nextHeight
+    })
+    observer.observe(el)
+
+    const vv = window.visualViewport
+    let prevVisualHeight = vv?.height ?? window.innerHeight
+    const onVisualResize = () => {
+      if (!vv) return
+      if (vv.height < prevVisualHeight) {
+        followIfPinned()
+      }
+      prevVisualHeight = vv.height
+    }
+    vv?.addEventListener("resize", onVisualResize)
+
+    return () => {
+      observer.disconnect()
+      vv?.removeEventListener("resize", onVisualResize)
+    }
+  }, [scrollRef, scrollToBottom, state])
+
+  return null
 }
 
 function ScrollDown() {

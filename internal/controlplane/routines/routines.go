@@ -1166,19 +1166,17 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 	// meanwhile does not tell what a check, which may have read only, printed (issue #1071).
 	// An output delivered outside goes only there (OpenClaw, docs/automation/cron-jobs/delivery.md L44: delivery to a
 	// different chat writes the result only in the destination); one that was not, or may not have been, is told to
-	// the owner in the chat with why, whether or not the Routine announces (issue #1890).
+	// the owner in the chat and in his Inbox with why, whether or not the Routine announces (issue #1890, Z3).
 	quiet := run.Prompt != "" && run.ChatID == ""
 	out := strings.TrimSpace(run.Output)
 
 	switch {
 	case run.Delivery == routinestore.DeliveryNotDelivered:
-		r.tellOwner(ctx, routine, "A routine's output was not delivered", fmt.Sprintf("Routine %q ran (%s), but what "+
-			"it printed was not delivered to each of its destinations:\n%s\n\n%s", routine.Name, run.ID,
-			deliveryLines(run.Deliveries), out), run.ID)
+		_, text, _ := routinestore.DeliveryReport(routine.Name, run)
+		r.tellOwner(ctx, routine, "A routine's output was not delivered", text, run.ID)
 	case run.Delivery == routinestore.DeliveryUnknown:
-		r.tellOwner(ctx, routine, "A routine's delivery is unknown", fmt.Sprintf("Routine %q ran (%s); whether what "+
-			"it printed reached each of its destinations is unknown:\n%s\nLook in that chat before sending it "+
-			"again.\n\n%s", routine.Name, run.ID, deliveryLines(run.Deliveries), out), run.ID)
+		_, text, _ := routinestore.DeliveryReport(routine.Name, run)
+		r.tellOwner(ctx, routine, "A routine's delivery is unknown", text, run.ID)
 	case len(run.Deliveries) > 0:
 	case run.State == routinestore.RunSucceeded && routine.Announce && out != "" && !quiet:
 		r.tell(ctx, routine.ChatID, fmt.Sprintf("Routine %q ran (%s):\n\n%s", routine.Name, run.ID, out),
@@ -1196,20 +1194,6 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 			"The last: %s\n\nRead it with `hypomnema routines show %s`.", routine.Name, r.botName(ctx, routine.Bot),
 			routine.Failures, cmp.Or(run.Error, routinestore.DeliveryFailure(run.Deliveries)), routine.ID))
 	}
-}
-
-// deliveryLines says how a run went to each destination, one line each.
-func deliveryLines(ds []routinestore.Delivery) string {
-	lines := make([]string, len(ds))
-
-	for i, d := range ds {
-		lines[i] = "- " + d.To + ": " + strings.ReplaceAll(d.Delivery, "_", " ")
-		if d.Error != "" {
-			lines[i] += ": " + d.Error
-		}
-	}
-
-	return strings.Join(lines, "\n")
 }
 
 // botName is what the owner is told a Bot is called: its name, read when told since it may change (issue #466),

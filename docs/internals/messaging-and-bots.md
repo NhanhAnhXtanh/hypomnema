@@ -100,10 +100,14 @@ Routines, Inbox workflows, and media/meeting pipelines.
   under `coordinator` via `HYPOMNEMA_ROUTINE_COMMAND`.
 - **Claiming and grants.** `orchestration/routinestore` owns schedules, due-run claiming, pruning, and owner grants.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.
-- **Delivery.** A script Routine's destinations (`routinestore.Destination`) are the owner's Connections
-  (`whatsapp:<label>:<chat>`, `zalo:<label>:<chat>`), each judged by the service proxy, or a Zalo Channel of the
-  Routine's own Bot (`zalo-channel:<channel>:<chat>`, issue #2267), posted by `channels.Channels.Post` without the
-  proxy: the bot is the Bot's account, not the owner's, and his list is the approval.
+- **External delivery.** A script Routine's owner-set destinations (`routinestore.Destination`) are the owner's
+  Connections (`whatsapp:<label>:<chat id>`, `zalo:<label>:<group id>`), each judged by the service proxy, or a Zalo
+  Channel of the Routine's own Bot (`zalo-channel:<channel>:<chat>`, issue #2267), posted by `channels.Channels.Post`
+  without the proxy: the bot is the Bot's account, not the owner's, and his list is the approval. Each delivers output
+  (and at most one `MEDIA:` file) without retrying. A `not_delivered` or `unknown` run is reported in the Routine's
+  chat (or Lark Channels when it has none) and recorded atomically with the run's settlement (`FinishRoutineRun` →
+  `inboxstore.TellRoutineDeliveryTx`) as one idempotent owner Inbox item linked to the Routine's chat, without
+  emitting `inbox.item_created`.
 
 ## Meetings, speech, videos, and Muse
 
