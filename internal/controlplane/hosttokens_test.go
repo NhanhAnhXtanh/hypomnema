@@ -253,15 +253,20 @@ func TestGitLabProjectAccessTokenRepoCheckOnCreateRun(t *testing.T) {
 		logger: slog.New(slog.DiscardHandler),
 		ways: &connproxy.Transports{
 			Direct: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-				if r.Header.Get("Authorization") != "Bearer glpat-proj-a" || r.URL.Host != host {
+				user, got, ok := r.BasicAuth()
+				if !ok || user != "oauth2" || got != "glpat-proj-a" || r.URL.Host != host {
 					return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(``))}, nil
 				}
 
-				switch r.URL.EscapedPath() {
-				case "/api/v4/projects/team%2Fproject-a":
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+				switch r.URL.Path {
+				case "/team/project-a.git/info/refs":
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/x-git-upload-pack-advertisement"}},
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
 				default:
-					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(``))}, nil
 				}
 			}),
 		},

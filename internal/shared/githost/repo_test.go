@@ -24,14 +24,34 @@ func TestCheckRepo(t *testing.T) {
 		t.Parallel()
 
 		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			assert.Equal(t, "Bearer glpat-proj-a", r.Header.Get("Authorization"))
+			user, pass, hasAuth := r.BasicAuth()
+			assert.True(t, hasAuth)
+			assert.Equal(t, "oauth2", user)
+			assert.Equal(t, "glpat-proj-a", pass)
 			assert.Equal(t, "git.company.example", r.URL.Host)
+			assert.Equal(t, "git-upload-pack", r.URL.Query().Get("service"))
 
-			switch r.URL.EscapedPath() {
-			case "/api/v4/projects/team%2Fsub%2Fproject-a":
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
-			case "/api/v4/projects/team%2Fsub%2Fproject-b":
-				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+			switch r.URL.Path {
+			case "/team/sub/project-a.git/info/refs":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/x-git-upload-pack-advertisement"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			case "/team/sub/project-b.git/info/refs":
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(``))}, nil
+			case "/team/sub/login-redirect.git/info/refs":
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": {"https://git.company.example/users/sign_in"}},
+					Body:       io.NopCloser(strings.NewReader(``)),
+				}, nil
+			case "/team/sub/login-html.git/info/refs":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/html; charset=utf-8"}},
+					Body:       io.NopCloser(strings.NewReader("<html>Sign in</html>")),
+				}, nil
 			default:
 				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(``))}, nil
 			}
@@ -48,6 +68,16 @@ func TestCheckRepo(t *testing.T) {
 		assert.False(t, ok)
 
 		ok, err = CheckRepo(ctx, client, GitLab,
+			Repo{Host: "git.company.example", Path: "team/sub/login-redirect"}, "glpat-proj-a")
+		require.NoError(t, err)
+		assert.False(t, ok)
+
+		ok, err = CheckRepo(ctx, client, GitLab,
+			Repo{Host: "git.company.example", Path: "team/sub/login-html"}, "glpat-proj-a")
+		require.NoError(t, err)
+		assert.False(t, ok)
+
+		ok, err = CheckRepo(ctx, client, GitLab,
 			Repo{Host: "git.company.example", Path: "team/sub/boom"}, "glpat-proj-a")
 		require.Error(t, err)
 		assert.False(t, ok)
@@ -60,9 +90,18 @@ func TestCheckRepo(t *testing.T) {
 		var seen []string
 
 		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			user, pass, hasAuth := r.BasicAuth()
+			assert.True(t, hasAuth)
+			assert.Equal(t, "x-access-token", user)
+			assert.Equal(t, "ghp-tok", pass)
+
 			seen = append(seen, r.URL.String())
 
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/x-git-upload-pack-advertisement"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
 		})}
 
 		ok, err := CheckRepo(ctx, client, GitHub, Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, "ghp-tok")
@@ -74,8 +113,8 @@ func TestCheckRepo(t *testing.T) {
 		assert.True(t, ok)
 
 		assert.Equal(t, []string{
-			"https://api.github.com/repos/kl3inIT/hypomnema",
-			"https://ghe.company.example/api/v3/repos/org/app",
+			"https://github.com/kl3inIT/hypomnema.git/info/refs?service=git-upload-pack",
+			"https://ghe.company.example/org/app.git/info/refs?service=git-upload-pack",
 		}, seen)
 	})
 }

@@ -363,12 +363,31 @@ func (c connections) Of(ctx context.Context, host, label string) (string, error)
 // repoCheckTimeout bounds a single repository access check against a git host.
 const repoCheckTimeout = 10 * time.Second
 
-// CanReadRepo reports whether conn's token can read path on its host of kind
-// (issue #2319). It opens the Connection's vault secret and probes the host
-// over the Connection's configured proxy/dial route.
+// CanReadRepo reports whether the worker's credential for conn can read path on
+// its host of kind (issue #2319). On github.com, workers prefer the GitHub
+// App's installation token when the App covers the repository (nodeapi.go), so
+// CanReadRepo checks the App first and falls back to the Connection's vault
+// token over the Connection's configured proxy/dial route.
 func (c connections) CanReadRepo(
 	ctx context.Context, kind githost.Kind, conn orchestration.Connection, path string,
 ) (bool, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, repoCheckTimeout)
+	defer cancel()
+
+	var appErr error
+	if kind == githost.GitHub && conn.Integration == githost.GitHubHost && c.app != nil {
+		tok, ok, err := c.app.TokenFor(checkCtx, conn.Integration, path)
+		if err == nil && ok && tok.Value != "" {
+			return true, nil
+		}
+
+		appErr = err
+	}
+
+	if conn.Secret == "" {
+		return false, appErr
+	}
+
 	if c.vault == nil {
 		return false, fmt.Errorf("no vault is configured to check %s:%s", conn.Integration, conn.Label)
 	}
@@ -380,7 +399,7 @@ func (c connections) CanReadRepo(
 
 	token := opened.Payload[vault.KeyValue]
 	if token == "" {
-		return false, nil
+		return false, appErr
 	}
 
 	var transport http.RoundTripper
@@ -393,11 +412,13 @@ func (c connections) CanReadRepo(
 		transport = way
 	}
 
-	checkCtx, cancel := context.WithTimeout(ctx, repoCheckTimeout)
-	defer cancel()
-
-	return githost.CheckRepo(checkCtx, &http.Client{Transport: transport}, kind,
+	allowed, err := githost.CheckRepo(checkCtx, &http.Client{Transport: transport}, kind,
 		githost.Repo{Host: conn.Integration, Path: path}, token)
+	if allowed || err != nil {
+		return allowed, err
+	}
+
+	return false, appErr
 }
 
 // vaultError turns the vault's errors into the ones the APIs answer with,

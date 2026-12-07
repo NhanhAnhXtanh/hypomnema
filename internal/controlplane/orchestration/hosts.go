@@ -416,8 +416,9 @@ func (s *Service) resolveRepo(ctx context.Context, q *store.Queries, given strin
 }
 
 type repoAccessCheck struct {
-	allowed map[string]bool
-	errors  map[string]error
+	allowed     map[string]bool
+	hostAllowed map[string]bool
+	errors      map[string]error
 }
 
 type repoAccessCandidate struct {
@@ -491,15 +492,36 @@ func (s *Service) probeRunRepoAccess(ctx context.Context, nr NewRun) (*repoAcces
 	}
 
 	res := &repoAccessCheck{
-		allowed: make(map[string]bool, len(candidates)),
-		errors:  make(map[string]error),
+		allowed:     make(map[string]bool, len(candidates)),
+		hostAllowed: make(map[string]bool),
+		errors:      make(map[string]error),
 	}
 
+	hasGitHubCandidate := false
+
 	for _, cand := range candidates {
+		if cand.conn.Integration == githost.GitHubHost {
+			hasGitHubCandidate = true
+		}
+
 		allowed, err := s.repoAccess.CanReadRepo(ctx, cand.kind, cand.conn, path)
 		res.allowed[Use(cand.conn.Integration, cand.conn.Label)] = allowed
 		if err != nil && res.errors[cand.conn.Integration] == nil {
 			res.errors[cand.conn.Integration] = err
+		}
+	}
+
+	// A GitHub App installation can grant workers access to github.com even when
+	// no github.com PAT Connection exists; check it for unrestricted callers.
+	if !hasGitHubCandidate && (targetHost == "" || targetHost == githost.GitHubHost) &&
+		strings.Count(path, "/") == 1 && (callerBot == nil || !callerBot.Connections.Limited) {
+		allowed, err := s.repoAccess.CanReadRepo(ctx, githost.GitHub, Connection{Integration: githost.GitHubHost}, path)
+		if allowed {
+			res.hostAllowed[githost.GitHubHost] = true
+		}
+
+		if err != nil && res.errors[githost.GitHubHost] == nil {
+			res.errors[githost.GitHubHost] = err
 		}
 	}
 
@@ -712,6 +734,11 @@ func gitHostsForRepo(bot *Bot, path string, known map[string]githost.Kind, conns
 		if connectionHoldsRepo(c, bot, path, checked) {
 			matchingHosts = append(matchingHosts, c.Integration)
 		}
+	}
+
+	if checked != nil && checked.hostAllowed[githost.GitHubHost] && (bot == nil || !bot.Connections.Limited) {
+		allHosts = append(allHosts, githost.GitHubHost)
+		matchingHosts = append(matchingHosts, githost.GitHubHost)
 	}
 
 	slices.Sort(allHosts)
