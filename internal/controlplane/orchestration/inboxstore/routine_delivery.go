@@ -30,8 +30,26 @@ const routineDeliveryHash = "routine-delivery"
 
 // TellRoutineDelivery adds, as the system, one open owner Inbox item for a Routine run whose external delivery failed
 // or ended unknown (issue #1890, Z3), or returns the existing item unchanged (added false) when one already exists for
-// that run.
+// that run. It does not emit inbox.item_created, so a Routine with --on inbox.item_created --deliver never re-triggers
+// itself into re-delivering.
 func (s *Store) TellRoutineDelivery(ctx context.Context, n DeliveryNotice) (t Todo, added bool, err error) {
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		t, added, err = s.TellRoutineDeliveryTx(ctx, q, now, n)
+
+		return err
+	})
+	if err != nil {
+		return Todo{}, false, err
+	}
+
+	return t, added, nil
+}
+
+// TellRoutineDeliveryTx records the owner Inbox notice inside the transaction that settles the Routine run
+// (following AddReviewStallTx), so a shutdown between settling the run and notifying external channels cannot lose the
+// Inbox item. It does not emit inbox.item_created.
+func (s *Store) TellRoutineDeliveryTx(ctx context.Context, q *store.Queries, now int64, n DeliveryNotice,
+) (t Todo, added bool, err error) {
 	switch {
 	case n.RunID == "" || len(n.RunID) > MaxID:
 		return Todo{}, false, fmt.Errorf("%w: a delivery notice has a run id of 1 to %d characters",
@@ -56,56 +74,44 @@ func (s *Store) TellRoutineDelivery(ctx context.Context, n DeliveryNotice) (t To
 		return Todo{}, false, err
 	}
 
-	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		row, err := q.GetTodoByIdempotencyKey(ctx, nullString(key))
+	row, err := q.GetTodoByIdempotencyKey(ctx, nullString(key))
 
-		switch {
-		case err == nil && row.IdempotencyHash.String != routineDeliveryHash:
-			return fmt.Errorf("%w: the key of a delivery notice is another to-do's", storeerr.ErrConflict)
-		case err == nil:
-			t, err = s.get(ctx, q, row.ID)
+	switch {
+	case err == nil && row.IdempotencyHash.String != routineDeliveryHash:
+		return Todo{}, false, fmt.Errorf("%w: the key of a delivery notice is another to-do's", storeerr.ErrConflict)
+	case err == nil:
+		t, err = s.get(ctx, q, row.ID)
 
-			return err
-		case !errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("reading the delivery notice of %s: %w", n.RunID, err)
-		}
+		return t, false, err
+	case !errors.Is(err, sql.ErrNoRows):
+		return Todo{}, false, fmt.Errorf("reading the delivery notice of %s: %w", n.RunID, err)
+	}
 
-		id := s.newID("tdo")
-		if err := q.InsertTodo(ctx, store.InsertTodoParams{
-			ID: id, Title: truncate(strings.TrimSpace(n.Title), MaxTitle), DueKind: DueNone, AssigneeKind: Me,
-			State: Open, Notes: truncate(strings.TrimSpace(n.Notes), MaxNotes),
-			SourceKind: sourceKind, SourceID: sourceID, SourceRef: ref,
-			CreatedByKind: system.Kind, CreatedBy: system.ID,
-			IdempotencyKey: nullString(key), IdempotencyHash: nullString(routineDeliveryHash), Now: now,
-		}); err != nil {
-			return fmt.Errorf("adding the delivery notice of %s: %w", n.RunID, err)
-		}
+	id := s.newID("tdo")
+	if err := q.InsertTodo(ctx, store.InsertTodoParams{
+		ID: id, Title: truncate(strings.TrimSpace(n.Title), MaxTitle), DueKind: DueNone, AssigneeKind: Me,
+		State: Open, Notes: truncate(strings.TrimSpace(n.Notes), MaxNotes),
+		SourceKind: sourceKind, SourceID: sourceID, SourceRef: ref,
+		CreatedByKind: system.Kind, CreatedBy: system.ID,
+		IdempotencyKey: nullString(key), IdempotencyHash: nullString(routineDeliveryHash), Now: now,
+	}); err != nil {
+		return Todo{}, false, fmt.Errorf("adding the delivery notice of %s: %w", n.RunID, err)
+	}
 
-		made, err := q.GetTodo(ctx, id)
-		if err != nil {
-			return fmt.Errorf("reading the to-do added: %w", err)
-		}
-
-		if err := addEvent(ctx, q, id, now, 1, system, EventCreated, map[string]any{}, fields(made)); err != nil {
-			return err
-		}
-
-		if err := queuePush(ctx, q, now, system, id); err != nil {
-			return err
-		}
-
-		added = true
-		t, err = s.get(ctx, q, id)
-
-		return err
-	})
+	made, err := q.GetTodo(ctx, id)
 	if err != nil {
+		return Todo{}, false, fmt.Errorf("reading the to-do added: %w", err)
+	}
+
+	if err := addEvent(ctx, q, id, now, 1, system, EventCreated, map[string]any{}, fields(made)); err != nil {
 		return Todo{}, false, err
 	}
 
-	if added {
-		s.emitCreated(ctx, t)
+	if err := queuePush(ctx, q, now, system, id); err != nil {
+		return Todo{}, false, err
 	}
 
-	return t, added, nil
+	t, err = s.get(ctx, q, id)
+
+	return t, err == nil, err
 }

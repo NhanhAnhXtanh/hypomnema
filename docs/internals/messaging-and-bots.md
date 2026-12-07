@@ -86,8 +86,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.
 - **External delivery.** A script Routine's owner-set destinations (`whatsapp:<label>:<chat id>` or
   `zalo:<label>:<group id>`) deliver output (and at most one `MEDIA:` file) through the service proxy without
-  retrying. A `not_delivered` or `unknown` run is reported both in the Routine's chat (or Lark Channels when it has
-  none) and as one idempotent owner Inbox item (`inboxstore.TellRoutineDelivery`) linked to the Routine's chat.
+  retrying. A `not_delivered` or `unknown` run is reported in the Routine's chat (or Lark Channels when it has none)
+  and recorded atomically with the run's settlement (`FinishRoutineRun` → `inboxstore.TellRoutineDeliveryTx`) as one
+  idempotent owner Inbox item linked to the Routine's chat, without emitting `inbox.item_created`.
 
 ## Meetings, speech, videos, and Muse
 

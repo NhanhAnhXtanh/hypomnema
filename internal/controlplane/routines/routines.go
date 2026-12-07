@@ -34,7 +34,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
@@ -97,7 +96,6 @@ type Store interface {
 	Undelivered(ctx context.Context, chatID string) ([]orchestration.ChatMessage, error)
 	ListChatMessages(ctx context.Context, chatID string, after int64, limit int) ([]orchestration.ChatMessage, error)
 	TellChat(ctx context.Context, chatID, text, routineID, runID string) error
-	Inbox() *inboxstore.Store
 	GetBot(ctx context.Context, id string) (orchestration.Bot, error)
 	Subscribe(ctx context.Context) <-chan struct{}
 }
@@ -1174,16 +1172,11 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 
 	switch {
 	case run.Delivery == routinestore.DeliveryNotDelivered:
-		text := fmt.Sprintf("Routine %q ran (%s), but what it printed was not delivered to each of its "+
-			"destinations:\n%s\n\n%s", routine.Name, run.ID, deliveryLines(run.Deliveries), out)
+		_, text, _ := routinestore.DeliveryReport(routine.Name, run)
 		r.tellOwner(ctx, routine, "A routine's output was not delivered", text, run.ID)
-		r.tellDeliveryInbox(ctx, routine, run.ID, fmt.Sprintf("Routine %q delivery failed", routine.Name), text)
 	case run.Delivery == routinestore.DeliveryUnknown:
-		text := fmt.Sprintf("Routine %q ran (%s); whether what it printed reached each of its destinations is "+
-			"unknown:\n%s\nLook in that chat before sending it again.\n\n%s", routine.Name, run.ID,
-			deliveryLines(run.Deliveries), out)
+		_, text, _ := routinestore.DeliveryReport(routine.Name, run)
 		r.tellOwner(ctx, routine, "A routine's delivery is unknown", text, run.ID)
-		r.tellDeliveryInbox(ctx, routine, run.ID, fmt.Sprintf("Routine %q delivery is unknown", routine.Name), text)
 	case len(run.Deliveries) > 0:
 	case run.State == routinestore.RunSucceeded && routine.Announce && out != "" && !quiet:
 		r.tell(ctx, routine.ChatID, fmt.Sprintf("Routine %q ran (%s):\n\n%s", routine.Name, run.ID, out),
@@ -1201,20 +1194,6 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 			"The last: %s\n\nRead it with `hypomnema routines show %s`.", routine.Name, r.botName(ctx, routine.Bot),
 			routine.Failures, cmp.Or(run.Error, routinestore.DeliveryFailure(run.Deliveries)), routine.ID))
 	}
-}
-
-// deliveryLines says how a run went to each destination, one line each.
-func deliveryLines(ds []routinestore.Delivery) string {
-	lines := make([]string, len(ds))
-
-	for i, d := range ds {
-		lines[i] = "- " + d.To + ": " + strings.ReplaceAll(d.Delivery, "_", " ")
-		if d.Error != "" {
-			lines[i] += ": " + d.Error
-		}
-	}
-
-	return strings.Join(lines, "\n")
 }
 
 // botName is what the owner is told a Bot is called: its name, read when told since it may change (issue #466),
@@ -1250,17 +1229,6 @@ func (r *Runner) tellOwner(ctx context.Context, routine routinestore.Routine, ti
 	}
 
 	r.tell(ctx, routine.ChatID, text, routine.ID, runID)
-}
-
-func (r *Runner) tellDeliveryInbox(ctx context.Context, routine routinestore.Routine, runID, title, notes string) {
-	if _, _, err := r.store.Inbox().TellRoutineDelivery(ctx, inboxstore.DeliveryNotice{
-		RunID:  runID,
-		ChatID: routine.ChatID,
-		Title:  title,
-		Notes:  strings.TrimSpace(notes),
-	}); err != nil {
-		r.failed(ctx, "recording a failed delivery in the inbox", runID, err)
-	}
 }
 
 func (r *Runner) tell(ctx context.Context, chatID, text, routineID, runID string) {

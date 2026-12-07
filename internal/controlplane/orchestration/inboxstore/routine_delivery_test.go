@@ -1,6 +1,7 @@
 package inboxstore_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,12 +13,15 @@ import (
 
 // Scenario (issue #1890, Z3): TellRoutineDelivery creates one open owner Inbox item per Routine run, linking to the
 // Routine's chat when it has one and falling back to FromRoutine otherwise; calling it again for the same run—even
-// after the owner closes the item—returns the existing item unchanged.
+// after the owner closes the item—returns the existing item unchanged, and it never fires the onCreated hook.
 func TestTellRoutineDeliveryIsIdempotentPerRun(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	ctx := t.Context()
+
+	emitted := 0
+	w.inbox.WithOnCreated(func(context.Context, inboxstore.Todo) { emitted++ })
 
 	first, added, err := w.inbox.TellRoutineDelivery(ctx, inboxstore.DeliveryNotice{
 		RunID:  "rrn_1",
@@ -78,4 +82,5 @@ func TestTellRoutineDeliveryIsIdempotentPerRun(t *testing.T) {
 	require.ErrorIs(t, err, storeerr.ErrInvalid)
 	_, _, err = w.inbox.TellRoutineDelivery(ctx, inboxstore.DeliveryNotice{RunID: "rrn_3", Title: "   "})
 	require.ErrorIs(t, err, storeerr.ErrInvalid)
+	assert.Zero(t, emitted, "delivery notices must not emit inbox.item_created")
 }
