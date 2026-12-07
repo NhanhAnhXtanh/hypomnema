@@ -793,12 +793,7 @@ func newWorld(t *testing.T) *world {
 		pi:       &pi{watchers: map[string][]chan coordinator.Frame{}, working: map[string]bool{}},
 		hearing:  &hearing{},
 		phone:    newPhone(),
-		botAPI:   newBotAPI(t),
 	}
-	w.hooks = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		w.zaloMux.Load().ServeHTTP(rw, r)
-	}))
-	t.Cleanup(w.hooks.Close)
 	w.orch = orchestration.New(db, w.clock, platform.NewID)
 	w.asks = &asking{Service: w.orch, Store: w.orch.Channels(), questions: map[string]orchestration.Question{}}
 	// Any commit wakes the Channels; a chat that is made and never used is one.
@@ -844,14 +839,20 @@ func (w *world) start() {
 		return l
 	}
 
-	zaloKind := zalochannel.New(zalochannel.Config{
-		APIBase: w.botAPI.srv.URL, PublicURL: w.zaloPublic, HTTP: w.botAPI.srv.Client(), Logger: logger,
-	})
-	mux := http.NewServeMux()
-	zaloKind.Register(mux)
-	w.zaloMux.Store(mux)
+	kinds := []channels.Channel{kind{open: connect}, wachannel.New(w.phone)}
 
-	registry, err := channels.NewRegistry(kind{open: connect}, wachannel.New(w.phone), zaloKind)
+	var zaloKind *zalochannel.ZaloChannel
+	if w.botAPI != nil {
+		zaloKind = zalochannel.New(zalochannel.Config{
+			APIBase: w.botAPI.srv.URL, PublicURL: w.zaloPublic, HTTP: w.botAPI.srv.Client(), Logger: logger,
+		})
+		mux := http.NewServeMux()
+		zaloKind.Register(mux)
+		w.zaloMux.Store(mux)
+		kinds = append(kinds, zaloKind)
+	}
+
+	registry, err := channels.NewRegistry(kinds...)
 	require.NoError(w.t, err)
 
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
@@ -862,7 +863,9 @@ func (w *world) start() {
 	w.runAll, w.stop = func() { _ = started.Run(ctx) }, stop
 	w.svc = larkchannel.NewService(channels.NewService(w.asks, w.vault, w.channels))
 	w.waSvc = wachannel.NewService(channels.NewService(w.asks, w.vault, w.channels), w.phone, w.clock, platform.NewID)
-	w.zaloSvc = zalochannel.NewService(channels.NewService(w.asks, w.vault, w.channels), zaloKind)
+	if zaloKind != nil {
+		w.zaloSvc = zalochannel.NewService(channels.NewService(w.asks, w.vault, w.channels), zaloKind)
+	}
 }
 
 // setUp is the owner setting the Channel main up and switching it on, and

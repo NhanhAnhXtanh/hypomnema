@@ -263,7 +263,7 @@ func (w *world) zaloTexts(t *testing.T, n int) []string {
 func TestAZaloChannelChecksItsTokenWithGetMe(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 
 	_, err := w.zaloSvc.Set(t.Context(), zaloChannel, zalochannel.Settings{Token: "999:wrong-token-never-printed"})
 	require.ErrorIs(t, err, orchestration.ErrInvalid)
@@ -297,7 +297,7 @@ func TestAZaloChannelChecksItsTokenWithGetMe(t *testing.T) {
 func TestAZaloChannelTakesUpdatesByWebhookWithItsSecret(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 	w.setUpZalo(t, true, channelstore.ChannelOwner)
 
 	secret := w.secret(t)
@@ -342,7 +342,7 @@ func TestAZaloChannelTakesUpdatesByWebhookWithItsSecret(t *testing.T) {
 func TestAZaloChannelPollsWithoutAPublicAddress(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 	w.setUpZalo(t, false, channelstore.ChannelOwner)
 
 	assert.Empty(t, w.botAPI.of("setWebhook"), "no webhook is set")
@@ -368,7 +368,7 @@ func TestAZaloChannelPollsWithoutAPublicAddress(t *testing.T) {
 func TestAZaloChannelAnswersWhomItsModeLets(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 	w.setUpZalo(t, false, channelstore.ChannelOwner)
 
 	w.botAPI.updates <- zaloDirect("m1", zaloLinh, "hi")
@@ -414,7 +414,7 @@ func TestAZaloChannelAnswersWhomItsModeLets(t *testing.T) {
 func TestAZaloGroupIsAnsweredOnlyOnceOnAndNamed(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 	w.setUpZalo(t, false, channelstore.ChannelOwner)
 
 	w.botAPI.updates <- zaloUpdate("g1", zaloGroup, "GROUP", zaloOwner, "Owner", "@Hypo Bot status?")
@@ -461,7 +461,7 @@ func TestAZaloGroupIsAnsweredOnlyOnceOnAndNamed(t *testing.T) {
 func TestAZaloReplyGoesInBlocksOf2000Characters(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 	w.setUpZalo(t, false, channelstore.ChannelOwner)
 
 	w.botAPI.updates <- zaloDirect("m1", zaloOwner, "tell me everything")
@@ -483,7 +483,7 @@ func TestAZaloReplyGoesInBlocksOf2000Characters(t *testing.T) {
 func TestARoutinePostsThroughAZaloChannel(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := newZaloWorld(t)
 	w.setUpZalo(t, true, channelstore.ChannelOwner)
 
 	err := w.channels.Post(t.Context(), channelstore.KindZalo, "someone-else", zaloChannel, zaloGroup, "x", nil)
@@ -545,4 +545,20 @@ func get(t *testing.T, address string) *http.Request {
 	require.NoError(t, err)
 
 	return req
+}
+
+// newZaloWorld is a world with Zalo's Bot API and the control plane's address Zalo posts to. Only a Zalo test
+// starts them: a test in a synctest bubble cannot wait on a real network listener.
+func newZaloWorld(t *testing.T) *world {
+	t.Helper()
+
+	w := newWorld(t)
+	w.botAPI = newBotAPI(t)
+	w.hooks = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.zaloMux.Load().ServeHTTP(rw, r)
+	}))
+	t.Cleanup(w.hooks.Close)
+	w.start()
+
+	return w
 }
