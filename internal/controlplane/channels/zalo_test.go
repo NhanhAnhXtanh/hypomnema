@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -50,13 +51,11 @@ type botAPI struct {
 	calls []botCall
 	// updates wait for getUpdates, which answers one at a time, as Zalo does.
 	updates chan string
-	// fetched are what the API fetched of the photos it was sent, by their address.
-	fetched map[string][]byte
 	sent    int
 }
 
 func newBotAPI(t *testing.T) *botAPI {
-	api := &botAPI{t: t, updates: make(chan string, 16), fetched: map[string][]byte{}}
+	api := &botAPI{t: t, updates: make(chan string, 16)}
 	api.srv = httptest.NewServer(http.HandlerFunc(api.serve))
 	t.Cleanup(api.srv.Close)
 
@@ -88,7 +87,25 @@ func (a *botAPI) serve(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	var body map[string]string
-	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	if media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); media == "multipart/form-data" {
+		// A photo is uploaded in the field photo, beside chat_id (https://docs.zaloplatforms.com/docs/BOT/apis/sendPhoto).
+		if err := r.ParseMultipartForm(16 << 20); err != nil {
+			a.refuse(rw, http.StatusBadRequest, "Not a form")
+
+			return
+		}
+
+		body = map[string]string{"chat_id": r.FormValue("chat_id")}
+
+		if f, _, err := r.FormFile("photo"); err == nil {
+			data, _ := io.ReadAll(f)
+			_ = f.Close()
+			body["photo"] = string(data)
+		}
+	} else {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
 
 	if method != "getUpdates" {
 		a.mu.Lock()
@@ -126,27 +143,6 @@ func (a *botAPI) serve(rw http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		a.ok(rw, map[string]any{"message_id": id})
 	case "sendPhoto":
-		// Zalo fetches the photo from its address before it answers.
-		fetch, err := http.NewRequestWithContext(r.Context(), http.MethodGet, body["photo"], nil)
-		if err != nil {
-			a.refuse(rw, http.StatusBadRequest, "The photo's address is not one")
-
-			return
-		}
-
-		resp, err := http.DefaultClient.Do(fetch)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			a.refuse(rw, http.StatusBadRequest, "The photo could not be fetched")
-
-			return
-		}
-
-		data, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-
-		a.mu.Lock()
-		a.fetched[body["photo"]] = data
-		a.mu.Unlock()
 		a.ok(rw, map[string]any{"message_id": "bphoto"})
 	default:
 		a.refuse(rw, http.StatusNotFound, "Not found")
@@ -279,7 +275,7 @@ func TestAZaloChannelChecksItsTokenWithGetMe(t *testing.T) {
 	assert.Equal(t, channelstore.KindZalo, st.Channel.Kind)
 	assert.Equal(t, channelstore.ChannelOwner, st.Channel.Mode)
 	assert.Empty(t, st.Channel.OwnerID, "the owner names himself once the bot told him his id")
-	assert.False(t, st.Channel.Enabled)
+	assert.True(t, st.Channel.Enabled, "on, it tells whoever writes to it their id, and answers nobody")
 	assert.NotContains(t, fmt.Sprintf("%+v", st), "never-printed", "the token is not in the Channel")
 
 	kept, err := w.zaloSvc.Secret(t.Context(), st.Channel)
@@ -289,6 +285,68 @@ func TestAZaloChannelChecksItsTokenWithGetMe(t *testing.T) {
 	larks, err := w.svc.List(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, larks, "the Lark Channels do not list a Zalo one")
+}
+
+// Scenario (issue #2267, review of #2270): the owner pastes the token and nothing else, as the first step of setting
+// up; the Channel connects at once, so the owner's first message to the bot is answered with his Zalo user id, which
+// he names himself by. Then his messages reach the Bot.
+func TestANewZaloChannelTellsItsOwnerHisID(t *testing.T) {
+	t.Parallel()
+
+	w := newZaloWorld(t)
+	_, err := w.zaloSvc.Set(t.Context(), zaloChannel, zalochannel.Settings{Token: zaloToken})
+	require.NoError(t, err)
+	w.run(zaloChannel)
+
+	w.botAPI.updates <- zaloDirect("m1", zaloOwner, "hi")
+	assert.Equal(t, []string{zaloOwner + ": This bot takes messages from its owner only.\nYour Zalo user id: " +
+		zaloOwner}, w.zaloTexts(t, 1), "the owner is told his id")
+	assert.Empty(t, w.larkChats(), "and nothing reaches the Bot")
+
+	_, err = w.zaloSvc.Set(t.Context(), zaloChannel, zalochannel.Settings{Owner: zaloOwner})
+	require.NoError(t, err)
+
+	w.botAPI.updates <- zaloDirect("m2", zaloOwner, "hello")
+	dm := w.chatOf(zaloOwner)
+	require.Eventually(t, func() bool { return len(w.texts(dm)) == 1 }, eventual, tick)
+	assert.Equal(t, []string{"owner: hello"}, w.texts(dm))
+}
+
+// Scenario (review of #2270): a Channel removed and set up again with the same name and bot sets its webhook again,
+// with a new secret, and is answered through it; the old secret is refused.
+func TestAZaloChannelSetUpAgainAfterItIsRemovedListens(t *testing.T) {
+	t.Parallel()
+
+	w := newZaloWorld(t)
+	w.setUpZalo(t, true, channelstore.ChannelOwner)
+	old := w.secret(t)
+
+	require.NoError(t, w.zaloSvc.Remove(t.Context(), zaloChannel))
+	assert.Len(t, w.botAPI.of("deleteWebhook"), 1, "the webhook is taken off at Zalo")
+	require.Eventually(t, func() bool { return !w.channels.State(zaloChannel).Connected }, eventual, tick)
+
+	on := true
+	_, err := w.zaloSvc.Set(t.Context(), zaloChannel, zalochannel.Settings{
+		Token: zaloToken, Owner: zaloOwner, Enabled: &on,
+	})
+	require.NoError(t, err)
+	w.run(zaloChannel)
+
+	var hooks []botCall
+
+	require.Eventually(t, func() bool { hooks = w.botAPI.of("setWebhook"); return len(hooks) == 2 }, eventual, tick,
+		"the webhook is set again")
+
+	secret := hooks[1].body["secret_token"]
+	assert.NotEqual(t, old, secret)
+
+	hello := zaloDirect("m1", zaloOwner, "hello again")
+	assert.Equal(t, http.StatusUnauthorized, w.post(old, hello), "the old secret is refused")
+	assert.Equal(t, http.StatusOK, w.post(secret, hello))
+
+	dm := w.chatOf(zaloOwner)
+	require.Eventually(t, func() bool { return len(w.texts(dm)) == 1 }, eventual, tick)
+	assert.Equal(t, []string{"owner: hello again"}, w.texts(dm))
 }
 
 // Scenario (issue #2267): with a public address, the Channel sets its webhook there with a secret made for it. An
@@ -408,10 +466,11 @@ func TestAZaloChannelAnswersWhomItsModeLets(t *testing.T) {
 	assert.Len(t, w.botAPI.texts(), 2, "everyone is answered, refused by no notice")
 }
 
-// Scenario (issue #2267): a group is off until the owner switches it on; Zalo lists no groups, so the first message
-// naming the bot puts it on his list, off, unanswered. Once on, a message that does not name the bot is not
-// answered; one that does, as plain @ and its display name in any case, is, without the mention.
-func TestAZaloGroupIsAnsweredOnlyOnceOnAndNamed(t *testing.T) {
+// Scenario (issue #2267, review of #2270): a group is off until the owner switches it on; Zalo lists no groups, so the
+// first message naming the bot puts it on his list, off, unanswered. Zalo posts a group's message only when it names
+// the bot or quotes one of its messages (https://docs.zaloplatforms.com/docs/BOT/best-practices/build-bot-interaction-with-group.md),
+// and the update says neither: once the group is on, each is answered, a named one without the mention.
+func TestAZaloGroupIsAnsweredOnlyOnceOn(t *testing.T) {
 	t.Parallel()
 
 	w := newZaloWorld(t)
@@ -437,23 +496,24 @@ func TestAZaloGroupIsAnsweredOnlyOnceOnAndNamed(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, g.Enabled)
 
-	w.botAPI.updates <- zaloUpdate("g2", zaloGroup, "GROUP", zaloOwner, "Owner", "the build is red")
-	w.botAPI.updates <- zaloUpdate("g3", zaloGroup, "GROUP", zaloOwner, "Owner", "ask @Hypo Bots later")
-	time.Sleep(300 * time.Millisecond)
-	assert.Empty(t, w.larkChats(), "a message that does not name the bot is not answered")
-
-	w.botAPI.updates <- zaloUpdate("g4", zaloGroup, "GROUP", zaloOwner, "Owner", "@hypo bot why?")
+	w.botAPI.updates <- zaloUpdate("g2", zaloGroup, "GROUP", zaloOwner, "Owner", "@hypo bot why?")
 
 	chat := w.chatOf(zaloGroup)
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
 	assert.Equal(t, []string{"owner: [Owner]: why?"}, w.texts(chat), "named, the bot is asked, without the mention")
 
+	w.answer(chat, "A test failed.")
+	assert.Equal(t, []string{zaloGroup + ": A test failed."}, w.zaloTexts(t, 1))
+
+	// A member quotes the bot's answer: Zalo posts it without the bot's name.
+	w.botAPI.updates <- zaloUpdate("g3", zaloGroup, "GROUP", zaloOwner, "Owner", "which one?")
+	require.Eventually(t, func() bool { return len(w.texts(chat)) == 2 }, eventual, tick,
+		"a quote of the bot's message is answered")
+	assert.Equal(t, "owner: [Owner]: which one?", w.texts(chat)[1])
+
 	group, err := w.orch.Channels().IsChannelGroupChat(t.Context(), chat)
 	require.NoError(t, err)
 	assert.True(t, group, "the group's chat runs without the Bot's memory")
-
-	w.answer(chat, "A test failed.")
-	assert.Equal(t, []string{zaloGroup + ": A test failed."}, w.zaloTexts(t, 1))
 }
 
 // Scenario (issue #2267): a reply longer than Zalo's 2,000 characters goes in blocks, cut at a paragraph's end
@@ -478,8 +538,8 @@ func TestAZaloReplyGoesInBlocksOf2000Characters(t *testing.T) {
 }
 
 // Scenario (issue #2267): a Routine's output is posted through the Zalo Channel of its Bot: the text as messages,
-// a file the Bot API cannot send as its name and a link that downloads it, and an image as a photo Zalo fetches from
-// the control plane. A Routine of another Bot cannot post through it.
+// a file the Bot API cannot send as its name and a link that downloads it, and an image as a photo it uploads. A
+// Routine of another Bot cannot post through it.
 func TestARoutinePostsThroughAZaloChannel(t *testing.T) {
 	t.Parallel()
 
@@ -524,17 +584,29 @@ func TestARoutinePostsThroughAZaloChannel(t *testing.T) {
 
 	photos := w.botAPI.of("sendPhoto")
 	require.Len(t, photos, 1, "an image goes as a photo")
-	assert.Equal(t, zaloGroup, photos[0].body["chat_id"])
-	assert.True(t, strings.HasPrefix(photos[0].body["photo"], w.hooks.URL+zalochannel.FilesPath))
-
-	w.botAPI.mu.Lock()
-	fetched := w.botAPI.fetched[photos[0].body["photo"]]
-	w.botAPI.mu.Unlock()
-	assert.Equal(t, png, fetched, "Zalo fetched the photo from the control plane")
+	assert.Equal(t, map[string]string{"chat_id": zaloGroup, "photo": string(png)}, photos[0].body,
+		"uploaded, not linked")
 	assert.Len(t, w.botAPI.texts(), 2, "and no message")
 	assert.False(t, slices.ContainsFunc(w.botAPI.texts(), func(s string) bool {
 		return strings.Contains(s, "never-printed")
 	}), "no message carries the token")
+}
+
+// Scenario (review of #2270): a Channel that polls, as one does when the control plane has no public address, sends
+// a Routine's image all the same, by uploading it, a WebP as well.
+func TestARoutinePostsAnImageThroughAZaloChannelThatPolls(t *testing.T) {
+	t.Parallel()
+
+	w := newZaloWorld(t)
+	w.setUpZalo(t, false, channelstore.ChannelOwner)
+
+	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), bytes.Repeat([]byte{0}, 80)...)
+	require.NoError(t, w.channels.Post(t.Context(), channelstore.KindZalo, orchestration.DefaultBotID, zaloChannel,
+		zaloGroup, "", &channels.Attachment{Name: "chart.webp", Data: webp}))
+
+	photos := w.botAPI.of("sendPhoto")
+	require.Len(t, photos, 1)
+	assert.Equal(t, map[string]string{"chat_id": zaloGroup, "photo": string(webp)}, photos[0].body)
 }
 
 // get is a GET of an address, as a person's phone fetches a link the bot sent.
