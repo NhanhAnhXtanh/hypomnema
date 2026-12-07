@@ -79,3 +79,27 @@ func TestCheckRepo(t *testing.T) {
 		}, seen)
 	})
 }
+
+func TestCheckRepoRefusesMetadataOnlyGitLabGuestToken(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/team%2Fprivate-app":
+			// A Guest member on a private GitLab project can read project metadata.
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		case "/team/private-app.git/info/refs":
+			// Git Smart HTTP clone/fetch is refused with 403 for Guest on a private project.
+			return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(``))}, nil
+		default:
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(``))}, nil
+		}
+	})}
+
+	ok, err := CheckRepo(ctx, client, GitLab,
+		Repo{Host: "git.company.example", Path: "team/private-app"}, "glpat-guest")
+	require.NoError(t, err)
+	assert.False(t, ok, "a token that cannot git-upload-pack must not be treated as able to read the repo")
+}

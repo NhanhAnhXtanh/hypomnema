@@ -293,3 +293,131 @@ func TestGitLabProjectAccessTokenRepoCheckOnCreateRun(t *testing.T) {
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Scenario (review of PR #2327, finding 1): a GitLab Guest PAT on a private
+// project gets HTTP 200 from the Projects API but HTTP 403 from git-upload-pack.
+// CreateRun must refuse the Run before saving any Run or creating a Dispatch.
+func TestGitLabGuestMetadataOnlyTokenIsRefusedOnCreateRun(t *testing.T) {
+	t.Parallel()
+
+	tokens, svc, _ := tokensWorld(t, true)
+	ctx := t.Context()
+
+	const host = "gitlab.company.example"
+
+	_, err := svc.AddGitHost(ctx, host, githost.GitLab)
+	require.NoError(t, err)
+
+	tokens.identities = &gitIdentities{
+		logger: slog.New(slog.DiscardHandler),
+		ways: &connproxy.Transports{
+			Direct: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.EscapedPath() {
+				case "/api/v4/projects/team%2Fprivate-app":
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+				case "/team/private-app.git/info/refs":
+					return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(``))}, nil
+				default:
+					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(``))}, nil
+				}
+			}),
+		},
+	}
+
+	require.NoError(t, tokens.Connect(ctx, host, "guest", "glpat-guest", nil))
+	svc.WithRepoAccess(tokens)
+
+	bot, err := svc.PutBot(ctx, orchestration.Bot{
+		Name:        "GuestBot",
+		Connections: orchestration.AllowList{Limited: true, Names: []string{orchestration.Use(host, "guest")}},
+	})
+	require.NoError(t, err)
+
+	_, err = svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "clone private app", CreatedBy: "pi", Repo: "team/private-app", Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid)
+
+	runs, err := svc.ListRuns(ctx, orchestration.RunFilter{}, nil, 10)
+	require.NoError(t, err)
+	assert.Empty(t, runs.Runs, "no Run or Dispatch may be created when git-upload-pack returns 403")
+}
+
+// Scenario (review of PR #2327, finding 2): a github.com Connection holds a
+// fine-grained PAT restricted to another repository, while the GitHub App is
+// installed on the target repository and mints tokens for it. CreateRun must
+// accept the repository (both bare and explicit URL) because workers use the
+// GitHub App token. Also covers an unlimited Run when only a GitLab Connection
+// exists alongside the GitHub App.
+func TestGitHubAppCoveredRepoSucceedsWhenPATCannotReadIt(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newAppWorld(t)
+
+	const targetRepo = "o/app-covered"
+
+	w.gh.Repositories = append(w.gh.Repositories, targetRepo)
+	resp, body := w.register()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode, body)
+	w.install()
+
+	tok, covered, err := w.app.TokenFor(ctx, githost.GitHubHost, targetRepo)
+	require.NoError(t, err)
+	require.True(t, covered)
+	require.NotEmpty(t, tok.Value)
+
+	tokens := connections{
+		svc:   w.svc,
+		vault: w.vault,
+		app:   w.app,
+		identities: &gitIdentities{
+			logger: slog.New(slog.DiscardHandler),
+			ways: &connproxy.Transports{
+				Direct: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+					// Fine-grained PAT is restricted to other/repo only.
+					if strings.Contains(r.URL.Path, "other/repo") {
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+					}
+
+					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(``))}, nil
+				}),
+			},
+		},
+	}
+
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, orchestration.DefaultConnection, "github_pat_other", nil))
+	w.svc.WithRepoAccess(tokens)
+
+	run, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "work via app", CreatedBy: "pi", Repo: targetRepo,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, run.RepoHost)
+	assert.Equal(t, targetRepo, run.Repo)
+
+	explicitRun, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "work via app explicit url", CreatedBy: "pi",
+		Repo: "https://github.com/" + targetRepo,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, explicitRun.RepoHost)
+	assert.Equal(t, targetRepo, explicitRun.Repo)
+
+	// Disconnecting the github.com PAT and adding a GitLab Connection must still
+	// allow an unlimited Run on a repo covered by the GitHub App.
+	require.NoError(t, tokens.Disconnect(ctx, githost.GitHubHost, orchestration.DefaultConnection))
+
+	const glHost = "gitlab.company.example"
+
+	_, err = w.svc.AddGitHost(ctx, glHost, githost.GitLab)
+	require.NoError(t, err)
+	require.NoError(t, tokens.Connect(ctx, glHost, "default", "glpat-only", nil))
+
+	appOnlyRun, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "work via app without github PAT", CreatedBy: "pi", Repo: targetRepo,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, appOnlyRun.RepoHost)
+	assert.Equal(t, targetRepo, appOnlyRun.Repo)
+}
