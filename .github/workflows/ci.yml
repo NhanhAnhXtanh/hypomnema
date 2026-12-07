@@ -104,7 +104,6 @@ jobs:
               - '.github/workflows/ci.yml'
             windows:
               - 'apps/windows/**'
-              - '.github/workflows/ci.yml'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
   static:
@@ -317,7 +316,7 @@ jobs:
   web-build:
     name: Web build
     needs: changes
-    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true'
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true' || needs.changes.outputs.windows == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -457,11 +456,12 @@ jobs:
           PLAYWRIGHT_PREBUILT: '1'
         run: pnpm --dir web test:e2e --project=server
 
-  # The Windows app (issue #2298): its unit tests, the installer, and a smoke run of the built app against a stand-in
-  # for the session routes, as OpenClaw's linux-app.yml test-windows-power job tests and packages its Tauri app.
+  # The Windows app (issue #2298): its unit tests, the installer, and a smoke run of the built app against the control
+  # plane with its web client (web/tests/server, with Web build's dist), as OpenClaw's linux-app.yml
+  # test-windows-power job tests and packages its Tauri app.
   windows:
     name: Windows app
-    needs: changes
+    needs: [changes, web-build]
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
@@ -494,6 +494,20 @@ jobs:
         run: cargo test --locked
       - name: Build the installer
         run: npx --yes @tauri-apps/cli@2.13.0 build --ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-web-dist
+          path: web/dist
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build the control plane with the web client
+        working-directory: ${{ github.workspace }}
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\windows-app-smoke" | Out-Null
+          go build -o "$env:RUNNER_TEMP\windows-app-smoke\controlplane.exe" ./web/tests/server
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test the built app
         env:
           SCREENSHOTS: ${{ runner.temp }}/windows-app-screenshots
@@ -501,9 +515,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $work = Join-Path $env:RUNNER_TEMP 'windows-app-smoke'
           New-Item -ItemType Directory -Force $work | Out-Null
-          # A certificate for localhost that Windows trusts, so the app's own HTTPS check and WebView2 both accept
-          # the stand-in server and the session cookie is the real __Host- one.
-          $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+          # A certificate that Windows trusts, so the app's own HTTPS check and WebView2 accept the servers on
+          # localhost, the session cookie is the real __Host- one, and WebView2 and the control plane accept the
+          # stand-in GitHub (tests/fake-github.mjs) as github.com and api.github.com through its proxy.
+          $cert = New-SelfSignedCertificate -DnsName localhost, github.com, api.github.com -CertStoreLocation Cert:\LocalMachine\My
           $password = ConvertTo-SecureString -String 'smoke' -Force -AsPlainText
           Export-PfxCertificate -Cert $cert -FilePath "$work\server.pfx" -Password $password | Out-Null
           Export-Certificate -Cert $cert -FilePath "$work\server.cer" | Out-Null
@@ -512,10 +527,10 @@ jobs:
           # honours the machine policy (learn.microsoft.com/microsoft-edge/webview2/concepts/security).
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item -Force $policy | Out-Null
-          New-ItemProperty -Force -Path $policy -Name hypomnema.exe -Value '--remote-debugging-port=9222' | Out-Null
+          New-ItemProperty -Force -Path $policy -Name hypomnema.exe -Value '--remote-debugging-port=9222 --proxy-server=http://127.0.0.1:8446' | Out-Null
           npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ../tests/smoke.mjs target/release/hypomnema.exe "$work\server.pfx" smoke $env:SCREENSHOTS $work
+          node ../tests/smoke.mjs target/release/hypomnema.exe "$work\server.pfx" smoke $env:SCREENSHOTS $work "$work\controlplane.exe" "$env:GITHUB_WORKSPACE\web"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

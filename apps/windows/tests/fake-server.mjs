@@ -1,4 +1,4 @@
-// A stand-in for the control plane's session routes, for the Windows smoke test only: POST /api/v1/session sets
+// A stand-in for the control plane's session routes, for the Windows smoke test's second server only: POST /api/v1/session sets
 // the session cookie as internal/controlplane/clientapi/session.go does over HTTPS, DELETE ends it, GET /api/v1/me
 // answers by it, and every other page says whether the request carried it, as the owner's pages check it.
 import { randomBytes } from "node:crypto";
@@ -20,7 +20,9 @@ const signedIn = (req) => sessions.has(cookieOf(req));
 
 createServer({ pfx: readFileSync(pfx), passphrase }, (req, res) => {
   const url = new URL(req.url, "https://localhost");
-  console.log(req.method, url.pathname, signedIn(req) ? "(signed in)" : "");
+  // Any session cookie is logged, even another server's, so the smoke test sees one sent where it must not go.
+  const carried = /hypomnema_session=/.test(req.headers.cookie ?? "") ? "(cookie)" : "";
+  console.log(req.method, url.pathname, signedIn(req) ? "(signed in)" : "", carried);
   if (req.method === "POST" && url.pathname === "/api/v1/session") {
     let body = "";
     req.on("data", (chunk) => (body += chunk));

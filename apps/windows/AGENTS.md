@@ -17,4 +17,5 @@
   step there for a changed screen. Elevated processes ignore `WEBVIEW2_*` variables, so CI turns the port on with
   the machine-wide WebView2 policy key.
 - Never run the app's tests or the smoke test against the production control plane (`hypomnema.vadan.app`) or a
-  real account: use `tests/fake-server.mjs` on localhost.
+  real account: use `web/tests/server` behind `tests/front.mjs`, `tests/fake-server.mjs` and `tests/fake-github.mjs`
+  on localhost, as the smoke test does.

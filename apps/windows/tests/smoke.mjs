@@ -1,19 +1,27 @@
 // Drives the built app on a Windows runner through WebView2's DevTools protocol (Microsoft's documented way to
-// automate WebView2 with Playwright): each tab and status of the Connection window, sign-in against two stand-ins
-// for the server (tests/fake-server.mjs), the session cookie, the link policy, closing to the tray and reopening
-// signed in. It saves a screenshot of each state. Usage:
-//   node smoke.mjs <app.exe> <server.pfx> <pfx passphrase> <screenshots dir> <playwright-core dir>
+// automate WebView2 with Playwright): each tab and status of the Connection window, sign-in to the real control
+// plane with its web client (web/tests/server behind tests/front.mjs) and to a stand-in second server
+// (tests/fake-server.mjs), the session cookie and where it goes, the link policy, the GitHub App's registration and
+// installation against a stand-in GitHub (tests/fake-github.mjs), closing to the tray and reopening signed in. It
+// saves a screenshot of each state. Usage:
+//   node smoke.mjs <app.exe> <server.pfx> <pfx passphrase> <screenshots dir> <playwright-core dir> \
+//     <control plane exe> <web dir>
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [exe, pfx, passphrase, shots, playwrightDir] = process.argv.slice(2);
+const [exe, pfx, passphrase, shots, playwrightDir, controlPlane, webDir] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(join(playwrightDir, "node_modules/playwright-core/index.mjs")));
 const here = dirname(fileURLToPath(import.meta.url));
 const port = 9222;
 const LAB = "https://localhost:8443";
 const SECOND = "https://localhost:8444";
+// web/tests/server's address and its owner's password.
+const CONTROL_PLANE = "http://127.0.0.1:4180";
+const LAB_PASSWORD = "browser tests";
+const GITHUB_PORT = 8445;
+const GITHUB_PROXY = "http://127.0.0.1:8446";
 const CONNECTION_PAGE = "http://tauri.localhost/index.html#connection";
 mkdirSync(shots, { recursive: true });
 
@@ -32,13 +40,44 @@ const powershell = (script) =>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function startServer(origin) {
-  const server = spawn(process.execPath, [join(here, "fake-server.mjs"), pfx, passphrase, new URL(origin).port], {
+// Each stand-in's output lines, by its label, so a step can check what reached it.
+const logs = new Map();
+
+async function startNode(label, script, ...args) {
+  const child = spawn(process.execPath, [join(here, script), pfx, passphrase, ...args], {
     stdio: ["ignore", "pipe", "inherit"],
   });
-  server.stdout.on("data", (chunk) => process.stdout.write(`[${new URL(origin).port}] ${chunk}`));
-  await new Promise((resolve) => server.stdout.once("data", resolve));
-  return server;
+  const lines = logs.get(label) ?? [];
+  logs.set(label, lines);
+  child.stdout.on("data", (chunk) => {
+    process.stdout.write(`[${label}] ${chunk}`);
+    lines.push(...String(chunk).split("\n").filter(Boolean));
+  });
+  await new Promise((resolve) => child.stdout.once("data", resolve));
+  return child;
+}
+
+const startServer = (origin) => startNode(new URL(origin).port, "fake-server.mjs", new URL(origin).port);
+
+// The control plane reaches GitHub only through the stand-in's proxy, which refuses every other host.
+async function startControlPlane() {
+  const child = spawn(controlPlane, [], {
+    cwd: webDir,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, HYPOMNEMA_PUBLIC_URL: LAB, HTTPS_PROXY: GITHUB_PROXY, HTTP_PROXY: GITHUB_PROXY },
+  });
+  child.stdout.on("data", (chunk) => process.stdout.write(`[control plane] ${chunk}`));
+  child.stderr.on("data", (chunk) => process.stdout.write(`[control plane] ${chunk}`));
+  for (let i = 0; i < 240; i++) {
+    if (child.exitCode !== null) throw new Error(`the control plane exited with ${child.exitCode}`);
+    try {
+      if ((await fetch(`${CONTROL_PLANE}/api/v1/me`)).status === 401) return child;
+    } catch {
+      // Not listening yet.
+    }
+    await sleep(500);
+  }
+  throw new Error("the control plane did not come up");
 }
 
 async function stopProcess(child) {
@@ -122,6 +161,15 @@ const shot = (page, name) => page.screenshot({ path: join(shots, `${name}.png`) 
 const onServer = (page, origin) =>
   page.waitForURL((url) => url.origin === new URL(origin).origin, { timeout: 30_000 });
 const serverState = (page) => page.locator("#state").textContent();
+// Signed in: the web client's message box on the control plane, the stand-in's own word on the second server.
+async function signedInTo(page, origin) {
+  if (origin === LAB) {
+    await page.getByRole("textbox", { name: "Message" }).waitFor({ timeout: 60_000 });
+    return true;
+  }
+  await page.locator("#state").waitFor();
+  return (await serverState(page)) === "signed in";
+}
 const statusIs = (page, kind) => page.locator(`#status[data-kind="${kind}"]`).waitFor({ timeout: 30_000 });
 
 async function connectionWindow(page) {
@@ -135,14 +183,15 @@ async function signIn(page, server, name) {
   await page.fill("#server", server);
   await page.fill("#name", name);
   await page.fill("#username", "owner");
-  await page.fill("#password", "correct horse");
+  await page.fill("#password", server === LAB ? LAB_PASSWORD : "correct horse");
   await page.click("#submit");
   await onServer(page, server);
-  await page.locator("#state").waitFor();
-  check((await serverState(page)) === "signed in", `${name} opens signed in`);
+  check(await signedInTo(page, server), `${name} opens signed in`);
 }
 
-const lab = await startServer(LAB);
+const github = await startNode("github", "fake-github.mjs", String(GITHUB_PORT), new URL(GITHUB_PROXY).port);
+const controlPlaneProcess = await startControlPlane();
+const lab = await startNode("8443", "front.mjs", new URL(LAB).port, new URL(CONTROL_PLANE).port);
 let second = await startServer(SECOND);
 
 // 1. First start: the bundled Connection window, no server yet.
@@ -175,7 +224,7 @@ await page.locator("#result", { hasText: "Wrong name or password" }).waitFor();
 check(true, "a wrong password is refused");
 await shot(page, "04-connection-error-wrong-password");
 
-// 4. Sign in: the server's page opens in the window, carrying the session cookie for its host alone.
+// 4. Sign in: the control plane's web client opens in the window, carrying the session cookie.
 await signIn(page, LAB, "Lab");
 await shot(page, "05-web-client-signed-in");
 desktopShot("05-desktop");
@@ -188,31 +237,75 @@ check(cookie.domain === "localhost", `host-only for ${cookie.domain}, no leading
 check(cookie.httpOnly && cookie.secure && cookie.sameSite === "Lax", "HttpOnly, Secure, SameSite=Lax");
 check((await page.context().cookies("https://example.com/")).length === 0, "no cookie for another origin");
 
-// 5. An external link stays out of the window (the app hands it to the default browser).
-await page.click("#external");
-await sleep(3000);
-check(new URL(page.url()).origin === LAB, "an external link does not leave the server");
+// 5. The cookie goes to the server's origin alone, not to another port of its host: neither with a request from a
+// page (the web client's own policy lifted, as a page of the host without one would send it) nor in a sign-in
+// window that an identity provider on that port would open with the control plane's MCP callback.
+const cdp = await page.context().newCDPSession(page);
+await cdp.send("Page.setBypassCSP", { enabled: true });
+await page.reload();
+await signedInTo(page, LAB);
+await page.evaluate(async (url) => {
+  await fetch(url, { mode: "no-cors", credentials: "include" }).catch(() => {});
+}, `${SECOND}/probe`);
+await cdp.send("Page.setBypassCSP", { enabled: false });
+await cdp.detach();
+await page.reload();
+await signedInTo(page, LAB);
+const callback = `${LAB}/api/v1/integrations/mcp/oauth/callback`;
+await page.evaluate(
+  (url) => window.open(url, "_blank"),
+  `${SECOND}/authorize?client_id=smoke&redirect_uri=${encodeURIComponent(callback)}`,
+);
+await sleep(5000);
+const leaked = logs.get("8444").filter((line) => /\/(probe|authorize) .*\(cookie\)/.test(line));
+check(leaked.length === 0, `no request to ${SECOND} carries the session cookie${leaked.length ? `: ${leaked}` : ""}`);
+const windows = browser.contexts().flatMap((context) => context.pages());
+check(!windows.some((one) => one.url().startsWith(SECOND)), "no app window loads another port of the host");
 
-// 6. A GitHub App install stays in the window and returns to the server signed in.
-await page.evaluate(() => (location.href = "https://github.com/apps/hypomnema/installations/new"));
+// 6. An external address stays out of the window (the app hands it to the default browser).
+await page.evaluate(() => (location.href = "https://example.com/"));
+await sleep(3000);
+check(new URL(page.url()).origin === LAB, "an external address does not leave the server");
+
+// 7. The GitHub App: registered from its manifest and installed on GitHub's pages in the window, each return to
+// the control plane carrying the session, until its own page says the installation was read.
+await page.evaluate((url) => (location.href = url), `${LAB}/api/v1/integrations/github/app/setup`);
+await page.locator("button", { hasText: "Create GitHub App" }).waitFor();
+await shot(page, "06-github-app-setup");
+await page.locator("button", { hasText: "Create GitHub App" }).click();
 await page.waitForURL((url) => url.hostname === "github.com", { timeout: 30_000 });
-check(true, `the GitHub App install opens in the window (${page.url()})`);
-await shot(page, "06-github-app-install");
-await page.evaluate((back) => (location.href = back), `${LAB}/api/v1/integrations/github/app/installed`);
+await page.locator("#create").waitFor();
+check(true, `GitHub's registration opens in the window (${page.url()})`);
+await shot(page, "07-github-create-app");
+await page.click("#create");
 await onServer(page, LAB);
-await page.locator("#state").waitFor();
-check((await serverState(page)) === "signed in", "the return to the control plane carries the session");
+await page.locator(".note", { hasText: "The App is registered" }).waitFor();
+check(true, "the control plane registered the App from GitHub's code");
+await shot(page, "08-github-app-registered");
+await page.locator("a", { hasText: "Install it on repositories" }).click();
+await page.waitForURL((url) => url.hostname === "github.com", { timeout: 30_000 });
+await page.locator("#install").waitFor();
+check(true, `GitHub's installation opens in the window (${page.url()})`);
+await shot(page, "09-github-app-install");
+await page.click("#install");
+await onServer(page, LAB);
+await page.locator(".note", { hasText: "installations were read again" }).waitFor();
+check(
+  (await page.locator("table").textContent()).includes("owner-login/hypomnema"),
+  "the control plane's page lists the installation",
+);
+await shot(page, "10-github-app-installed");
 await page.evaluate(() => (location.href = "https://github.com/"));
 await sleep(3000);
 check(new URL(page.url()).origin === LAB, "after the return, github.com is external again");
 
-// 7. Connection…: connected.
+// 8. Connection…: connected.
 await connectionWindow(page);
 await statusIs(page, "connected");
 check((await page.locator("#status-detail").textContent()).includes("Lab"), "status: connected to Lab");
-await shot(page, "07-connection-connected");
+await shot(page, "11-connection-connected");
 
-// 8. Servers: add a second server, then the saved list.
+// 9. Servers: add a second server, then the saved list.
 await page.click("#tab-servers");
 await page.click("#add");
 await signIn(page, SECOND, "Second");
@@ -220,51 +313,50 @@ await connectionWindow(page);
 await page.click("#tab-servers");
 await page.locator("#server-list li").nth(1).waitFor();
 check((await page.locator("#server-list li").count()) === 2, "two saved servers");
-await shot(page, "08-servers-two-saved");
+await shot(page, "12-servers-two-saved");
 
-// 9. About: the logo and the version.
+// 10. About: the logo and the version.
 await page.click("#tab-about");
 check((await page.locator("#version").textContent()) === "Version 0.1.0", "About shows the version");
 check(await page.locator("#about img").evaluate((img) => img.naturalWidth > 0), "About shows the logo");
-await shot(page, "09-about");
+await shot(page, "13-about");
 
-// 10. Sign out: signed out.
+// 11. Sign out: signed out.
 await page.click("#tab-connection");
 await statusIs(page, "connected");
 await page.click("#sign-out");
 await statusIs(page, "signed_out");
 check(true, "status: signed out");
-await shot(page, "10-connection-signed-out");
+await shot(page, "14-connection-signed-out");
 
-// 11. Unreachable: the server is down.
+// 12. Unreachable: the server is down.
 await signIn(page, SECOND, "Second");
 await connectionWindow(page);
 await stopProcess(second);
 await page.reload();
 await statusIs(page, "unreachable");
 check(true, "status: unreachable");
-await shot(page, "11-connection-unreachable");
+await shot(page, "15-connection-unreachable");
 
-// 12. Session expired: the server is back and no longer knows the session.
+// 13. Session expired: the server is back and no longer knows the session.
 second = await startServer(SECOND);
 await page.click("#status-action");
 await statusIs(page, "expired");
 check(true, "status: session expired");
-await shot(page, "12-connection-expired");
+await shot(page, "16-connection-expired");
 
-// 13. Remove a server, then switch to the other one from the list.
+// 14. Remove a server, then switch to the other one from the list.
 await page.click("#tab-servers");
 await page.locator('#server-list li[data-origin="https://localhost:8444"] button.danger').click();
-await shot(page, "13-servers-remove-confirm");
+await shot(page, "17-servers-remove-confirm");
 await page.locator("#server-list .confirm button.danger").click();
 await page.locator('#server-list li[data-origin="https://localhost:8444"]').waitFor({ state: "detached" });
 check((await page.locator("#server-list li").count()) === 1, "the removed server is gone");
 await page.locator('#server-list li[data-origin="https://localhost:8443"] button.secondary').click();
 await onServer(page, LAB);
-await page.locator("#state").waitFor();
-check((await serverState(page)) === "signed in", "Open in the list switches to Lab, signed in");
+check(await signedInTo(page, LAB), "Open in the list switches to Lab, signed in");
 
-// 14. Closing the window keeps the app running in the tray.
+// 15. Closing the window keeps the app running in the tray.
 await browser.close();
 const user32 =
   "Add-Type -Name W -Namespace U -MemberDefinition '" +
@@ -284,23 +376,24 @@ const after = powershell(`${user32}"$([U.W]::IsWindow([IntPtr]${handle})) $([U.W
 check(after.trim() === "True False", "the window is hidden, not destroyed");
 // Taskbar automation differs between Windows images, so a missing picture is reported, not failed.
 try {
-  trayMenuShot("14-tray-menu");
+  trayMenuShot("18-tray-menu");
   console.log("ok: the tray menu photographed");
 } catch (error) {
   console.log(`warning: no tray menu picture: ${error.message}`);
 }
 
-// 15. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
+// 16. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
 await stopProcess(app);
 rmSync(join(process.env.LOCALAPPDATA, "dev.hypomnema.windows", "EBWebView"), { recursive: true, force: true });
 app = launch();
 ({ browser, page } = await attach());
 await onServer(page, LAB);
-await page.locator("#state").waitFor();
-check((await serverState(page)) === "signed in", "reopened signed in to Lab from the credential store");
-await shot(page, "15-reopened-signed-in");
+check(await signedInTo(page, LAB), "reopened signed in to Lab from the credential store");
+await shot(page, "19-reopened-signed-in");
 await browser.close();
 await stopProcess(app);
 await stopProcess(lab);
 await stopProcess(second);
+await stopProcess(controlPlaneProcess);
+await stopProcess(github);
 console.log("smoke passed");
