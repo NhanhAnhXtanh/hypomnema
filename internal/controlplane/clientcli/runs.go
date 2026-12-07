@@ -447,7 +447,8 @@ func runsCommands() []command {
 		{
 			name: "runs create", args: "[objective]", max: -1, summary: "create a Run with a chat to continue it",
 			flags: func(fs *flag.FlagSet) {
-				fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
+				fs.String("repo", "", "repository the work happens in: a registered name, its URL, or owner/name (without "+
+					"a host, resolved from --use, registered repositories, or the bot's git host connections)")
 				fs.String("base", "", "branch the worktrees start from (default main)")
 				fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
 					"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+

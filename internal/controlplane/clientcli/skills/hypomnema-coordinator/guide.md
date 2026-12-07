@@ -46,8 +46,11 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    `--chat <chat_id>` picks a chat and wins. In a Bot chat, when the chat `runs create` names is not yours, the Run
    is that chat's Bot's: it is woken with the Run and plans its Tasks, so put everything it needs in the objective, tell the owner
    which chat took it, and stop; your token may not add its Tasks.
-   `--repo` also takes the URL of a repository on GitLab, or a name from `hypomnema repos list --json`. When the
-   create answers that a host is not known, tell the owner the command it names; only the owner declares a host.
+   `--repo` takes a repository's URL (`https://<host>/<path>`), a name from `hypomnema repos list --json`, or a bare
+   `owner/name`. Without a host, the control plane resolves it from `--use`, registered repositories, or the Bot's
+   git host Connections; if none or more than one host fits, the create is refused naming the hosts the Bot has —
+   pass the full URL. When the create answers that a host is not known, tell the owner the command it names; only
+   the owner declares a host.
 2. Write every Task you already know to a file and create them in one call:
    ```text
    hypomnema tasks create <run_id> --file <tasks.json> --key <new key> --json
