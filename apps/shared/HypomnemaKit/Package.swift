@@ -5,9 +5,7 @@
 
 import PackageDescription
 
-// The Swift 6 language mode checks concurrency completely; warnings fail the build (owner, 2026-12-07). Not in the
-// generated HypomnemaAPI: its every file has `public import`s some files do not use, a warning its generator silences
-// itself only from Swift 6.4 (`#if compiler(>=6.4) @diagnose(UnusedImportAccess, as: ignored)`).
+// The Swift 6 language mode checks concurrency completely; warnings fail the build (owner, 2026-12-07).
 let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
@@ -31,7 +29,8 @@ let package = Package(
             dependencies: [
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
-            ]),
+            ],
+            swiftSettings: strict),
         .target(
             name: "HypomnemaKit",
             dependencies: [
