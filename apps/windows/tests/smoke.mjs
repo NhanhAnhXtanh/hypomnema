@@ -18,6 +18,11 @@ function check(ok, what) {
   console.log(`ok: ${what}`);
 }
 
+// -EncodedCommand keeps a script's quotes intact through Windows' command-line quoting.
+const powershell = (script) =>
+  execFileSync("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")])
+    .toString();
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function launch() {
@@ -46,12 +51,10 @@ async function attach() {
     }
   }
   console.log(
-    execFileSync("powershell", [
-      "-NoProfile",
-      "-Command",
+    powershell(
       "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'hypomnema|msedgewebview2' } | " +
         "Format-List ProcessId,ParentProcessId,SessionId,CommandLine; netstat -ano | Select-String LISTENING",
-    ]).toString(),
+    ),
   );
   throw new Error(`WebView2's DevTools endpoint did not come up: ${last?.message}`);
 }
@@ -92,6 +95,13 @@ await onServer(page);
 await page.locator("#state").waitFor();
 check((await state(page)) === "signed in", "the server's page opens signed in");
 await page.screenshot({ path: join(shots, "3-signed-in.png") });
+const desktop = join(shots, "3-desktop.png").replaceAll("'", "''");
+powershell(
+  "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; " +
+    "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; " +
+    "[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); " +
+    `$i.Save('${desktop}')`,
+);
 
 const cookies = (await page.context().cookies()).filter((cookie) => cookie.name.includes("hypomnema_session"));
 console.log(JSON.stringify(cookies.map(({ value, ...rest }) => rest)));
@@ -122,15 +132,17 @@ check(new URL(page.url()).origin === origin, "after the return, github.com is ex
 
 // 6. Closing the window keeps the app running in the tray.
 await browser.close();
-execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`]);
+powershell(`(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`);
 await sleep(3000);
 check(app.exitCode === null, "closing the window keeps the app running");
-const hidden = execFileSync("powershell", [
-  "-NoProfile",
-  "-Command",
-  `(Get-Process -Id ${app.pid}).MainWindowHandle`,
-]).toString();
-check(hidden.trim() === "0", "the window is hidden");
+const visible = powershell(
+  "Add-Type -Name W -Namespace U -MemberDefinition '" +
+    '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);' +
+    '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);' +
+    "'; $h = [U.W]::FindWindow($null, 'Hypomnema'); \"$h $([U.W]::IsWindowVisible($h))\"",
+);
+console.log(`main window handle and visibility: ${visible.trim()}`);
+check(/^[1-9]\d* False$/.test(visible.trim()), "the window is hidden, not closed");
 
 // 7. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
 await stop(app);
