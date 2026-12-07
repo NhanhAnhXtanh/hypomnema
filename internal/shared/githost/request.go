@@ -81,12 +81,15 @@ var ErrRequestGone = errors.New("the pull request or its repository is gone")
 
 // FindRequest finds and reads the pull request of branch in repo, as Coder's gitsync refreshes a chat's: a known
 // request, the hint, is read first and kept unless its head branch is another one; else, or then, the branch's
-// open pull request is resolved at the host and read (coderd/x/gitsync/gitsync.go:282-343). It returns
-// ErrNoRequest when the branch has none open.
+// open pull request is resolved at the host and read (coderd/x/gitsync/gitsync.go:282-343). When the branch has
+// none open, the hint is kept: a worker that pushed a branch it named itself names its pull request (issue #2278);
+// without a hint it returns ErrNoRequest.
 // An empty branch with a hint reads that exact request.
 func FindRequest(ctx context.Context, client *http.Client, kind Kind, repo Repo, branch string, hint *Request,
 	token string,
 ) (Request, RequestState, error) {
+	var hinted RequestState
+
 	if hint != nil {
 		st, err := ReadRequest(ctx, client, kind, *hint, token)
 		if err != nil {
@@ -96,9 +99,15 @@ func FindRequest(ctx context.Context, client *http.Client, kind Kind, repo Repo,
 		if branch == "" || st.Branch == "" || st.Branch == branch {
 			return *hint, st, nil
 		}
+
+		hinted = st
 	}
 
 	r, err := branchRequest(ctx, client, kind, repo, branch, token)
+	if errors.Is(err, ErrNoRequest) && hint != nil {
+		return *hint, hinted, nil
+	}
+
 	if err != nil {
 		return Request{}, RequestState{}, err
 	}

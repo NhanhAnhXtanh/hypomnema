@@ -241,8 +241,8 @@ func (h *hosting) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Scenario (issue #1168): the control plane finds a Task's pull request by its branch, as Coder's gitsync does. A
 // hint whose head is the Task's branch is read alone, even once it merged and left the branch's open list; a hint
-// naming a pull request of another branch is dropped for the branch's own, looked up with head=owner:branch; a
-// branch with no open pull request is ErrNoRequest. Whether auto-merge is armed is read from the host.
+// naming a pull request of another branch is dropped for the branch's own, looked up with head=owner:branch, and
+// kept when the branch has none open (issue #2278); a branch with no open pull request and no hint is ErrNoRequest. Whether auto-merge is armed is read from the host.
 func TestFindRequestFindsTheBranchsPullRequest(t *testing.T) {
 	t.Parallel()
 
@@ -291,6 +291,16 @@ func TestFindRequestFindsTheBranchsPullRequest(t *testing.T) {
 
 	_, _, err = FindRequest(t.Context(), client, GitHub, repo, "hyp/tsk_c", nil, "the-token")
 	require.ErrorIs(t, err, ErrNoRequest)
+
+	// Issue #2278: the worker pushed a branch it named itself; the branch has none open, so the one it named is kept.
+	host.asked = nil
+	r, st, err = FindRequest(t.Context(), client, GitHub, repo, "hyp/tsk_c", &other, "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, other, r)
+	assert.Equal(t, "hyp/tsk_b", st.Branch)
+	assert.Equal(t, []string{
+		"graphql #1156", "api.github.com/repos/kl3inIT/hypomnema/pulls?head=kl3inIT:hyp/tsk_c&state=open",
+	}, host.asked)
 
 	host.asked = nil
 	enterprise := Repo{Host: "github.company.example", Path: "team/app"}

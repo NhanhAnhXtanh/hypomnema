@@ -22,9 +22,11 @@ import (
 //
 // It does so when all of these hold, read from the host by the follower's minute pass (pullrequests.go) and by the
 // GitHub App's check_suite and workflow_run deliveries (githubapp, App.handle):
-//   - the pull request is the one found on the branch of a succeeded `narrow` or `broad` Task of an open Run, the
-//     one of the open Runs' Tasks that pushed to that branch last, still open, at a full SHA head, and no Task of an
-//     open Run that has not ended pushes to that branch;
+//   - the pull request is one followed for a succeeded `narrow` or `broad` Task of an open Run (found on its branch
+//     or named by its report, in any repository of the Run's host, issue #2278), the one of the open Runs' Tasks
+//     that pushed to that branch last, still open, at a full SHA head, and no Task of an open Run that has not ended
+//     pushes to that branch; when Tasks that push to it are not known by their branch (a branch the worker named),
+//     whichever of their reads sees a green head first starts its one review;
 //   - what was read is still the head: no read of another head of that pull request was made after this one, no
 //     reviewer Task of another head was made after it, and no push of another head was reported after it (a stale
 //     read changes nothing);
