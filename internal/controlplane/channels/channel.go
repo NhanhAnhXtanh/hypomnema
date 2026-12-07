@@ -56,6 +56,20 @@ type Capabilities struct {
 	// maps a plain-text reply to its one-based option
 	// (src/agents/harness/user-input-bridge.ts:341-356) (issue #2153).
 	TextChoices bool
+	// Unlisted says the service cannot list the groups the account is in, as
+	// Zalo's Bot API cannot (issue #2267; MemoryOS MEM-285): a group is put
+	// on the owner's list, off, when someone first names the account there,
+	// and stays until the owner removes the Channel.
+	Unlisted bool
+	// Unquoted says the service tells no message a reply quotes, as Zalo's
+	// Bot API does not (MemoryOS MEM-263, "Zalo has no reply"): a question
+	// could not be answered there, so none is sent through it.
+	Unquoted bool
+	// SenderIDs says the service names a person by an id its app does not
+	// show, as Zalo does: a person refused in a direct chat is told their id,
+	// for the owner to add them or to name himself, as OpenClaw's Zalo tells
+	// one it pairs ("Your Zalo user id", extensions/zalo/src/monitor.ts).
+	SenderIDs bool
 }
 
 // Conn is what a Channel does at its service as its account, once open.
@@ -90,6 +104,14 @@ type Conn interface {
 	PersonByEmail(ctx context.Context, email string) (string, error)
 	// NameOf reads a person's name.
 	NameOf(ctx context.Context, personID string) (string, error)
+}
+
+// Closer is a Conn that can be closed: once its Channel is removed, it stops
+// taking what its service sends, so that a Channel set up again with the
+// same name opens a new connection. A Conn that is not one (Lark's SDK
+// cannot close one) stays until the process ends.
+type Closer interface {
+	Close()
 }
 
 // Recorder is a Conn that reads a voice message's recording (issue #723):

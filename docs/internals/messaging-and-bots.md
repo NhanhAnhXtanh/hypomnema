@@ -42,10 +42,12 @@ Routines, Inbox workflows, and media/meeting pipelines.
 
 - **Shared runtime, pluggable transport.** `channels` owns allowlists, deduplication, group/mention rules, `/new` and
   `/stop` commands, reply streaming relays, and interactive question cards. Vendor transports live in subpackages behind
-  the `Channel` registry (`channels/lark` and `channels/whatsapp`; `.golangci.yml` `depguard` keeps Lark's SDK inside
+  the `Channel` registry (`channels/lark`, `channels/whatsapp` and `channels/zalo`; `.golangci.yml` `depguard` keeps Lark's SDK inside
   `channels/lark`). What a service cannot do is said by its `Capabilities`, not by checks of its kind: WhatsApp has no
   organization, so only Lark's direct messages are checked against one; only WhatsApp keeps a group's context
-  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`).
+  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`). Zalo's Bot API lists no groups, so
+  the roster is not run (`Unlisted`); it has no quoting, so no question is sent through it (`Unquoted`); and a refused
+  direct message is told the sender's id (`SenderIDs`), which is how the owner learns his own.
 - **Closed by default.** A Channel refuses callers not on its allowlist. A public or untrusted channel never assigns
   work directly — it must pass through a Gate answered by the owner.
 - **Several Channels may bind to one Bot.** Each Channel maintains its own persistent connection and maps external DMs
@@ -68,6 +70,20 @@ Routines, Inbox workflows, and media/meeting pipelines.
   WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
   is used from the next start.
+- **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
+  the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
+  token is in the API's address, so an error is cut to its cause and never carries it. With a public address
+  (`PublicURL`) updates come by webhook at `POST /api/v1/channels/zalo/events/<channel>`, which takes a delivery only
+  when its `X-Bot-Api-Secret-Token` equals, in constant time, the secret set with `setWebhook` at connect (401
+  otherwise, 404 for a Channel not listening); without one, `getUpdates` polls. A new Channel is on: with no owner
+  named it answers nobody and tells whoever writes their Zalo user id. Zalo posts a group's message only when it names
+  the bot or quotes one of its messages, and the update does not say which: a group shows, off, the first time one
+  comes; on, each is answered, the bot's name (`@` its display or account name) taken out of the question. Replies go
+  in 2,000-character blocks (`channels.Split`: paragraph, line, sentence) once when they end, and typing is shown with
+  `sendChatAction`. A JPEG, PNG or WebP image up to 10 MB is uploaded with `sendPhoto`; another file goes as text with
+  a link `GET /api/v1/channels/zalo/files/<token>`, held in memory for 24 hours (at most 64 files, 256 MiB), so it
+  needs the public address and a restart drops the links. Removing a Channel takes its webhook off at Zalo and closes
+  its connection (`channels.Closer`), so it can be set up again under its name.
 
 ## Linked messaging accounts and Inbox
 
@@ -84,6 +100,14 @@ Routines, Inbox workflows, and media/meeting pipelines.
   under `coordinator` via `HYPOMNEMA_ROUTINE_COMMAND`.
 - **Claiming and grants.** `orchestration/routinestore` owns schedules, due-run claiming, pruning, and owner grants.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.
+- **External delivery.** A script Routine's owner-set destinations (`routinestore.Destination`) are the owner's
+  Connections (`whatsapp:<label>:<chat id>`, `zalo:<label>:<group id>`), each judged by the service proxy, or a Zalo
+  Channel of the Routine's own Bot (`zalo-channel:<channel>:<chat>`, issue #2267), posted by `channels.Channels.Post`
+  without the proxy: the bot is the Bot's account, not the owner's, and his list is the approval. Each delivers output
+  (and at most one `MEDIA:` file) without retrying. A `not_delivered` or `unknown` run is reported in the Routine's
+  chat (or Lark Channels when it has none) and recorded atomically with the run's settlement (`FinishRoutineRun` →
+  `inboxstore.TellRoutineDeliveryTx`) as one idempotent owner Inbox item linked to the Routine's chat, without
+  emitting `inbox.item_created`.
 
 ## Meetings, speech, videos, and Muse
 

@@ -77,3 +77,76 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   forking children do not race open directory handles (valid because the node never spawns with `CLONE_NEWUSER`).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
+
+## Repairing a node whose home or binary was lost
+
+When a node's home (`~/.hypomnema-node`) or binary (`<nodeHome>/bin/hypomnema-node`) is deleted, repair it in place
+without registering a new node. `hypomnema-node install` is repeatable: it rewrites `config.json`, replaces the binary,
+checks connectivity, and restarts the service (`internal/node/install.go`). This follows the repeatable
+install/re-registration pattern of GitHub Actions runner (`config.sh --replace`, which replaces the runner record in
+place) and Buildkite agent (`install.sh` with a reusable registration token); Gitea `act_runner` similarly reuses its
+normal entrypoint (`scripts/run.sh` re-running `register` when its state file is missing), though its server creates a
+new runner record rather than keeping the old one.
+
+1. **Mint a replacement token on the control plane** (with `HYPOMNEMA_DATABASE_PATH` set):
+
+   ```sh
+   hypomnema nodes token add <node> recovery
+   ```
+
+   `<node>` is the existing node's name or ID. The command prints the token secret once.
+
+2. **Reinstall the node on the machine** using that token:
+
+   - If the binary or node home was lost, re-run the control plane's install script (pass `HYPOMNEMA_NODE_TOKEN`, or
+     omit it on a TTY to paste the token at the prompt):
+
+     ```sh
+     curl -fsSL https://<control-plane>/install/node.sh | HYPOMNEMA_NODE_TOKEN=<token> sh
+     ```
+
+     If the node used non-default install flags, forward them after `sh -s --`:
+
+     ```sh
+     curl -fsSL https://<control-plane>/install/node.sh | HYPOMNEMA_NODE_TOKEN=<token> sh -s -- \
+       [--home <dir>] [--worktree-root <dir>] [--device android] [--no-start]
+     ```
+
+   - If `hypomnema-node` is already on the machine, run `install` directly:
+
+     ```sh
+     HYPOMNEMA_NODE_TOKEN=<token> hypomnema-node install --url https://<control-plane> \
+       [--home <dir>] [--worktree-root <dir>] [--device android] [--no-start]
+     ```
+
+3. **Verify the node reconnected** on the control plane:
+
+   ```sh
+   hypomnema nodes list
+   ```
+
+   Confirm `<node>` keeps its original ID and shows `connected`. If you passed `--no-start`, start the daemon first
+   (`"<nodeHome>/bin/hypomnema-node" run --home "<nodeHome>"` or your service manager) before checking `connected` and
+   revoking the old token: `install` runs a one-shot connectivity check (`Check`) that briefly updates `last_seen_at`
+   and makes `nodes list` report `connected` even before the daemon is running.
+
+4. **Revoke the lost token** on the control plane:
+
+   ```sh
+   hypomnema nodes token list <node>
+   hypomnema nodes token revoke <token-id>
+   ```
+
+- **What is kept:** the node keeps its ID, name, status, capacity and reserve settings (`--max`, `--reserve-cpu`,
+  `--reserve-memory`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
+- **What is lost:** depends on which directory was deleted:
+  - **Only the binary (`<nodeHome>/bin/hypomnema-node`):** local state, worktrees, mirrors, run directories, private
+    temp, caches, and synced CLIs/skills are kept; `install` replaces the binary and rewrites `config.json` with the new
+    token.
+  - **`<nodeHome>`:** local state under `<nodeHome>` (`state.db`, `config.json`, `bin/hypomnema-node`), per-Dispatch run
+    directories and private temp (`<nodeHome>/run/<dispatch>/tmp`), shared caches (`<nodeHome>/cache`), locally
+    installed managed CLIs/skills (which the daemon re-syncs from the control plane after reconnecting), and bare
+    mirrors/worktrees when `<worktreeRoot>` is the default `<nodeHome>/worktrees`. (When `<worktreeRoot>` is outside
+    `<nodeHome>`, bare mirrors and per-Task worktrees are lost only if `<worktreeRoot>` itself was deleted.) Any
+    in-flight Dispatches whose shims or worktrees were removed cannot complete and will time out or be retried by the
+    control plane.

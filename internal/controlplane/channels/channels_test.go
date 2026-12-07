@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
@@ -760,6 +764,13 @@ type world struct {
 	// WhatsApp Channels' settings (issue #2153).
 	phone *phone
 	waSvc *wachannel.Service
+	// botAPI is the Zalo Bot API of the Zalo Channel, hooks the control plane's address Zalo posts to, which
+	// zaloPublic names when the Channels are given it, and zaloSvc the Zalo Channels' settings (issue #2267).
+	botAPI     *botAPI
+	hooks      *httptest.Server
+	zaloPublic string
+	zaloMux    atomic.Pointer[http.ServeMux]
+	zaloSvc    *zalochannel.Service
 }
 
 func newWorld(t *testing.T) *world {
@@ -828,7 +839,20 @@ func (w *world) start() {
 		return l
 	}
 
-	registry, err := channels.NewRegistry(kind{open: connect}, wachannel.New(w.phone))
+	kinds := []channels.Channel{kind{open: connect}, wachannel.New(w.phone)}
+
+	var zaloKind *zalochannel.ZaloChannel
+	if w.botAPI != nil {
+		zaloKind = zalochannel.New(zalochannel.Config{
+			APIBase: w.botAPI.srv.URL, PublicURL: w.zaloPublic, HTTP: w.botAPI.srv.Client(), Logger: logger,
+		})
+		mux := http.NewServeMux()
+		zaloKind.Register(mux)
+		w.zaloMux.Store(mux)
+		kinds = append(kinds, zaloKind)
+	}
+
+	registry, err := channels.NewRegistry(kinds...)
 	require.NoError(w.t, err)
 
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
@@ -839,6 +863,9 @@ func (w *world) start() {
 	w.runAll, w.stop = func() { _ = started.Run(ctx) }, stop
 	w.svc = larkchannel.NewService(channels.NewService(w.asks, w.vault, w.channels))
 	w.waSvc = wachannel.NewService(channels.NewService(w.asks, w.vault, w.channels), w.phone, w.clock, platform.NewID)
+	if zaloKind != nil {
+		w.zaloSvc = zalochannel.NewService(channels.NewService(w.asks, w.vault, w.channels), zaloKind)
+	}
 }
 
 // setUp is the owner setting the Channel main up and switching it on, and

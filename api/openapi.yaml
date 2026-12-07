@@ -2038,6 +2038,122 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WhatsAppChannelGroup" }
         default: { $ref: "#/components/responses/Error" }
+  /channels/zalo:
+    get:
+      operationId: ListZaloChannels
+      summary: The Zalo Channels, the oldest first; only the owner
+      description: >-
+        A Zalo Channel is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and named by its token, and who
+        may talk through it (issue #2267). It is never the owner's own Zalo, which is the Integration zalo. A
+        person's direct message to the bot is a message of a chat with the Channel's Bot. A token is never in the
+        answer.
+      responses:
+        "200":
+          description: The Channels.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannelList" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    get:
+      operationId: GetZaloChannel
+      summary: A Zalo Channel, who may talk through it and whether it is connected; only the owner
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannel" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: PutZaloChannel
+      summary: Set a Zalo Channel up, or change it; only the owner
+      description: >-
+        The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that
+        a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from
+        its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user
+        id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come
+        by a webhook at the control plane's public address, or by polling when it has none.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZaloChannelSettings" }
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannel" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: DeleteZaloChannel
+      summary: Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+      description: The chats that were opened through it stay.
+      responses:
+        "204": { description: The Channel is forgotten. }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}/people:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    post:
+      operationId: AddZaloChannelPerson
+      summary: Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewZaloChannelPerson" }
+      responses:
+        "200":
+          description: The person.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannelPerson" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}/people/{person}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: person
+        in: path
+        required: true
+        description: The person's Zalo user id.
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    delete:
+      operationId: RemoveZaloChannelPerson
+      summary: Take someone off a Zalo Channel's list; only the owner
+      responses:
+        "204": { description: The person is off the list. }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}/groups/{group}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: group
+        in: path
+        required: true
+        description: The group's id at Zalo.
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    put:
+      operationId: SetZaloChannelGroup
+      summary: Switch a Zalo group of a Channel on or off; only the owner
+      description: >-
+        Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In
+        a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes
+        one of its messages: Zalo posts nothing else of a group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZaloChannelGroupSettings" }
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannelGroup" }
+        default: { $ref: "#/components/responses/Error" }
   /integrations/{integration}/connections/{label}/chats:
     parameters:
       - $ref: "#/components/parameters/IntegrationID"
@@ -10392,6 +10508,127 @@ components:
       properties:
         enabled: { type: boolean }
         always: { type: boolean }
+    ZaloChannel:
+      type: object
+      description: >-
+        A Zalo Channel as the owner set it up, and whether it is connected: a bot of the Zalo Bot Platform, never the
+        owner's own Zalo.
+      required: [name, bot, bot_id, mode, owner, enabled, web_link, connected, webhook, people, groups, created_at,
+        updated_at]
+      properties:
+        name: { type: string, description: The Channel's name. }
+        bot:
+          type: string
+          description: The id of the Bot a chat opened through the Channel talks with.
+        bot_id: { type: string, description: The Zalo bot's id, which Zalo's getMe named. }
+        mode: { $ref: "#/components/schemas/ZaloChannelMode" }
+        owner:
+          type: string
+          description: The owner's Zalo user id, by which his messages are known; empty until he names it.
+        enabled: { type: boolean, description: Whether the Channel takes messages. }
+        web_link:
+          type: boolean
+          description: >-
+            Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group
+            never has one.
+        connected: { type: boolean, description: Whether the bot's updates are being taken. }
+        webhook:
+          type: boolean
+          description: >-
+            Whether updates come by a webhook at the control plane's public address; false: by polling, as the
+            control plane has no public address.
+        connected_bot_id:
+          type: string
+          description: >-
+            The bot the connection was opened as, when the Channel's token was changed since: the control plane must
+            start again to use the new one.
+        last_error:
+          type: string
+          description: Why the last attempt to connect failed.
+        people:
+          type: array
+          items: { $ref: "#/components/schemas/ZaloChannelPerson" }
+        groups:
+          type: array
+          description: The Zalo groups someone named the bot in, the most recently asked first.
+          items: { $ref: "#/components/schemas/ZaloChannelGroup" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ZaloChannelList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ZaloChannel" }
+    ZaloChannelMode:
+      type: string
+      enum: [owner, allowlist, everyone]
+      description: >-
+        Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes
+        to the bot. In a group that is on, the same choice applies to each member.
+    ZaloChannelSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          writeOnly: true
+          description: The bot's token from Zalo Bot Creator; needed for a new Channel.
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The owner's Zalo user id, which the bot tells him when he writes to it.
+        bot:
+          type: string
+          maxLength: 63
+          description: >-
+            The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names
+            none.
+        mode: { $ref: "#/components/schemas/ZaloChannelMode" }
+        enabled: { type: boolean }
+        web_link: { type: boolean }
+    ZaloChannelPerson:
+      type: object
+      required: [user_id, name, created_at]
+      properties:
+        user_id: { type: string, description: Their Zalo user id. }
+        name: { type: string, description: Their name as their messages gave it; empty when none was seen. }
+        created_at: { type: string, format: date-time }
+    NewZaloChannelPerson:
+      type: object
+      required: [who]
+      additionalProperties: false
+      properties:
+        who:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Their Zalo user id, which the bot tells them when they write to it.
+    ZaloChannelGroup:
+      type: object
+      description: A Zalo group someone named the Channel's bot in; Zalo's Bot API lists no groups.
+      required: [chat_id, name, enabled, created_at]
+      properties:
+        chat_id: { type: string, description: The group's id at Zalo. }
+        name: { type: string, description: The group's name; empty, as Zalo gives none. }
+        enabled:
+          type: boolean
+          description: Whether the bot answers in the group. A group is off until the owner switches it on.
+        asked_at:
+          type: string
+          format: date-time
+          description: When someone last asked the bot in the group; absent when nobody has.
+        created_at: { type: string, format: date-time }
+    ZaloChannelGroupSettings:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
     IntegrationList:
       type: object
       required: [data]
@@ -11224,7 +11461,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, created_at]
+      required: [name, host, path, review_status, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -11245,6 +11482,12 @@ components:
           description: >-
             The SSH host's public keys the owner confirmed, one "<type>
             <base64>" a line; nodes trust the host under them alone.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their
+            verdicts.
         bot:
           type: string
           description: >-
@@ -11337,6 +11580,12 @@ components:
             The SSH host's public keys, as `ssh-keyscan -p <port> <host>`
             prints them; required with ssh_url. Nodes trust the host under
             them alone, never on first use.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing
+            repository on the same host keeps its setting.
     NodeList:
       type: object
       required: [data]
@@ -13704,7 +13953,8 @@ components:
           description: >-
             Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his
             order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or
-            zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made
+            zalo:main:<group id>, or zalo-channel:<channel>:<chat id> from the bot of a Zalo Channel of the Routine's
+            Bot (issue #2267); absent for none. A delivered output is not told in the chat the Routine was made
             in; one that was not delivered is.
         deliver_approved:
           type: boolean
