@@ -164,11 +164,13 @@ type Channels struct {
 
 	mu sync.Mutex
 	// conns are the connections that were opened, by their Channel's name;
-	// starting the Channels whose connection is being opened; failures why a
-	// Channel's last attempt to connect failed.
-	conns    map[string]*conn
-	starting map[string]bool
-	failures map[string]string
+	// starting the Channels whose connection is being opened, and forgotten
+	// those of them removed meanwhile; failures why a Channel's last attempt
+	// to connect failed.
+	conns     map[string]*conn
+	starting  map[string]bool
+	forgotten map[string]bool
+	failures  map[string]string
 }
 
 // conn is one Channel's connection and the chats it answers in.
@@ -252,7 +254,8 @@ func New(store Store, coord Coordinator, registry Registry, secrets *vault.Servi
 	return &Channels{
 		store: store, coord: coord, registry: registry, vault: secrets, logger: logger, now: time.Now,
 		look: make(chan struct{}, 1), conns: map[string]*conn{}, starting: map[string]bool{},
-		failures: map[string]string{},
+		forgotten: map[string]bool{},
+		failures:  map[string]string{},
 	}
 }
 
@@ -419,6 +422,20 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	c.mu.Lock()
 	delete(c.starting, ch.Name)
 
+	forgotten := c.forgotten[ch.Name]
+	delete(c.forgotten, ch.Name)
+
+	if err == nil && forgotten {
+		if closer, ok := cn.conn.(Closer); ok {
+			c.mu.Unlock()
+			closer.Close()
+			stop()
+			c.Look()
+
+			return
+		}
+	}
+
 	if err != nil {
 		c.failures[ch.Name] = err.Error()
 		c.mu.Unlock()
@@ -459,8 +476,13 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 
 // Forget closes a removed Channel's connection when it is a Closer, and
 // forgets it, so that a Channel set up again with its name connects anew.
+// A connection still being opened is closed once it is open.
 func (c *Channels) Forget(channel string) {
 	c.mu.Lock()
+	if c.starting[channel] {
+		c.forgotten[channel] = true
+	}
+
 	cn := c.conns[channel]
 
 	closer, ok := Closer(nil), false
