@@ -341,14 +341,14 @@ func (cn *conn) refusal(ctx context.Context, ch channelstore.Channel, m Message)
 		return fmt.Sprintf(noticeOutsider, cn.caps.Platform)
 	}
 
-	return cn.refusalOf(ctx, ch, m.Sender, "")
+	return cn.refusalOf(ctx, ch, m, "")
 }
 
 // refusalOf says why the Channel's mode does not let a sender ask, or
 // nothing when it does: the same choice in a direct message (groupID empty)
 // and, for each sender, in a group (groupID is the group's chat id).
-func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, sender, groupID string) string {
-	if sender == ch.OwnerID {
+func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, m Message, groupID string) string {
+	if m.Sender == ch.OwnerID {
 		return ""
 	}
 
@@ -356,13 +356,13 @@ func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, sender, 
 	case channelstore.ChannelEveryone:
 		return ""
 	case channelstore.ChannelAllowlist:
-		if _, err := cn.all.store.ChannelPerson(ctx, cn.name, sender); err == nil {
+		if _, err := cn.all.store.ChannelPerson(ctx, cn.name, m.Sender); err == nil {
 			return ""
 		}
 
 		return noticeAllowlist
 	case channelstore.ChannelGroups:
-		if cn.inEnabledGroup(ctx, sender, groupID) {
+		if cn.inEnabledGroup(ctx, m, groupID) {
 			return ""
 		}
 
@@ -377,12 +377,12 @@ func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, sender, 
 // switched-on group of this Channel (for a direct message). Membership is read
 // from the service at the time of the message; any failure refuses (closed by
 // default) and is logged (issue #2283).
-func (cn *conn) inEnabledGroup(ctx context.Context, sender, groupID string) bool {
+func (cn *conn) inEnabledGroup(ctx context.Context, m Message, groupID string) bool {
 	reader, ok := cn.conn.(GroupMembers)
 	if !ok {
 		cn.all.logger.WarnContext(ctx, "channel cannot read group members",
 			slog.String("event", "channels.group_members_unsupported"),
-			slog.String("channel", cn.name), slog.String("sender", sender))
+			slog.String("channel", cn.name), slog.String("sender", m.Sender))
 
 		return false
 	}
@@ -396,7 +396,7 @@ func (cn *conn) inEnabledGroup(ctx context.Context, sender, groupID string) bool
 		if err != nil {
 			cn.all.logger.WarnContext(ctx, "a channel's groups were not read for admission",
 				slog.String("event", "channels.group_members_failed"),
-				slog.String("channel", cn.name), slog.String("sender", sender), slog.Any("error", err))
+				slog.String("channel", cn.name), slog.String("sender", m.Sender), slog.Any("error", err))
 
 			return false
 		}
@@ -408,6 +408,8 @@ func (cn *conn) inEnabledGroup(ctx context.Context, sender, groupID string) bool
 		}
 	}
 
+	ids := m.senderIDs()
+
 	for _, id := range groupIDs {
 		readCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 		members, err := reader.GroupMembers(readCtx, id)
@@ -418,17 +420,36 @@ func (cn *conn) inEnabledGroup(ctx context.Context, sender, groupID string) bool
 			cn.all.logger.WarnContext(ctx, "a group's members were not read",
 				slog.String("event", "channels.group_members_failed"),
 				slog.String("channel", cn.name), slog.String("group", id),
-				slog.String("sender", sender), slog.Any("error", err))
+				slog.String("sender", m.Sender), slog.Any("error", err))
 
-			continue
+			return false
 		}
 
-		if slices.Contains(members, sender) {
-			return true
+		for _, senderID := range ids {
+			if slices.Contains(members, senderID) {
+				return true
+			}
 		}
 	}
 
 	return false
+}
+
+// senderIDs returns every id that names the sender: Sender first, then any
+// distinct non-empty alternate ids in SenderIDs.
+func (m Message) senderIDs() []string {
+	ids := make([]string, 0, 1+len(m.SenderIDs))
+	if m.Sender != "" {
+		ids = append(ids, m.Sender)
+	}
+
+	for _, id := range m.SenderIDs {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
 }
 
 // nameOf is how a sender is named to the Bot: the name the owner added them

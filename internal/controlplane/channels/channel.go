@@ -188,9 +188,12 @@ type Message struct {
 	// Voice is the service's key of a voice message's recording, which the
 	// Conn reads as a Recorder; empty for any other message (issue #723).
 	Voice string
-	// Sender is the sender's id; FromPerson says a person sent it, not an
-	// app.
+	// Sender is the sender's id; SenderIDs holds any alternate ids the service
+	// also gave for the sender (such as WhatsApp's LID beside a phone number),
+	// matched when checking group membership (issue #2283). FromPerson says a
+	// person sent it, not an app.
 	Sender     string
+	SenderIDs  []string
 	FromPerson bool
 	// SenderOrg and Org are the organization of the sender and of the
 	// account (MemoryOS, ChannelFeatures).
