@@ -31,11 +31,6 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         }
     }
 
-    /// Shows a page of the server in this window.
-    func open(_ url: URL) {
-        webView.load(URLRequest(url: url))
-    }
-
     private init(configuration: WKWebViewConfiguration, policy: NavigationPolicy, title: String, autosave: String?) {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.preferences.isElementFullscreenEnabled = true

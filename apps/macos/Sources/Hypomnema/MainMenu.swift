@@ -18,9 +18,6 @@ enum MainMenu {
             withTitle: "Connection…", action: #selector(AppDelegate.openConnection(_:)),
             keyEquivalent: ","
         ).target = target
-        app.addItem(
-            withTitle: "GitHub App…", action: #selector(AppDelegate.openGitHubApp(_:)), keyEquivalent: ""
-        ).target = target
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Hypomnema", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Hypomnema", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
