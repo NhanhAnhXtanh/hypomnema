@@ -84,6 +84,10 @@ Routines, Inbox workflows, and media/meeting pipelines.
   under `coordinator` via `HYPOMNEMA_ROUTINE_COMMAND`.
 - **Claiming and grants.** `orchestration/routinestore` owns schedules, due-run claiming, pruning, and owner grants.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.
+- **External delivery.** A script Routine's owner-set destinations (`whatsapp:<label>:<chat id>` or
+  `zalo:<label>:<group id>`) deliver output (and at most one `MEDIA:` file) through the service proxy without
+  retrying. A `not_delivered` or `unknown` run is reported both in the Routine's chat (or Lark Channels when it has
+  none) and as one idempotent owner Inbox item (`inboxstore.TellRoutineDelivery`) linked to the Routine's chat.
 
 ## Meetings, speech, videos, and Muse
 

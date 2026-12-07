@@ -34,6 +34,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
@@ -96,6 +97,7 @@ type Store interface {
 	Undelivered(ctx context.Context, chatID string) ([]orchestration.ChatMessage, error)
 	ListChatMessages(ctx context.Context, chatID string, after int64, limit int) ([]orchestration.ChatMessage, error)
 	TellChat(ctx context.Context, chatID, text, routineID, runID string) error
+	Inbox() *inboxstore.Store
 	GetBot(ctx context.Context, id string) (orchestration.Bot, error)
 	Subscribe(ctx context.Context) <-chan struct{}
 }
@@ -1166,19 +1168,22 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 	// meanwhile does not tell what a check, which may have read only, printed (issue #1071).
 	// An output delivered outside goes only there (OpenClaw, docs/automation/cron-jobs/delivery.md L44: delivery to a
 	// different chat writes the result only in the destination); one that was not, or may not have been, is told to
-	// the owner in the chat with why, whether or not the Routine announces (issue #1890).
+	// the owner in the chat and in his Inbox with why, whether or not the Routine announces (issue #1890, Z3).
 	quiet := run.Prompt != "" && run.ChatID == ""
 	out := strings.TrimSpace(run.Output)
 
 	switch {
 	case run.Delivery == routinestore.DeliveryNotDelivered:
-		r.tellOwner(ctx, routine, "A routine's output was not delivered", fmt.Sprintf("Routine %q ran (%s), but what "+
-			"it printed was not delivered to each of its destinations:\n%s\n\n%s", routine.Name, run.ID,
-			deliveryLines(run.Deliveries), out), run.ID)
+		text := fmt.Sprintf("Routine %q ran (%s), but what it printed was not delivered to each of its "+
+			"destinations:\n%s\n\n%s", routine.Name, run.ID, deliveryLines(run.Deliveries), out)
+		r.tellOwner(ctx, routine, "A routine's output was not delivered", text, run.ID)
+		r.tellDeliveryInbox(ctx, routine, run.ID, fmt.Sprintf("Routine %q delivery failed", routine.Name), text)
 	case run.Delivery == routinestore.DeliveryUnknown:
-		r.tellOwner(ctx, routine, "A routine's delivery is unknown", fmt.Sprintf("Routine %q ran (%s); whether what "+
-			"it printed reached each of its destinations is unknown:\n%s\nLook in that chat before sending it "+
-			"again.\n\n%s", routine.Name, run.ID, deliveryLines(run.Deliveries), out), run.ID)
+		text := fmt.Sprintf("Routine %q ran (%s); whether what it printed reached each of its destinations is "+
+			"unknown:\n%s\nLook in that chat before sending it again.\n\n%s", routine.Name, run.ID,
+			deliveryLines(run.Deliveries), out)
+		r.tellOwner(ctx, routine, "A routine's delivery is unknown", text, run.ID)
+		r.tellDeliveryInbox(ctx, routine, run.ID, fmt.Sprintf("Routine %q delivery is unknown", routine.Name), text)
 	case len(run.Deliveries) > 0:
 	case run.State == routinestore.RunSucceeded && routine.Announce && out != "" && !quiet:
 		r.tell(ctx, routine.ChatID, fmt.Sprintf("Routine %q ran (%s):\n\n%s", routine.Name, run.ID, out),
@@ -1245,6 +1250,17 @@ func (r *Runner) tellOwner(ctx context.Context, routine routinestore.Routine, ti
 	}
 
 	r.tell(ctx, routine.ChatID, text, routine.ID, runID)
+}
+
+func (r *Runner) tellDeliveryInbox(ctx context.Context, routine routinestore.Routine, runID, title, notes string) {
+	if _, _, err := r.store.Inbox().TellRoutineDelivery(ctx, inboxstore.DeliveryNotice{
+		RunID:  runID,
+		ChatID: routine.ChatID,
+		Title:  title,
+		Notes:  strings.TrimSpace(notes),
+	}); err != nil {
+		r.failed(ctx, "recording a failed delivery in the inbox", runID, err)
+	}
 }
 
 func (r *Runner) tell(ctx context.Context, chatID, text, routineID, runID string) {

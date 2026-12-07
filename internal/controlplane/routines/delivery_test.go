@@ -782,6 +782,25 @@ func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
 		return page.Items
 	}
 
+	waitInbox := func(n int) []inboxstore.Todo {
+		t.Helper()
+
+		var items []inboxstore.Todo
+
+		require.Eventually(t, func() bool {
+			page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
+			if err != nil {
+				return false
+			}
+
+			items = page.Items
+
+			return len(items) == n
+		}, eventual, every, "inbox never had %d items", n)
+
+		return items
+	}
+
 	// Delivered and empty runs add no Inbox item.
 	w.script.then(exits("Hôm qua: 12 đơn\n", 0))
 	okRun := w.run(stats.ID, 1)
@@ -801,8 +820,7 @@ func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
 	assert.Len(t, m.messages(), 3, "only the first run's two sends and WhatsApp's send here; no retry")
 	assert.Contains(t, w.said(chat, 1)[0], "- "+za+": not delivered: zalo: the session is not connected")
 
-	items := inboxItems()
-	require.Len(t, items, 1)
+	items := waitInbox(1)
 	item := items[0]
 	assert.Equal(t, inboxstore.Open, item.State)
 	assert.Equal(t, inboxstore.Assignee{Kind: inboxstore.Me}, item.Assignee)
@@ -823,8 +841,7 @@ func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
 	unknown := w.run(stats.ID, 4)
 	assert.Equal(t, routinestore.DeliveryUnknown, unknown.Delivery)
 
-	items = inboxItems()
-	require.Len(t, items, 2)
+	items = waitInbox(2)
 	var unknownItem *inboxstore.Todo
 	for i := range items {
 		if items[i].Source.Ref != nil && items[i].Source.Ref.Ref == unknown.ID {
@@ -852,8 +869,7 @@ func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
 	noChatRun := w.run(noChat.ID, 1)
 	assert.Equal(t, routinestore.DeliveryNotDelivered, noChatRun.Delivery)
 
-	items = inboxItems()
-	require.Len(t, items, 3)
+	items = waitInbox(3)
 	var noChatItem *inboxstore.Todo
 	for i := range items {
 		if items[i].Source.Ref != nil && items[i].Source.Ref.Ref == noChatRun.ID {
@@ -894,8 +910,7 @@ func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
 	w.runner.Interrupted(ctx)
 	release()
 
-	items = inboxItems()
-	require.Len(t, items, 4, "restart adds one Inbox item for the run, never two")
+	items = waitInbox(4)
 	var restartItem *inboxstore.Todo
 	for i := range items {
 		if items[i].Source.Ref != nil && items[i].Source.Ref.Ref == started.ID {
