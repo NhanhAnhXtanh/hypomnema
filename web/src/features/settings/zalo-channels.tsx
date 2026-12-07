@@ -454,7 +454,7 @@ function OwnerForm({ channel }: { channel: string }) {
 }
 
 // GroupChats are the Zalo groups someone named the Channel's bot in: Zalo's Bot API lists none. A group is off until
-// the owner switches it on (MemoryOS MEM-285); on, the bot answers a member who names it.
+// the owner switches it on (MemoryOS MEM-285); on, the bot answers a member who names or quotes it.
 function GroupChats({ channel }: { channel: ZaloChannel }) {
   return (
     <section aria-label="Group chats" className="flex flex-col gap-2">
@@ -496,7 +496,7 @@ function GroupRow({ channel, group }: { channel: string; group: ZaloChannelGroup
       <ItemContent>
         <ItemTitle>{shown}</ItemTitle>
         <ItemDescription>
-          {group.enabled ? `A mention · ${groupAsked(group)}` : groupAsked(group)}
+          {group.enabled ? `A mention or a quote · ${groupAsked(group)}` : groupAsked(group)}
         </ItemDescription>
         <span className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-muted-foreground">
           <span className="flex items-center gap-2">
@@ -790,7 +790,7 @@ function SetUpDialog({
           <DialogDescription>
             {channel
               ? "Paste the bot's new token from Zalo Bot Creator. It is checked with Zalo and used once the control plane starts again."
-              : "A bot of the Zalo Bot Platform, never your own Zalo: make it in the Zalo app with Zalo Bot Creator and paste its token. A new channel is off and answers nobody until you name yourself; its groups are off until you switch each on."}
+              : "A bot of the Zalo Bot Platform, never your own Zalo: make it in the Zalo app with Zalo Bot Creator and paste its token. A new channel is on but answers nobody until you name yourself: write to the bot and it tells you your Zalo user id. Its groups are off until you switch each on."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

@@ -178,6 +178,8 @@ type conn struct {
 	name  string
 	appID string
 	conn  Conn
+	// cancel ends what the connection runs, once a Closer is closed (Forget).
+	cancel context.CancelFunc
 	// caps are what the Channel's kind can do.
 	caps Capabilities
 
@@ -333,9 +335,10 @@ func (c *Channels) Look() {
 // The Channels are looked at again when one is set (Look) and every half
 // minute, so a new Channel needs no restart and one that could not connect
 // is tried again (MemoryOS, ChannelSupervisor). A connection once opened
-// stays until the process ends, as Lark's SDK cannot close one: a Channel
-// that is switched off or removed takes no message, and another account is
-// used from the next start.
+// stays until the process ends, as Lark's SDK cannot close one, unless it is
+// a Closer whose Channel is removed (Forget): a Channel that is switched off
+// or removed takes no message, and another account is used from the next
+// start.
 func (c *Channels) Run(ctx context.Context) error {
 	retry := time.NewTicker(retryEvery)
 	defer retry.Stop()
@@ -391,9 +394,10 @@ func (c *Channels) connect(ctx context.Context) {
 // start opens one Channel's connection. A Channel whose kind is not
 // registered does not connect, and says why.
 func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
+	ctx, stop := context.WithCancel(ctx)
 	cn := &conn{
-		all: c, name: ch.Name, appID: ch.AppID, relays: map[string]*relay{}, turns: map[string]*sync.Mutex{},
-		handling: map[string]bool{}, history: map[string][]contextLine{},
+		all: c, name: ch.Name, appID: ch.AppID, cancel: stop, relays: map[string]*relay{},
+		turns: map[string]*sync.Mutex{}, handling: map[string]bool{}, history: map[string][]contextLine{},
 	}
 
 	caps, err := c.Capabilities(ch.Kind)
@@ -418,6 +422,7 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	if err != nil {
 		c.failures[ch.Name] = err.Error()
 		c.mu.Unlock()
+		stop()
 		c.logger.WarnContext(ctx, "a channel did not connect", slog.String("event", "channels.connect_failed"),
 			slog.String("channel", ch.Name), slog.String("kind", string(ch.Kind)), slog.Any("error", err))
 
@@ -450,6 +455,28 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	}
 
 	go cn.drain(ctx)
+}
+
+// Forget closes a removed Channel's connection when it is a Closer, and
+// forgets it, so that a Channel set up again with its name connects anew.
+func (c *Channels) Forget(channel string) {
+	c.mu.Lock()
+	cn := c.conns[channel]
+
+	closer, ok := Closer(nil), false
+	if cn != nil {
+		closer, ok = cn.conn.(Closer)
+	}
+
+	if ok {
+		delete(c.conns, channel)
+	}
+	c.mu.Unlock()
+
+	if ok {
+		closer.Close()
+		cn.cancel()
+	}
 }
 
 // TellOwner sends the owner a card through every Channel of a Bot that is on

@@ -714,7 +714,7 @@ async function fakeZalo(page: Page) {
             bot_id: "1234567890",
             mode: "owner",
             owner: "",
-            enabled: false,
+            enabled: set.enabled ?? true,
             web_link: false,
             connected: false,
             webhook: true,
@@ -735,6 +735,17 @@ async function fakeZalo(page: Page) {
       channels = [stored]
 
       return json(stored)
+    }
+
+    const people = /^\/channels\/zalo\/([^/]+)\/people$/.exec(path)
+    if (people && request.method() === "POST") {
+      const { who } = request.postDataJSON() as { who: string }
+      const person = { user_id: who, name: "Linh", created_at: now }
+      channels = channels.map((c) =>
+        c.name === people[1] ? { ...c, people: [...c.people, person] } : c,
+      )
+
+      return json(person)
     }
 
     if (group && request.method() === "PUT") {
@@ -760,10 +771,11 @@ async function quietZaloToasts(page: Page) {
   await expect(page.locator('[data-slot="toast"]')).toHaveCount(0, { timeout: 15_000 })
 }
 
-// Scenario (issue #2267): the owner sets a Zalo bot up. He names the channel and pastes the bot's token from Zalo
-// Bot Creator into a password field; a name another channel has and a token Zalo does not take are refused in the
-// dialog. The channel is listed with its bot's id, off, by webhook, answering nobody until he names himself by the
-// Zalo user id the bot told him. He does, switches the channel on, and switches on the group the bot was named in.
+// Scenario (issue #2267, review of #2270): the owner sets a Zalo bot up from the card that says it is not set up. He
+// names the channel and pastes the bot's token from Zalo Bot Creator into a password field; a name another channel
+// has and a token Zalo does not take are refused in the dialog. The channel is listed with its bot's id, on and
+// connected, by webhook, answering nobody until he names himself by the Zalo user id the bot told him when he wrote
+// to it. He does, switches on the group the bot was named in, and adds a person by their Zalo user id.
 test("the owner sets a Zalo bot up with its token and switches its group on", async ({ page }) => {
   await fakeServer(page, [main])
   const calls = await fakeZalo(page)
@@ -771,6 +783,8 @@ test("the owner sets a Zalo bot up with its token and switches its group on", as
 
   const empty = page.getByTestId("zalo-channel-empty")
   await expect(empty).toContainText("Not set up")
+  await empty.scrollIntoViewIfNeeded()
+  await shot(page, "channels-zalo-unset")
   await empty.getByRole("button", { name: "Add a bot" }).click()
 
   const dialog = page.getByRole("dialog", { name: "Add a Zalo bot" })
@@ -793,7 +807,8 @@ test("the owner sets a Zalo bot up with its token and switches its group on", as
   const card = page.getByLabel("Channel zalo", { exact: true })
   await expect(card).toContainText("Zalo · zalo")
   await expect(card).toContainText("bot 1234567890 · by webhook")
-  await expect(card).toContainText("Off")
+  await expect(card.getByRole("switch", { name: "On" })).toBeChecked()
+  await expect(card).toContainText("Connected")
   await expect(card).not.toContainText("fake-token")
 
   const owner = card.getByRole("form", { name: "Your Zalo user id" })
@@ -805,18 +820,27 @@ test("the owner sets a Zalo bot up with its token and switches its group on", as
   await owner.getByRole("button", { name: "Save" }).click()
   await expect(card).toContainText("known by your Zalo user id 6f1c0a9b2d3e4f50")
 
-  await card.getByRole("switch", { name: "On" }).click()
-  await expect(card).toContainText("Connected")
-
   const group = card.getByLabel("Group zgr-0000000000000001")
   await expect(group.getByRole("switch", { name: "Answers here" })).not.toBeChecked()
   await group.getByRole("switch", { name: "Answers here" }).click()
   await expect(group.getByRole("switch", { name: "Answers here" })).toBeChecked()
-  await expect(group).toContainText("A mention")
+  await expect(group).toContainText("A mention or a quote")
   expect(await fits(page)).toBe(true)
   await quietZaloToasts(page)
   await card.scrollIntoViewIfNeeded()
   await shot(page, "channels-zalo-card")
+
+  await card.getByRole("button", { name: "People you added to zalo" }).click()
+  const sheet = page.getByRole("dialog", { name: "zalo · People you added" })
+  await expect(sheet).toContainText("Nobody yet.")
+  await sheet.getByRole("button", { name: "Add person" }).click()
+  const add = page.getByRole("dialog", { name: "Add a person" })
+  await add.getByLabel("Zalo user id").fill("a1b2c3d4e5f60718")
+  await add.getByRole("button", { name: "Add", exact: true }).click()
+  await expect(add).toBeHidden()
+  await expect(sheet.getByLabel("Person Linh")).toContainText("a1b2c3d4e5f60718")
+  await expect(page.locator('[data-slot="toast"]')).toHaveCount(0, { timeout: 15_000 })
+  await shot(page, "channels-zalo-people")
 
   expect(calls).toEqual([
     {
@@ -828,7 +852,7 @@ test("the owner sets a Zalo bot up with its token and switches its group on", as
       body: { token: "1234567890:fake-token", bot: "coordinator" },
     },
     { call: "PUT /channels/zalo/zalo", body: { owner: "6f1c0a9b2d3e4f50" } },
-    { call: "PUT /channels/zalo/zalo", body: { enabled: true } },
     { call: "PUT /channels/zalo/zalo/groups/zgr-0000000000000001", body: { enabled: true } },
+    { call: "POST /channels/zalo/zalo/people", body: { who: "a1b2c3d4e5f60718" } },
   ])
 })

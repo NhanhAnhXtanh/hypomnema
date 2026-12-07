@@ -75,12 +75,15 @@ Routines, Inbox workflows, and media/meeting pipelines.
   token is in the API's address, so an error is cut to its cause and never carries it. With a public address
   (`PublicURL`) updates come by webhook at `POST /api/v1/channels/zalo/events/<channel>`, which takes a delivery only
   when its `X-Bot-Api-Secret-Token` equals, in constant time, the secret set with `setWebhook` at connect (401
-  otherwise, 404 for a Channel not listening); without one, `getUpdates` polls. A group shows, off, the first time
-  someone names the bot in it (`@` its display or account name); on, it answers only a message that names the bot:
-  Zalo says nothing of replies. Replies go in 2,000-character blocks (`channels.Split`: paragraph, line, sentence) once
-  when they end, and typing is shown with `sendChatAction`. A file goes as a link `GET /api/v1/channels/zalo/files/
-  <token>` held in memory (an image by `sendPhoto` for 2 minutes, another file as text with its link for 24 hours;
-  at most 64 files, 256 MiB), so a restart drops the links.
+  otherwise, 404 for a Channel not listening); without one, `getUpdates` polls. A new Channel is on: with no owner
+  named it answers nobody and tells whoever writes their Zalo user id. Zalo posts a group's message only when it names
+  the bot or quotes one of its messages, and the update does not say which: a group shows, off, the first time one
+  comes; on, each is answered, the bot's name (`@` its display or account name) taken out of the question. Replies go
+  in 2,000-character blocks (`channels.Split`: paragraph, line, sentence) once when they end, and typing is shown with
+  `sendChatAction`. A JPEG, PNG or WebP image up to 10 MB is uploaded with `sendPhoto`; another file goes as text with
+  a link `GET /api/v1/channels/zalo/files/<token>`, held in memory for 24 hours (at most 64 files, 256 MiB), so it
+  needs the public address and a restart drops the links. Removing a Channel takes its webhook off at Zalo and closes
+  its connection (`channels.Closer`), so it can be set up again under its name.
 
 ## Linked messaging accounts and Inbox
 

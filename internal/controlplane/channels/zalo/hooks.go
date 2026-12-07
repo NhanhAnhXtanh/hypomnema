@@ -12,22 +12,18 @@ import (
 	"time"
 )
 
-// What the control plane serves to Zalo: each Channel's webhook, and the files its bot sends, which Zalo fetches by
-// their address since the Bot API takes no upload (OpenClaw extensions/zalo/src/monitor.webhook.ts and
-// outbound-media.ts serve the same two beside each other).
+// What the control plane serves: each Channel's webhook, to Zalo (OpenClaw extensions/zalo/src/monitor.webhook.ts),
+// and the files its bot links, to the people it sends them to, since the Bot API sends no file but a photo.
 
 const (
 	// EventsPath is where Zalo posts a Channel's updates: EventsPath + the Channel's name.
 	EventsPath = "/api/v1/channels/zalo/events/"
-	// FilesPath is where a file the bot sends is fetched: FilesPath + its token.
+	// FilesPath is where a file the bot links is fetched: FilesPath + its token.
 	FilesPath = "/api/v1/channels/zalo/files/"
 	// checkHeader carries the webhook's secret (https://bot.zapps.me/docs/apis/setWebhook/).
 	checkHeader = "X-Bot-Api-Secret-Token"
 	// maxUpdate bounds an update's body (MemoryOS MEM-263: 64 KB).
 	maxUpdate = 64 << 10
-	// photoHosted is how long a photo stays fetchable: long enough for Zalo to fetch it (OpenClaw timeouts.ts
-	// ZALO_OUTBOUND_MEDIA_TTL_MS).
-	photoHosted = 2 * time.Minute
 	// fileHosted is how long a file's link works for the people it is sent to. No reference links a file the Bot
 	// API cannot send; a day is how long the Channels remember a message they took (channels.forgetAfter).
 	fileHosted = 24 * time.Hour
@@ -155,15 +151,15 @@ func updateOf(raw []byte) (update, bool) {
 	return u, true
 }
 
-// host keeps a file to be fetched for a while, and answers its token.
-func (h *hooks) host(name, mediaType string, data []byte, keep time.Duration) string {
+// host keeps a file to be fetched for fileHosted, and answers its token.
+func (h *hooks) host(name, mediaType string, data []byte) string {
 	id := token()
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	h.dropExpired()
-	h.files[id] = &hosted{name: name, mime: mediaType, data: data, expires: h.now().Add(keep)}
+	h.files[id] = &hosted{name: name, mime: mediaType, data: data, expires: h.now().Add(fileHosted)}
 	h.order = append(h.order, id)
 	h.bytes += len(data)
 
@@ -216,11 +212,6 @@ func (h *hooks) ServeFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 
-	disposition := "inline"
-	if f.name != "" {
-		disposition = mime.FormatMediaType("attachment", map[string]string{"filename": f.name})
-	}
-
-	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.name}))
 	_, _ = w.Write(f.data)
 }

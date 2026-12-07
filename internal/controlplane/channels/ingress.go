@@ -40,11 +40,11 @@ type received struct {
 // all the same.
 func (cn *conn) take(ctx context.Context, m Message) {
 	// Only what a person wrote: another app's message is never an instruction. A group message that mentions
-	// nobody is not for the bot, and is dropped without being kept (Hermes, MemoryOS), unless the kind keeps a
-	// group's messages as context (Capabilities.GroupContext: WhatsApp, issue #2153; OpenClaw
+	// nobody and replies to nobody is not for the bot, and is dropped without being kept (Hermes, MemoryOS), unless
+	// the kind keeps a group's messages as context (Capabilities.GroupContext: WhatsApp, issue #2153; OpenClaw
 	// docs/channels/groups.md:36-43).
 	if !m.FromPerson || m.ID == "" || m.ChatID == "" ||
-		(!m.Direct && len(m.Mentions) == 0 && !cn.caps.GroupContext) {
+		(!m.Direct && len(m.Mentions) == 0 && m.ReplyToSender == "" && !cn.caps.GroupContext) {
 		return
 	}
 

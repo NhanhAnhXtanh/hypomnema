@@ -14479,7 +14479,7 @@ type ClientInterface interface {
 
 	// PutZaloChannelWithBody Set a Zalo Channel up, or change it; only the owner
 	//
-	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -14488,7 +14488,7 @@ type ClientInterface interface {
 
 	// PutZaloChannel Set a Zalo Channel up, or change it; only the owner
 	//
-	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -14497,7 +14497,7 @@ type ClientInterface interface {
 
 	// SetZaloChannelGroupWithBody Switch a Zalo group of a Channel on or off; only the owner
 	//
-	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -14506,7 +14506,7 @@ type ClientInterface interface {
 
 	// SetZaloChannelGroup Switch a Zalo group of a Channel on or off; only the owner
 	//
-	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -19566,7 +19566,7 @@ func (c *Client) GetZaloChannel(ctx context.Context, channel LarkChannelName, re
 
 // PutZaloChannelWithBody Set a Zalo Channel up, or change it; only the owner
 //
-// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 //
 // Takes any type of body and a specified content type.
 //
@@ -19585,7 +19585,7 @@ func (c *Client) PutZaloChannelWithBody(ctx context.Context, channel LarkChannel
 
 // PutZaloChannel Set a Zalo Channel up, or change it; only the owner
 //
-// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -19604,7 +19604,7 @@ func (c *Client) PutZaloChannel(ctx context.Context, channel LarkChannelName, bo
 
 // SetZaloChannelGroupWithBody Switch a Zalo group of a Channel on or off; only the owner
 //
-// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 //
 // Takes any type of body and a specified content type.
 //
@@ -19623,7 +19623,7 @@ func (c *Client) SetZaloChannelGroupWithBody(ctx context.Context, channel LarkCh
 
 // SetZaloChannelGroup Switch a Zalo group of a Channel on or off; only the owner
 //
-// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -46046,7 +46046,7 @@ type ClientWithResponsesInterface interface {
 
 	// PutZaloChannelWithBodyWithResponse Set a Zalo Channel up, or change it; only the owner
 	//
-	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46055,7 +46055,7 @@ type ClientWithResponsesInterface interface {
 
 	// PutZaloChannelWithResponse Set a Zalo Channel up, or change it; only the owner
 	//
-	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46064,7 +46064,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetZaloChannelGroupWithBodyWithResponse Switch a Zalo group of a Channel on or off; only the owner
 	//
-	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46073,7 +46073,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetZaloChannelGroupWithResponse Switch a Zalo group of a Channel on or off; only the owner
 	//
-	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -69583,7 +69583,7 @@ func (c *ClientWithResponses) GetZaloChannelWithResponse(ctx context.Context, ch
 
 // PutZaloChannelWithBodyWithResponse Set a Zalo Channel up, or change it; only the owner
 //
-// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -69598,7 +69598,7 @@ func (c *ClientWithResponses) PutZaloChannelWithBodyWithResponse(ctx context.Con
 
 // PutZaloChannelWithResponse Set a Zalo Channel up, or change it; only the owner
 //
-// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -69613,7 +69613,7 @@ func (c *ClientWithResponses) PutZaloChannelWithResponse(ctx context.Context, ch
 
 // SetZaloChannelGroupWithBodyWithResponse Switch a Zalo group of a Channel on or off; only the owner
 //
-// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -69628,7 +69628,7 @@ func (c *ClientWithResponses) SetZaloChannelGroupWithBodyWithResponse(ctx contex
 
 // SetZaloChannelGroupWithResponse Switch a Zalo group of a Channel on or off; only the owner
 //
-// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

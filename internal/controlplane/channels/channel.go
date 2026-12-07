@@ -106,6 +106,14 @@ type Conn interface {
 	NameOf(ctx context.Context, personID string) (string, error)
 }
 
+// Closer is a Conn that can be closed: once its Channel is removed, it stops
+// taking what its service sends, so that a Channel set up again with the
+// same name opens a new connection. A Conn that is not one (Lark's SDK
+// cannot close one) stays until the process ends.
+type Closer interface {
+	Close()
+}
+
 // Recorder is a Conn that reads a voice message's recording (issue #723):
 // at most limit bytes, or an error.
 type Recorder interface {

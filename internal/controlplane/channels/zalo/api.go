@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,7 +55,7 @@ type client struct {
 	http  *http.Client
 }
 
-// call calls a method with body and reads its result into out, when out is not nil.
+// call calls a method with body as JSON and reads its result into out, when out is not nil.
 func (c *client) call(ctx context.Context, method string, body, out any, timeout time.Duration) error {
 	payload := []byte("{}")
 
@@ -66,6 +67,13 @@ func (c *client) call(ctx context.Context, method string, body, out any, timeout
 		}
 	}
 
+	return c.post(ctx, method, "application/json", payload, out, timeout)
+}
+
+// post posts a method's payload of a content type and reads its result into out, when out is not nil.
+func (c *client) post(ctx context.Context, method, contentType string, payload []byte, out any,
+	timeout time.Duration,
+) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -75,7 +83,7 @@ func (c *client) call(ctx context.Context, method string, body, out any, timeout
 		return fmt.Errorf("zalo %s: the request could not be made", method)
 	}
 
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -230,16 +238,30 @@ func (c *client) sendMessage(ctx context.Context, chatID, text string) (string, 
 	return s.MessageID, err
 }
 
-// sendPhoto sends a photo Zalo fetches from an address: the Bot API takes no upload (OpenClaw api.ts sendPhoto). Zalo
-// may fetch it before it answers, so the call waits the photo's whole hosting (OpenClaw timeouts.ts
-// ZALO_SEND_PHOTO_REQUEST_TIMEOUT_MS).
-func (c *client) sendPhoto(ctx context.Context, chatID, photo, caption string) error {
-	body := map[string]string{"chat_id": chatID, "photo": photo}
-	if caption != "" {
-		body["caption"] = caption
+// sendPhoto uploads a photo as multipart/form-data, its file in the field photo, which needs no address Zalo can
+// reach and takes up to 10 MB, against 2 MB by a link (https://docs.zaloplatforms.com/docs/BOT/apis/sendPhoto).
+func (c *client) sendPhoto(ctx context.Context, chatID, name string, photo []byte) error {
+	var body bytes.Buffer
+
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("chat_id", chatID); err != nil {
+		return fmt.Errorf("zalo sendPhoto: %w", err)
 	}
 
-	return c.call(ctx, "sendPhoto", body, nil, photoHosted+requestTimeout)
+	part, err := form.CreateFormFile("photo", name)
+	if err == nil {
+		_, err = part.Write(photo)
+	}
+
+	if err == nil {
+		err = form.Close()
+	}
+
+	if err != nil {
+		return fmt.Errorf("zalo sendPhoto: %w", err)
+	}
+
+	return c.post(ctx, "sendPhoto", form.FormDataContentType(), body.Bytes(), nil, 2*requestTimeout)
 }
 
 func (c *client) typing(ctx context.Context, chatID string) error {

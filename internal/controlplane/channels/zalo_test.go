@@ -507,9 +507,9 @@ func TestAZaloGroupIsAnsweredOnlyOnceOn(t *testing.T) {
 
 	// A member quotes the bot's answer: Zalo posts it without the bot's name.
 	w.botAPI.updates <- zaloUpdate("g3", zaloGroup, "GROUP", zaloOwner, "Owner", "which one?")
-	require.Eventually(t, func() bool { return len(w.texts(chat)) == 2 }, eventual, tick,
+	require.Eventually(t, func() bool { return len(w.texts(chat)) == 3 }, eventual, tick,
 		"a quote of the bot's message is answered")
-	assert.Equal(t, "owner: [Owner]: which one?", w.texts(chat)[1])
+	assert.Equal(t, "owner: [Owner]: which one?", w.texts(chat)[2])
 
 	group, err := w.orch.Channels().IsChannelGroupChat(t.Context(), chat)
 	require.NoError(t, err)

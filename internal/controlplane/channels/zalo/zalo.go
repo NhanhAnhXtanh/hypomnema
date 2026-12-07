@@ -6,9 +6,10 @@
 // It follows MemoryOS's Zalo bot (docs/increments/completed/mem-263-zalo-bot/design.md) and OpenClaw's
 // (extensions/zalo): updates come by webhook at the control plane's public address, with a secret made for each
 // opening, else by polling getUpdates (MEM-263, "Transport"); a group is answered only when the owner switched it on
-// (MEM-285) and its message names the bot, as plain text, @<its display name> (MEM-263, "What a real bot showed");
-// a reply is plain messages of at most 2,000 characters, after typing is shown (MEM-263 "The reply"; OpenClaw
-// monitor.ts ZALO_TEXT_LIMIT); a photo is sent by an address Zalo fetches (OpenClaw api.ts sendPhoto). The runtime's
+// (MEM-285); Zalo posts a group's message only when it names or quotes the bot, and a name is plain text, @<its
+// display name> (MEM-263, "What a real bot showed"), taken out of the question; a reply is plain messages of at most
+// 2,000 characters, after typing is shown (MEM-263 "The reply"; OpenClaw monitor.ts ZALO_TEXT_LIMIT); a photo is
+// uploaded (Zalo's sendPhoto docs). The runtime's
 // rules, keeping a message before it is answered and once by its id among them, are channels'.
 package zalo
 
@@ -46,14 +47,19 @@ const (
 	pollQuick = time.Second
 	// keptMessages is how many messages' chats a connection remembers, to show typing in them.
 	keptMessages = 1000
+	// maxPhoto is the largest photo sendPhoto takes uploaded (https://docs.zaloplatforms.com/docs/BOT/apis/sendPhoto).
+	maxPhoto = 10 << 20
 )
+
+// photoTypes are the images sendPhoto takes.
+var photoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true}
 
 // Config is what the Zalo Channels need of the control plane.
 type Config struct {
 	// APIBase is the Bot API's address: DefaultAPIBase but in tests.
 	APIBase string
-	// PublicURL is the control plane's address as Zalo reaches it, where a Channel's webhook is and the files its
-	// bot sends are fetched; empty, a Channel polls and sends no file.
+	// PublicURL is the control plane's address as Zalo and people reach it, where a Channel's webhook is and the
+	// files its bot links are fetched; empty, a Channel polls and sends no file but a photo.
 	PublicURL string
 	HTTP      *http.Client
 	Logger    *slog.Logger
@@ -70,6 +76,7 @@ type ZaloChannel struct {
 var (
 	_ channels.Channel    = (*ZaloChannel)(nil)
 	_ channels.Downloader = (*conn)(nil)
+	_ channels.Closer     = (*conn)(nil)
 )
 
 // New returns the Channel of kind zalo.
@@ -96,7 +103,7 @@ func New(cfg Config) *ZaloChannel {
 	return &ZaloChannel{cfg: cfg, hooks: newHooks(cfg.Now)}
 }
 
-// Register serves the Channels' webhooks and the files their bots send. Neither is behind the owner's sign-in: a
+// Register serves the Channels' webhooks and the files their bots link. Neither is behind the owner's sign-in: a
 // webhook is checked by its secret, and a file is found by its random token only.
 func (c *ZaloChannel) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+EventsPath+"{channel}", c.hooks.ServeEvents)
@@ -135,6 +142,8 @@ type conn struct {
 	mu sync.Mutex
 	// me is the bot, read once.
 	me botInfo
+	// secret is the webhook's, when it listens by one.
+	secret string
 	// names are the senders' names as their messages gave them, and chats the chat of each message seen, both
 	// bounded by keptMessages.
 	names map[string]string
@@ -194,7 +203,22 @@ func (c *conn) Listen(ctx context.Context, on channels.Events) error {
 		return fmt.Errorf("setting the Zalo bot's webhook: %w", err)
 	}
 
+	c.mu.Lock()
+	c.secret = secret
+	c.mu.Unlock()
+
 	return nil
+}
+
+// Close takes the Channel's webhook off the control plane; polling ends with the context Listen was given.
+func (c *conn) Close() {
+	c.mu.Lock()
+	secret := c.secret
+	c.mu.Unlock()
+
+	if secret != "" {
+		c.ch.hooks.close(c.name, secret)
+	}
 }
 
 // poll takes the bot's updates one at a time until ctx ends. Zalo keeps nothing once it handed an update over, so
@@ -274,6 +298,15 @@ func (c *conn) messageOf(ctx context.Context, u update) (channels.Message, bool)
 
 	if !m.Direct {
 		m.Mentions = c.mentions(ctx, m.Text)
+	}
+
+	if !m.Direct && len(m.Mentions) == 0 {
+		// Zalo posts a group's message only when it names the bot or quotes one of the bot's messages, and the
+		// update says neither (https://docs.zaloplatforms.com/docs/BOT/best-practices/build-bot-interaction-with-group.md;
+		// OpenClaw's monitor.ts has no mention gate for Zalo): one that does not name it quotes it.
+		if me, err := c.bot(ctx); err == nil {
+			m.ReplyToSender = me.ID
+		}
 	}
 
 	name := strings.TrimSpace(zm.From.DisplayName)
@@ -369,31 +402,30 @@ func (c *conn) sendText(ctx context.Context, chatID, text string) (string, error
 	return id, nil
 }
 
-// SendFile sends a file. A JPEG or PNG image goes as a photo, which Zalo fetches from the control plane for a
-// couple of minutes (OpenClaw outbound-media.ts); the Bot API sends no other file, so any other goes as its name and
-// a link to download it, which works for a day (issue #2267). Either needs the control plane's public address.
+// SendFile sends a file. A JPEG, PNG or WebP image of at most 10 MB is uploaded as a photo (Zalo's sendPhoto); the
+// Bot API sends no other file, so any other goes as its name and a link to download it, which works for a day
+// (issue #2267) and needs the control plane's public address.
 func (c *conn) SendFile(ctx context.Context, chatID string, a channels.Attachment) error {
-	if c.ch.cfg.PublicURL == "" {
-		return errors.New("a Zalo bot sends a file by a link to the control plane, whose public address " +
-			"(HYPOMNEMA_PUBLIC_URL) is not set")
+	name := strings.TrimSpace(a.Name)
+	if name == "" {
+		name = "file"
 	}
 
 	mediaType := http.DetectContentType(a.Data)
-	if mediaType == "image/jpeg" || mediaType == "image/png" {
-		id := c.ch.hooks.host("", mediaType, a.Data, photoHosted)
-		if err := c.api.sendPhoto(ctx, chatID, c.ch.cfg.PublicURL+FilesPath+id, ""); err != nil {
+	if photoTypes[mediaType] && len(a.Data) <= maxPhoto {
+		if err := c.api.sendPhoto(ctx, chatID, name, a.Data); err != nil {
 			return fmt.Errorf("sending a photo to Zalo: %w", err)
 		}
 
 		return nil
 	}
 
-	name := strings.TrimSpace(a.Name)
-	if name == "" {
-		name = "file"
+	if c.ch.cfg.PublicURL == "" {
+		return errors.New("a Zalo bot sends a file other than an image by a link to the control plane, whose " +
+			"public address (HYPOMNEMA_PUBLIC_URL) is not set")
 	}
 
-	id := c.ch.hooks.host(name, mediaType, a.Data, fileHosted)
+	id := c.ch.hooks.host(name, mediaType, a.Data)
 	_, err := c.sendText(ctx, chatID, fmt.Sprintf("📎 %s (%s): %s", name, size(len(a.Data)),
 		c.ch.cfg.PublicURL+FilesPath+id))
 

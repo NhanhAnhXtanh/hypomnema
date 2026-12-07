@@ -1288,7 +1288,7 @@ export const getZaloChannel = <ThrowOnError extends boolean = true>(options: Opt
 /**
  * Set a Zalo Channel up, or change it; only the owner
  *
- * The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is off, takes messages from its owner only and talks to the main Bot unless another is named; its owner is named by his Zalo user id, which the bot tells him when he writes to it. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+ * The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
  */
 export const putZaloChannel = <ThrowOnError extends boolean = true>(options: Options<PutZaloChannelData, ThrowOnError>): RequestResult<PutZaloChannelResponses, PutZaloChannelErrors, ThrowOnError> => (options.client ?? client).put<PutZaloChannelResponses, PutZaloChannelErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],
@@ -1325,7 +1325,7 @@ export const removeZaloChannelPerson = <ThrowOnError extends boolean = true>(opt
 /**
  * Switch a Zalo group of a Channel on or off; only the owner
  *
- * Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it.
+ * Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
  */
 export const setZaloChannelGroup = <ThrowOnError extends boolean = true>(options: Options<SetZaloChannelGroupData, ThrowOnError>): RequestResult<SetZaloChannelGroupResponses, SetZaloChannelGroupErrors, ThrowOnError> => (options.client ?? client).put<SetZaloChannelGroupResponses, SetZaloChannelGroupErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

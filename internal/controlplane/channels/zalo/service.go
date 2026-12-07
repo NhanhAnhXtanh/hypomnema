@@ -60,8 +60,8 @@ func person(who string) (string, error) {
 	return who, nil
 }
 
-// Set sets a Channel up or changes it. The first time it needs the bot's token; after that each field is kept
-// unless given. A token is checked with Zalo's getMe, which names the bot; a bot that is another Channel's and a Bot
+// Set sets a Channel up or changes it. The first time it needs the bot's token, and the Channel is on unless Enabled
+// says otherwise; after that each field is kept unless given. A token is checked with Zalo's getMe, which names the bot; a bot that is another Channel's and a Bot
 // that does not exist are refused before the token is kept.
 func (s *Service) Set(ctx context.Context, name string, set Settings) (channels.Status, error) {
 	ch, fresh, err := s.Load(ctx, name)
@@ -94,6 +94,14 @@ func (s *Service) Set(ctx context.Context, name string, set Settings) (channels.
 		ch = channelstore.Channel{
 			Name: name, Kind: channelstore.KindZalo, Bot: orchestration.DefaultBotID, Mode: channelstore.ChannelOwner,
 			Secret: vaultPrefix + name,
+		}
+
+		// A new Channel is on unless the owner says otherwise, as an OpenClaw Zalo account is (accounts.ts, enabled
+		// !== false): with no owner named it answers nobody and tells whoever writes to it their Zalo user id, which
+		// is how the owner learns his own.
+		if set.Enabled == nil {
+			on := true
+			set.Enabled = &on
 		}
 	}
 

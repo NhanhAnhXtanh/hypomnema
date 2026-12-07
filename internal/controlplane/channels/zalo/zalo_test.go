@@ -89,8 +89,7 @@ func TestAWebhookTakesOnlyABoundedUpdateWithItsSecret(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, post("zl", secret, update))
 }
 
-// A hosted photo is fetchable for two minutes and a file's link for a day; then neither is (OpenClaw
-// outbound-media.ts; issue #2267).
+// A file's link works for a day, then not (issue #2267).
 func TestHostedFilesExpire(t *testing.T) {
 	t.Parallel()
 
@@ -111,8 +110,7 @@ func TestHostedFilesExpire(t *testing.T) {
 	}
 
 	h := newHooks(clock)
-	photo := h.host("", "image/png", []byte("png"), photoHosted)
-	file := h.host("report.csv", "text/csv", []byte("a,b"), fileHosted)
+	file := h.host("report.csv", "text/csv", []byte("a,b"))
 
 	get := func(id string) (int, string) {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, FilesPath+id, nil)
@@ -124,26 +122,19 @@ func TestHostedFilesExpire(t *testing.T) {
 		return rec.Code, rec.Header().Get("Content-Disposition")
 	}
 
-	code, disposition := get(photo)
-	assert.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "inline", disposition)
+	later(fileHosted - time.Minute)
 
-	later(photoHosted)
-
-	code, _ = get(photo)
-	assert.Equal(t, http.StatusNotFound, code, "a photo is gone after two minutes")
-
-	code, disposition = get(file)
+	code, disposition := get(file)
 	assert.Equal(t, http.StatusOK, code)
 	assert.Equal(t, `attachment; filename=report.csv`, disposition)
 
-	later(fileHosted)
+	later(time.Minute)
 
 	code, _ = get(file)
 	assert.Equal(t, http.StatusNotFound, code, "a file's link is gone after a day")
 
 	for range maxHosted + 1 {
-		h.host("f", "text/plain", bytes.Repeat([]byte("x"), 10), fileHosted)
+		h.host("f", "text/plain", bytes.Repeat([]byte("x"), 10))
 	}
 
 	h.mu.Lock()

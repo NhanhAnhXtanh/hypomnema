@@ -314,7 +314,7 @@ func zaloChannelsCommands() []command {
 		{
 			name: "channels zalo group", args: "<channel> <group>", min: 2, max: 2,
 			summary: "switch a Zalo group on or off; a group is listed, off, once someone names the bot there, and " +
-				"when on the bot answers a mention of it (owner)",
+				"when on the bot answers a message that names it or quotes it (owner)",
 			flags: func(fs *flag.FlagSet) {
 				fs.Bool("on", false, "answer in the group")
 				fs.Bool("off", false, "say nothing in the group")
