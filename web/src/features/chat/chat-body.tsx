@@ -34,7 +34,9 @@ import { OpenArtifactContext, type OpenArtifact } from "@/features/artifacts/ope
 import { OpenBrowserTabContext } from "@/features/browser/open-tab-context"
 import { OpenTakeContext } from "@/features/takes/open-take-context"
 import { useChat } from "@/features/shell/chats"
+import { useSoftwareKeyboardOpen } from "@/hooks/use-software-keyboard"
 import { everyCall } from "@/lib/query-keys"
+import { cn } from "@/lib/utils"
 
 import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
@@ -83,6 +85,7 @@ export function ChatBody({
   const navigate = useNavigate()
   const refreshBots = useRefreshBots()
   const { view, loadEarlier, loadingEarlier } = useChatStream(chatId)
+  const keyboardOpen = useSoftwareKeyboardOpen()
   const chat = useChat(chatId)
   const [sending, setSending] = useState<ChatMessage[]>([])
   // A queued message taken back to edit, or a quoted reply excerpt, goes into the composer (issue #497, #2190).
@@ -242,7 +245,14 @@ export function ChatBody({
                     </p>
                   }
                 />
-                <div className="px-3 pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:px-12 sm:pb-[calc(env(safe-area-inset-bottom)+1.25rem)]">
+                <div
+                  data-composer-dock=""
+                  data-keyboard-open={keyboardOpen ? "true" : undefined}
+                  className={cn(
+                    "px-3 sm:px-12 sm:pb-[calc(env(safe-area-inset-bottom)+1.25rem)]",
+                    keyboardOpen ? "pb-2" : "pb-[calc(env(safe-area-inset-bottom)+1rem)]",
+                  )}
+                >
                   {/* The stream is down and being opened again: a quiet row, as Omnigent's "Connecting…"
             (web/src/pages/ChatIndicators.tsx, ConnectionIndicator). */}
                   {view.reconnecting && (
