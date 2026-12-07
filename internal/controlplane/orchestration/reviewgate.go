@@ -20,6 +20,8 @@ type ReviewHead struct {
 	Title string
 	// Fork says its head is in another repository than its base: its review runs none of its code (issue #2262).
 	Fork bool
+	// HeadRepo is the repository its head is in, owner/name: the fork's for a fork, "" when the fork is gone.
+	HeadRepo string
 	// Diff reads the pull request's diff, for a fork's review, which reads it instead of running anything.
 	Diff func(ctx context.Context) (string, error)
 }

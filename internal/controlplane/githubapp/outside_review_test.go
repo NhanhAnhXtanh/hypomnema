@@ -119,6 +119,7 @@ func TestAPullRequestMadeByHandIsReviewedAndTheReviewGoesOnIt(t *testing.T) {
 	w.withReviewer()
 
 	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	w.gh.Push(outsideHead)
 	h.heads[1802] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: outsideHead}
 	w.openPullRequest("opened", 1802, "docs/faster", outsideHead, "kl3inIT/hypomnema")
 
@@ -164,6 +165,7 @@ func TestAPullRequestMadeByHandIsReviewedAndTheReviewGoesOnIt(t *testing.T) {
 		Body: "P1 `internal/x/retry.go:42`: the retry never stops when the context ends.\nIt loops on the same error.",
 	}}, reviews[0].Comments, "a finding without a place stays in the summary only")
 
+	w.gh.Push(outsideNext)
 	h.heads[1802] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: outsideNext}
 	w.openPullRequest("synchronize", 1802, "docs/faster", outsideNext, "kl3inIT/hypomnema")
 	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
@@ -204,6 +206,7 @@ func TestAForksPullRequestIsReviewedReadOnly(t *testing.T) {
 	w.gh.SetDiff(1803, diff)
 
 	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	w.gh.Push(outsideHead)
 	h.heads[1803] = githost.RequestState{Status: githost.RequestOpen, Branch: "main", Head: outsideHead}
 	w.openPullRequest("opened", 1803, "main", outsideHead, "outsider/hypomnema")
 
@@ -331,4 +334,119 @@ func TestAWorkersPullRequestGetsTheSameCommentsAndKeepsItsFixLoop(t *testing.T) 
 
 	woken := strings.Join(w.wakes(chat), "\n")
 	assert.Contains(t, woken, review.ID, "the coordinator is woken by the verdict, to make the fix")
+}
+
+// Scenario (issue #2262, review of PR #2280): a fork's pull request comes from a branch named as a worker's Task's
+// branch in the base repository, as the forks of PRs #2251-#2253 did. It is the fork's code, not the worker's: it gets
+// a read-only reviewer of its own, and the worker's Task is not taken for it.
+func TestAForkOnAWorkersBranchNameIsReviewedAsAFork(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	ctx := t.Context()
+	run, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "Ship it", CreatedBy: "owner", Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(t, err)
+	_, _, err = w.svc.Profiles().ApplyProfile(ctx, "",
+		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\n")
+	require.NoError(t, err)
+	tasks, err := w.svc.CreateTasks(ctx, run.ID, []orchestration.NewTask{
+		{Ref: "fix", Profile: "implementer", Spec: "fix the bug"},
+	})
+	require.NoError(t, err)
+
+	branch := "hyp/" + tasks[0].ID
+	w.gh.SetDiff(1805, "diff --git a/x b/x\n")
+	w.gh.Push(outsideHead)
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	h.heads[1805] = githost.RequestState{Status: githost.RequestOpen, Branch: branch, Head: outsideHead}
+	w.openPullRequest("opened", 1805, branch, outsideHead, "outsider/hypomnema")
+
+	require.NoError(t, w.svc.PostReviewStatuses(ctx, h.host(w.app)))
+	pending := h.last(t)
+	assert.Equal(t, githost.StatusPending, pending.State)
+	require.NotEqual(t, tasks[0].ID, pending.TaskID, "the worker's Task is not the fork's")
+
+	review, err := w.svc.GetTask(ctx, pending.TaskID)
+	require.NoError(t, err)
+	assert.Equal(t, "reviewer", review.Profile)
+	assert.True(t, review.ReadOnly)
+}
+
+// Scenario (issue #2262, review of PR #2280): GitHub delivers a push's synchronize before the opened of the head it
+// replaced, as its deliveries may come out of order. The late opened names a head that is no longer the pull
+// request's: the review of the current head is kept, and none is made of the old one.
+func TestALateDeliveryOfAnOldHeadKeepsTheCurrentReview(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	w.gh.Push(outsideNext)
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	h.heads[1806] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: outsideNext}
+	w.openPullRequest("synchronize", 1806, "docs/faster", outsideNext, "kl3inIT/hypomnema")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	current := h.last(t)
+	require.Equal(t, outsideNext, current.Head)
+	require.NotEmpty(t, current.TaskID)
+
+	w.openPullRequest("opened", 1806, "docs/faster", outsideHead, "kl3inIT/hypomnema")
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+
+	review, err := w.svc.GetTask(t.Context(), current.TaskID)
+	require.NoError(t, err)
+	assert.NotEqual(t, orchestration.TaskCanceled, review.Status, "the current head's review goes on")
+
+	tasks, err := w.svc.ListTasks(t.Context(), review.RunID)
+	require.NoError(t, err)
+	assert.Len(t, tasks, 1)
+
+	for _, s := range h.posted {
+		assert.Equal(t, outsideNext, s.Head, "the old head is not reviewed")
+	}
+}
+
+// Scenario (issue #2262, review of PR #2280): a review names one place on the diff and one outside it, which GitHub
+// refuses a line comment at. The finding on the diff still gets its line comment; the other stays in the summary.
+func TestAFindingOutsideTheDiffKeepsTheOthersLineComments(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	w.gh.SetDiff(1807, "diff --git a/main.go b/main.go\nindex 1..2 100644\n--- a/main.go\n+++ b/main.go\n"+
+		"@@ -1,2 +1,3 @@\n package main\n+func init() {}\n func main() {}\n")
+	w.gh.OutsideDiff("internal/caller.go", 99)
+	w.gh.Push(outsideHead)
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	h.heads[1807] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: outsideHead}
+	w.openPullRequest("opened", 1807, "docs/faster", outsideHead, "kl3inIT/hypomnema")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	pending := h.last(t)
+	require.NotEmpty(t, pending.TaskID)
+
+	w.finishReview(pending.TaskID, "Verdict: incorrect\nHead: "+outsideHead+"\nEvidence: test-verified\n\n"+
+		"## Findings\n- P1 `main.go:2`: init runs before the flags are read.\n"+
+		"- P1 `internal/caller.go:99`: its caller never checks the error.\n")
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	assert.Equal(t, githost.StatusFailure, h.last(t).State)
+
+	reviews := w.gh.Reviews()
+	require.Len(t, reviews, 1)
+	require.Len(t, reviews[0].Comments, 1)
+	assert.Equal(t, "main.go", reviews[0].Comments[0].Path)
+	assert.Equal(t, 2, reviews[0].Comments[0].Line)
+
+	summaries := w.appComments(1807)
+	require.Len(t, summaries, 1)
+	assert.Contains(t, summaries[0].Body, "its caller never checks the error", "the finding off the diff is kept")
 }

@@ -96,6 +96,8 @@ type GitHub struct {
 	conversation []ConversationComment
 	edits        int
 	diffs        map[int]string
+	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
+	outside map[string]bool
 }
 
 // ConversationComment is a comment of a pull request's or issue's conversation, as the fake keeps it.
@@ -143,6 +145,19 @@ func author(auth string) Person {
 	}
 
 	return Person{Login: "kl3inIT", ID: OwnerUserID}
+}
+
+// OutsideDiff makes path:line a place off the diff: a review with a line comment there is refused whole, with 422, as
+// GitHub refuses one ("Line could not be resolved").
+func (g *GitHub) OutsideDiff(path string, line int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.outside == nil {
+		g.outside = map[string]bool{}
+	}
+
+	g.outside[path+":"+strconv.Itoa(line)] = true
 }
 
 // BranchHead moves branch to sha, as GET /repos/{owner}/{repo}/branches/{branch} answers it.
@@ -835,6 +850,14 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 	}
 
 	_ = json.Unmarshal(sent, &asked)
+
+	for _, c := range asked.Comments {
+		if g.outside[c.Path+":"+strconv.Itoa(c.Line)] {
+			return answer(http.StatusUnprocessableEntity, map[string]any{
+				"message": "Unprocessable Entity", "errors": []string{"Line could not be resolved"},
+			})
+		}
+	}
 
 	by := author(auth)
 
