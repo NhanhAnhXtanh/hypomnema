@@ -107,7 +107,8 @@ let second = await startServer(SECOND);
 // 1. First start: the bundled Connection window, no server yet.
 let app = launch();
 let { browser, page } = await attach();
-check(new URL(page.url()).hostname === "tauri.localhost", `the Connection window is bundled (${page.url()})`);
+await page.waitForURL((url) => url.hostname === "tauri.localhost");
+check(true, `the Connection window is bundled (${page.url()})`);
 await statusIs(page, "not_configured");
 check(true, "status: no server yet");
 await shot(page, "01-connection-no-server");
