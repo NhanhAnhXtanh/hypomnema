@@ -90,18 +90,23 @@ func (a *botAPI) serve(rw http.ResponseWriter, r *http.Request) {
 
 	if media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); media == "multipart/form-data" {
 		// A photo is uploaded in the field photo, beside chat_id (https://docs.zaloplatforms.com/docs/BOT/apis/sendPhoto).
-		if err := r.ParseMultipartForm(16 << 20); err != nil {
+		form, err := r.MultipartReader()
+		if err != nil {
 			a.refuse(rw, http.StatusBadRequest, "Not a form")
 
 			return
 		}
 
-		body = map[string]string{"chat_id": r.FormValue("chat_id")}
+		body = map[string]string{}
 
-		if f, _, err := r.FormFile("photo"); err == nil {
-			data, _ := io.ReadAll(f)
-			_ = f.Close()
-			body["photo"] = string(data)
+		for {
+			part, err := form.NextPart()
+			if err != nil {
+				break
+			}
+
+			data, _ := io.ReadAll(io.LimitReader(part, 16<<20))
+			body[part.FormName()] = string(data)
 		}
 	} else {
 		_ = json.NewDecoder(r.Body).Decode(&body)
