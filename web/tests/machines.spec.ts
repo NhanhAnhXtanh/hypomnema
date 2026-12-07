@@ -424,7 +424,11 @@ test("the owner makes a machine take only the work that names it", async ({ page
   await page.getByRole("button", { name: "Actions for old-laptop" }).click()
   await shot(page, "machines-named-only-menu")
   await page.getByRole("menuitem", { name: "Take only work that names it" }).click()
-  await expect(laptop).toContainText("Offline · seen 2d ago · Named work only")
+  await expect(laptop).toContainText("Named work only")
+  await expect(laptop).toContainText("Offline · seen 2d ago")
+  // The note does not squeeze the machine's name out of its card.
+  const name = laptop.getByRole("heading", { name: "old-laptop" }).getByText("old-laptop")
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   await shot(page, "machines-named-only")
 
   await page.getByRole("button", { name: "table" }).click()

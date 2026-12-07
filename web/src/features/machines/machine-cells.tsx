@@ -130,8 +130,7 @@ export function DiskCell({ node }: { node: Node }) {
   )
 }
 
-// StateText says the machine's state, for an offline one how long ago it was seen, and whether it takes only the work
-// that names it (issue #2297).
+// StateText says the machine's state, and for an offline one how long ago it was seen.
 export function StateText({ node }: { node: Node }) {
   const state = machineState(node)
 
@@ -140,7 +139,17 @@ export function StateText({ node }: { node: Node }) {
       {stateNames[state]}
       {state === "offline" &&
         (node.last_seen_at ? ` · seen ${since(node.last_seen_at)}` : " · never seen")}
-      {node.named_only && " · Named work only"}
+    </span>
+  )
+}
+
+// NamedOnlyText says that the machine takes only the work that names it (issue #2297); nothing for any other machine.
+export function NamedOnlyText({ node, className }: { node: Node; className?: string }) {
+  if (!node.named_only) return null
+
+  return (
+    <span className={cn("text-xs font-normal text-muted-foreground", className)}>
+      Named work only
     </span>
   )
 }
