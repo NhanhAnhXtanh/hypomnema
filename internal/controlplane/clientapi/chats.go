@@ -524,8 +524,8 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 	// know what the client saw.
 	shown := map[string]int{}
 
-	// The state of each Bot's question whose line this stream sent (issue #2250): an ask that settled since is sent
-	// again, as its line shows the state it has now.
+	// What this stream sent of each Bot's question (issue #2250), its state and its work chat (askSeen): an ask that
+	// changed either since is sent again, as its line shows them as they are now.
 	asks := map[string]string{}
 
 	working := s.coordinator != nil && s.coordinator.Working(chatID)
@@ -656,8 +656,9 @@ func (s *Server) sendRevised(ctx context.Context, w io.Writer, chatID string, af
 	return true
 }
 
-// sendAskLines sends again the line of each Bot's question of the chat whose state the stream has not sent (issue
-// #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still there.
+// sendAskLines sends again the line of each Bot's question of the chat whose state or work chat the stream has not
+// sent (issue #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still
+// there.
 func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, after int64,
 	display orchestration.ToolDisplay, sent map[string]string,
 ) bool {
