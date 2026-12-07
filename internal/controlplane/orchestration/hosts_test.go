@@ -271,3 +271,127 @@ func TestMigrationNamesTheHostOfRunsFromBeforeHosts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none.RepoHost)
 }
+
+// Scenario: issue #2319. A Bot that reaches only a self-hosted GitLab creates a
+// Run without naming the host: it gets that GitLab host rather than github.com.
+// When more than one host fits or none does, the Run is refused naming the
+// hosts the Bot has, and no Dispatch is created for an unreachable repository.
+// A Bot that reaches github.com keeps today's behaviour.
+func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	const gitlabHost = "git-vmaps-devops.vtii.vn"
+
+	_, err := w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, gitlabHost, "vmap", "vmap-bot", "secret-gitlab", nil)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, githost.GitHubHost, "default", "octocat", "secret-github", nil)
+	require.NoError(t, err)
+
+	vmapBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "VMAP",
+		Connections: AllowList{Limited: true, Names: []string{Use(gitlabHost, "vmap")}},
+	})
+	require.NoError(t, err)
+
+	// 1. Only a GitLab Connection: bare owner/name and subgroup paths resolve to GitLab.
+	glRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "fix cdp", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: vmapBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [3]string{gitlabHost, "mobility/vmap-cdp", DefaultBase},
+		[3]string{glRun.RepoHost, glRun.Repo, glRun.Base})
+
+	subRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "fix sub", CreatedBy: "pi", Repo: "mobility/data/vmap-cdp", Bot: vmapBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [2]string{gitlabHost, "mobility/data/vmap-cdp"}, [2]string{subRun.RepoHost, subRun.Repo})
+
+	// 2. Unreachable explicit host is refused before any Run or Dispatch is created.
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "wrong host", CreatedBy: "pi", Repo: "https://github.com/mobility/vmap-cdp", Bot: vmapBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+
+	// 3. Only a GitHub Connection: bare owner/name keeps today's github.com behaviour.
+	ghBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "GitHubOnly",
+		Connections: AllowList{Limited: true, Names: []string{Use(githost.GitHubHost, "default")}},
+	})
+	require.NoError(t, err)
+
+	ghRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "ship it", CreatedBy: "pi", Repo: "kl3inIT/hypomnema", Bot: ghBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [3]string{githost.GitHubHost, "kl3inIT/hypomnema", DefaultBase},
+		[3]string{ghRun.RepoHost, ghRun.Repo, ghRun.Base})
+
+	// 4. Both GitHub (unscoped) and GitLab: bare path without host is refused naming both hosts.
+	bothBot, err := w.s.PutBot(ctx, Bot{
+		Name: "BothHosts",
+		Connections: AllowList{
+			Limited: true,
+			Names:   []string{Use(githost.GitHubHost, "default"), Use(gitlabHost, "vmap")},
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "ambiguous", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: bothBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+	assert.Contains(t, err.Error(), githost.GitHubHost)
+
+	// 5. GitHub scoped to another repository + unscoped GitLab: only GitLab holds mobility/vmap-cdp.
+	scopedBot, err := w.s.PutBot(ctx, Bot{
+		Name: "ScopedGitHub",
+		Connections: AllowList{
+			Limited: true,
+			Names:   []string{Use(githost.GitHubHost, "default"), Use(gitlabHost, "vmap")},
+		},
+		Scopes: map[string]ConnectionScope{
+			Use(githost.GitHubHost, "default"): {Repositories: []string{"kl3inIT/hypomnema"}},
+		},
+	})
+	require.NoError(t, err)
+
+	scopedRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "only gitlab holds it", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: scopedBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, gitlabHost, scopedRun.RepoHost)
+
+	// 6. Limited Bot with no git host Connection: refused, no Run or Dispatch created.
+	noGitBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "NoGit",
+		Connections: AllowList{Limited: true},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "no git", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: noGitBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "none")
+
+	// 7. A Run whose host no node reaches gets no Dispatch when scheduled.
+	require.NoError(t, w.s.NodeReaches(ctx, w.node.ID, []string{githost.GitHubHost}))
+	tasks, err := w.s.CreateTasks(ctx, glRun.ID, []NewTask{{Ref: "a", Profile: "implementer", Spec: "a"}})
+	require.NoError(t, err)
+
+	sched, err := w.s.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, sched.Created, "no dispatch for a repository on a host no node reaches")
+
+	got, err := w.s.GetTask(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, ReasonNoNodeReaches+gitlabHost, got.WaitingReason)
+}
