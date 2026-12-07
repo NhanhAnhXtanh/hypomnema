@@ -94,7 +94,8 @@ final class HypomnemaUITests: XCTestCase {
         openConnection(app)
         pane("Servers", of: connection).click()
         connection.buttons["remove-Lab on localhost"].click()
-        let remove = app.buttons["Remove"].firstMatch
+        // The confirmation is a sheet on the window; app-wide, "Remove" also matches a Touch Bar button.
+        let remove = connection.sheets.buttons["Remove"].firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 10), "Remove asked for no confirmation")
         remove.click()
         XCTAssertTrue(connectOther.waitForNonExistence(timeout: 10), "the second server was not removed")
