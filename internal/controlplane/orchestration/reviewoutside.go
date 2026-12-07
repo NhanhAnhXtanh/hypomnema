@@ -31,13 +31,15 @@ const maxReviewDiff = 200 << 10
 type outsideReview struct {
 	diff    string
 	diffErr error
+	// stale says the pull request's head is another now: nothing is done for this one.
+	stale bool
 }
 
-// outsideReviewOf reads what the review of a head no worker is associated with needs: nil for a worker's head. A
-// fork's diff is read here, outside the transaction that starts the review.
+// outsideReviewOf reads what the review of a head no worker is associated with needs: nil for a worker's head. The
+// pull request's current head and a fork's diff are read here, outside the transaction that starts the review.
 func (s *Service) outsideReviewOf(ctx context.Context, r githost.Request, pr, head string, h ReviewHead,
 ) (*outsideReview, error) {
-	taskID, _, err := reviewTaskOfGitHubHead(ctx, s.read(), r.Repo.Path, h.Branch, head)
+	taskID, _, err := reviewTaskOfGitHubHead(ctx, s.read(), h.workRepo(r), h.Branch, head)
 	if err != nil {
 		return nil, fmt.Errorf("reading the task of %s at %s: %w", pr, short(head), err)
 	}
@@ -47,6 +49,16 @@ func (s *Service) outsideReviewOf(ctx context.Context, r githost.Request, pr, he
 	}
 
 	o := &outsideReview{}
+
+	if h.Current != nil {
+		// A head that cannot be read is reviewed as delivered: a review too many, never none.
+		if current, err := h.Current(ctx); err == nil && fullSHA.MatchString(strings.ToLower(current)) &&
+			!sameCommit(current, head) {
+			o.stale = true
+
+			return o, nil
+		}
+	}
 
 	if h.Fork {
 		if h.Diff == nil {

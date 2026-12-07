@@ -172,6 +172,15 @@ func (pr PullRequest) Fork(repo string) bool {
 	return pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo)
 }
 
+// HeadRepo is the repository the pull request's head is in, "" when its fork is gone.
+func (pr PullRequest) HeadRepo() string {
+	if pr.Head.Repo == nil {
+		return ""
+	}
+
+	return pr.Head.Repo.FullName
+}
+
 // Repo is the event's repository as RepositoryName has it, "" when it names none.
 func (e Event) Repo() string {
 	name, _ := RepositoryName(e.Repository.FullName)

@@ -519,8 +519,9 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			if pr.State == "open" {
 				err = a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
 					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title,
-					Fork: pr.Fork(ev.Repo()),
-					Diff: func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
+					Fork: pr.Fork(ev.Repo()), HeadRepo: pr.HeadRepo(),
+					Diff:    func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
+					Current: func(ctx context.Context) (string, error) { return a.currentHead(ctx, r) },
 				})
 			}
 
@@ -953,6 +954,16 @@ func (a *App) PRCreateTokenOfDispatch(ctx context.Context, dispatchID string) (a
 	}
 
 	return agenttool.GitHubToken{Token: token}, true, nil
+}
+
+// currentHead reads a pull request's head now, with the installation's token.
+func (a *App) currentHead(ctx context.Context, r githost.Request) (string, error) {
+	_, st, ok, err := a.FindRequest(ctx, githost.GitHub, r.Repo, "", &r)
+	if err != nil || !ok {
+		return "", err
+	}
+
+	return st.Head, nil
 }
 
 // FindRequest finds and reads a followed pull request (githost.FindRequest) with the App's token, when the App covers

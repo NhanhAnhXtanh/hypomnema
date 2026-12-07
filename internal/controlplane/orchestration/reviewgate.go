@@ -24,6 +24,19 @@ type ReviewHead struct {
 	HeadRepo string
 	// Diff reads the pull request's diff, for a fork's review, which reads it instead of running anything.
 	Diff func(ctx context.Context) (string, error)
+	// Current reads the pull request's head now. GitHub may deliver an older head's event after a newer one's
+	// (docs.github.com, "Webhooks deliveries are out of order"): the older head's review must not replace the newer's.
+	Current func(ctx context.Context) (string, error)
+}
+
+// workRepo is the repository a worker's Task would have pushed the head to: the head's own. A fork's branch may
+// bear a worker's branch name, as hyp/tsk_… forks do, and is still not the worker's.
+func (h ReviewHead) workRepo(r githost.Request) string {
+	if h.Fork {
+		return h.HeadRepo
+	}
+
+	return r.Repo.Path
 }
 
 // ObserveGitHubReviewHead queues the merge status of an open head named by a signed pull_request delivery.
@@ -43,9 +56,13 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 		return err
 	}
 
+	if outside != nil && outside.stale {
+		return nil // the delivery of the current head reviews it
+	}
+
 	queue := func(outside *outsideReview) error {
 		return s.write(ctx, func(q *store.Queries, now int64) error {
-			taskID, quick, err := reviewTaskOfGitHubHead(ctx, q, r.Repo.Path, h.Branch, head)
+			taskID, quick, err := reviewTaskOfGitHubHead(ctx, q, h.workRepo(r), h.Branch, head)
 			if err != nil {
 				return err
 			}
@@ -104,6 +121,10 @@ func (r refusedReviewError) Error() string { return r.err.Error() }
 func (r refusedReviewError) Unwrap() error { return r.err }
 
 func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch, head string) (string, bool, error) {
+	if repo == "" {
+		return "", false, nil // a fork that is gone: no worker's
+	}
+
 	pusher, err := q.ReviewTaskOfPublishedHead(ctx, store.ReviewTaskOfPublishedHeadParams{
 		Repo: repo, Branch: branch, Sha: head,
 	})

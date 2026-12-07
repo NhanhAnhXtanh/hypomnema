@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -61,10 +62,26 @@ func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) er
 		return hideToken(err, token.Value)
 	}
 
+	findings := c.Findings
+
+	// GitHub refuses a review whole when one line comment is off the diff (422), and a reviewer may name a caller
+	// outside it: only the places on the diff's new side get a line comment, as reviewdog filters its comments to
+	// the diff (filter-mode diff_context). The others stay in the summary. A diff that cannot be read filters none.
+	if diff, err := a.client.diff(ctx, token.Value, repo, number); err == nil {
+		lines := diffLines(diff)
+		findings = slices.DeleteFunc(slices.Clone(findings), func(f orchestration.ReviewFinding) bool {
+			return !lines[f.Path][f.Line]
+		})
+
+		if len(findings) == 0 {
+			return nil
+		}
+	}
+
 	body := marker + "\nFindings of the Hypomnema review of `" + c.Head + "` (Task " + c.TaskID + "): " + c.Verdict +
 		". The summary is in the conversation."
 
-	err = a.client.findings(ctx, token.Value, repo, number, c.Head, body, c.Findings)
+	err = a.client.findings(ctx, token.Value, repo, number, c.Head, body, findings)
 
 	var refused *Error
 	if errors.As(err, &refused) && refused.Status == http.StatusUnprocessableEntity {
@@ -239,4 +256,61 @@ func (c Client) diff(ctx context.Context, token, repo string, number int) (strin
 	}
 
 	return string(raw), nil
+}
+
+// diffLines are the lines of each file's new side a unified diff shows, added or context: the lines GitHub takes a
+// line comment on (side RIGHT).
+func diffLines(diff string) map[string]map[int]bool {
+	out := map[string]map[int]bool{}
+
+	var (
+		file string
+		line int
+		in   bool
+	)
+
+	for text := range strings.SplitSeq(diff, "\n") {
+		switch {
+		case strings.HasPrefix(text, "diff --git "):
+			file, in = "", false
+		case !in && strings.HasPrefix(text, "+++ "):
+			file = diffPath(strings.TrimPrefix(text, "+++ "))
+		case strings.HasPrefix(text, "@@ "):
+			in, line = false, 0
+
+			// @@ -a,b +c,d @@: the hunk's new side starts at line c.
+			fields := strings.Fields(text)
+			if len(fields) < 3 || file == "" {
+				continue
+			}
+
+			start, _, _ := strings.Cut(strings.TrimPrefix(fields[2], "+"), ",")
+			if n, err := strconv.Atoi(start); err == nil {
+				in, line = true, n
+			}
+		case !in:
+		case strings.HasPrefix(text, "+"), strings.HasPrefix(text, " "):
+			if out[file] == nil {
+				out[file] = map[int]bool{}
+			}
+
+			out[file][line] = true
+			line++
+		}
+	}
+
+	return out
+}
+
+// diffPath is the path a diff's "+++ " line names, without git's b/ prefix: "" for a file deleted.
+func diffPath(name string) string {
+	if unquoted, err := strconv.Unquote(name); err == nil {
+		name = unquoted
+	}
+
+	if name == "/dev/null" {
+		return ""
+	}
+
+	return strings.TrimPrefix(name, "b/")
 }

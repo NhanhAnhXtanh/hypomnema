@@ -275,6 +275,8 @@ type agent struct {
 	// ownerReadOnly says the agent's Bot only reads the owner's own accounts (orchestration.Bot.OwnerAccounts,
 	// issue #1023): its pi in every chat and its Routines' scripts.
 	ownerReadOnly bool
+	// readOnly says a worker reviews a fork's pull request (orchestration.AgentSession.ReadOnly, issue #2262).
+	readOnly bool
 	// scope is the dashboards a Bot's agent may read of a Superset
 	// Connection (issue #562); nil for every other agent, which reads all.
 	scope func(label string) superset.Scope
@@ -354,6 +356,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			// made (AgentSession.May). The owner's own sign-in is never a worker's.
 			may:           session.May,
 			ownerReadOnly: session.OwnerReadOnly,
+			readOnly:      session.ReadOnly,
 		}, nil
 	}
 

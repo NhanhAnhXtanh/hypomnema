@@ -69,11 +69,13 @@ review is not merge authority: merging follows the rules above.
 The GitHub App observes PRs when they open, reopen or receive a push. A worker head waits for its
 review as before. A head with no worker association (an outside contributor's from a fork, or a branch
 the owner or his session pushed by hand) gets a reviewer Task of the reviewer role's chain in a Run of
-its own, on open and on each push; a push cancels the review of the older head. That Run has no chat,
+its own, on open and on each push; a push cancels the review of the older head, and a late delivery of
+an older head, checked against the pull request's head on GitHub, changes nothing. A fork's branch is
+never taken for a worker's, even under a worker's branch name. That Run has no chat,
 so no coordinator is woken and no fix Task follows: the author fixes from the comments. A pull request
 from a fork is reviewed read-only: its reviewer reads the diff, given in its spec, and the base branch,
 and runs none of it (Claude Code without its shell and edit tools, Codex in its read-only sandbox; no
-other runtime takes it), and its token reads only. Running the code is left to GitHub CI. Docs-only
+other runtime takes it), its token reads only, and it reads no vault secret and no Connection's token. Running the code is left to GitHub CI. Docs-only
 work can use a quick Task, the same exemption as other quick work. A quick Task must report publishing
 that exact head through `publish_branch` to qualify. The follower also picks up open worker heads while
 their Runs are active and keeps looking up quick heads after their Runs finish. GitLab uses the existing
@@ -82,7 +84,8 @@ their Runs are active and keeps looking up quick heads after their Runs finish. 
 Each verdict also goes on the GitHub pull request, posted by the control plane with the App's token
 from the reviewer Task's result, for every reviewed pull request: one summary comment, found by its
 `<!-- hypomnema-review -->` marker and edited in place on each new review, and one review holding a
-line comment for each finding that names a `path:line` in the head. A reviewer's own token never
+line comment for each finding that names a `path:line` on the diff; a finding elsewhere stays in the
+summary only. A reviewer's own token never
 writes: on a repository the App covers it is the App's, read-only.
 
 The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic
