@@ -8,8 +8,8 @@ enum MainMenu {
 
         let app = NSMenu(title: "Hypomnema")
         app.addItem(
-            withTitle: "About Hypomnema",
-            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+            withTitle: "About Hypomnema", action: #selector(AppDelegate.openAbout(_:)), keyEquivalent: ""
+        ).target = target
         app.addItem(
             withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)),
             keyEquivalent: ""

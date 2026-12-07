@@ -8,6 +8,18 @@ import OpenAPIURLSession
     import FoundationNetworking
 #endif
 
+/// The connection to one server, as the Connection window's status row shows it.
+public enum ConnectionStatus: Equatable, Sendable {
+    /// The server takes the session.
+    case connected
+    /// The server answers and no session is kept for it.
+    case signedOut
+    /// The server answers but no longer takes the kept session.
+    case sessionExpired
+    /// The server did not answer as a Hypomnema control plane; why.
+    case unreachable(String)
+}
+
 /// Signs in to the control plane through the Client API, as the web client does (`POST /session`,
 /// `api/openapi.yaml`), and checks a kept session with `GET /me`.
 public struct SessionClient: Sendable {
@@ -62,6 +74,27 @@ public struct SessionClient: Sendable {
         }
     }
 
+    /// What the Connection window shows: whether the server answers, and whether it takes the session. A session
+    /// whose cookie has expired is expired without asking (OpenClaw `ConnectionSettingsView.swift`, the status row
+    /// and Test; `RemoteGatewayProbe.swift`).
+    public func status(of session: StoredSession?, at now: Date = Date()) async -> ConnectionStatus {
+        if let session, session.isExpired(at: now) { return .sessionExpired }
+        do {
+            switch try await client(cookie: session?.cookieHeader).getMe() {
+            case .ok:
+                return session == nil ? .signedOut : .connected
+            case .default(let statusCode, _) where statusCode == 401 || statusCode == 403:
+                return session == nil ? .signedOut : .sessionExpired
+            case .default(let statusCode, _):
+                return .unreachable("The server answered \(statusCode).")
+            }
+        } catch let error as ClientError {
+            return .unreachable(error.underlyingError.localizedDescription)
+        } catch {
+            return .unreachable(error.localizedDescription)
+        }
+    }
+
     /// Ends the session on the server (`DELETE /session`); a server that cannot be reached is not an error, as the
     /// app forgets the session either way.
     public func signOut(_ session: StoredSession) async {
@@ -107,7 +140,7 @@ private struct CookieMiddleware: ClientMiddleware {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _: URLSession,
         task _: URLSessionTask,

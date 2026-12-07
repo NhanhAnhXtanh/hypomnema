@@ -7,7 +7,10 @@ options:
     macOS: "14.0"
 settings:
   base:
-    SWIFT_VERSION: "5.0"
+    # Swift 6 language mode, complete concurrency checking, warnings fail the build (owner, 2026-12-07).
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     # Unsigned first versions (owner, 2026-12-07): an ad-hoc signature only, which every Apple-silicon binary

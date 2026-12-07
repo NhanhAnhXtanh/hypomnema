@@ -31,6 +31,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         }
     }
 
+    var server: URL { policy.server }
+
     /// Shows a page of the server in this window.
     func open(_ url: URL) {
         webView.load(URLRequest(url: url))

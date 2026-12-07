@@ -1,7 +1,8 @@
 """A stand-in for the control plane in the macOS CI job (issue #2316): it answers the Client API routes the app
 calls, as internal/controlplane/clientapi/session.go does over plain HTTP, and serves pages that say whether the
 request carried the session cookie the app set: the root, and the GitHub App's page and install callback
-(internal/controlplane/clientapi/githubapp.go).
+(internal/controlplane/clientapi/githubapp.go). The root page's "Expire the session" link makes the server stop
+taking the session until the next sign-in, as a session the control plane revoked or timed out.
 
 Usage: python3 stub-server.py PORT USERNAME PASSWORD
 """
@@ -14,12 +15,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT, USERNAME, PASSWORD = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 SECRET = "stub-session-secret"
 COOKIE = "hypomnema_session"
+expired = False
 
 
 class Handler(BaseHTTPRequestHandler):
     def signed_in(self):
         cookies = [c.strip() for c in self.headers.get("Cookie", "").split(";")]
-        return f"{COOKIE}={SECRET}" in cookies
+        return not expired and f"{COOKIE}={SECRET}" in cookies
 
     def send(self, status, body=b"", content_type="application/json", headers=()):
         self.send_response(status)
@@ -35,11 +37,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps({"code": code, "message": message}).encode())
 
     def do_POST(self):
+        global expired
         if self.path != "/api/v1/session":
             return self.error(404, "not_found", "no such route")
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         if body != {"username": USERNAME, "password": PASSWORD}:
             return self.error(401, "unauthorized", "wrong user name or password")
+        expired = False
         cookie = f"{COOKIE}={SECRET}; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT; HttpOnly; SameSite=Lax"
         self.send(204, headers=[("Set-Cookie", cookie)])
 
@@ -47,7 +51,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, headers=[("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")])
 
     def do_GET(self):
+        global expired
         url = urlparse(self.path)
+        if url.path == "/test/expire":
+            expired = True
+            return self.send(303, headers=[("Location", "/")])
         if url.path == "/api/v1/integrations/github/app/installed":
             # GitHub's return after an install; the real handler reads the installations and redirects to the page.
             if not self.signed_in():
@@ -73,7 +81,8 @@ class Handler(BaseHTTPRequestHandler):
         page = f"""<!doctype html><html><head><title>Hypomnema</title>
 <style>body{{font:16px -apple-system,sans-serif;margin:48px;color:#1d1d1f}}h1{{font-size:28px}}</style></head>
 <body><h1>{who}</h1><p>The stand-in control plane of the macOS CI job.</p>
-<p><a href="https://example.com/">An external link</a></p></body></html>"""
+<p><a href="https://example.com/">An external link</a></p>
+<p><a href="/test/expire">Expire the session</a></p></body></html>"""
         self.send(200, page.encode(), "text/html; charset=utf-8")
 
     def log_message(self, format, *args):

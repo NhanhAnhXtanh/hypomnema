@@ -1,9 +1,14 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 // What the Mac app, and later the iPhone app, share: the Client API client generated from api/openapi.yaml, sign-in
 // through POST /session, the session kept in the Keychain, and the rules for the server's address and the WebView's
 // navigation (OpenClaw apps/shared/OpenClawKit, issue #2316).
 
 import PackageDescription
+
+// The Swift 6 language mode checks concurrency completely; warnings fail the build (owner, 2026-12-07). Not in the
+// generated HypomnemaAPI: its every file has `public import`s some files do not use, a warning its generator silences
+// itself only from Swift 6.4 (`#if compiler(>=6.4) @diagnose(UnusedImportAccess, as: ignored)`).
+let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
     name: "HypomnemaKit",
@@ -34,7 +39,8 @@ let package = Package(
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
                 .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
-            ]),
+            ],
+            swiftSettings: strict),
         .testTarget(
             name: "HypomnemaKitTests",
             dependencies: [
@@ -42,5 +48,7 @@ let package = Package(
                 "HypomnemaAPI",
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
-            ]),
-    ])
+            ],
+            swiftSettings: strict),
+    ],
+    swiftLanguageModes: [.v6])

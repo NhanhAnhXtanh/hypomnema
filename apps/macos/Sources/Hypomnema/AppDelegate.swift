@@ -7,12 +7,11 @@ import HypomnemaKit
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let serverKey = "server"
-
     private let keychain = SessionKeychain()
     private let updates = UpdateChecker()
     private var statusItem: NSStatusItem?
     private var updateItem: NSMenuItem?
+    private lazy var model = makeModel()
     private var connection: ConnectionWindowController?
     private var main: WebWindowController?
 
@@ -24,10 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         withExtendedLifetime(delegate) { app.run() }
     }
 
-    private var savedServer: URL? {
-        get { UserDefaults.standard.string(forKey: Self.serverKey).flatMap(URL.init(string:)) }
-        set { UserDefaults.standard.set(newValue?.absoluteString, forKey: Self.serverKey) }
-    }
+    private var savedServer: URL? { model.current }
 
     func applicationDidFinishLaunching(_: Notification) {
         NSApp.mainMenu = MainMenu.make(target: self)
@@ -36,7 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updates.check(force: false)
         NSApp.activate(ignoringOtherApps: true)
 
-        guard let server = savedServer, let session = keychain.load(origin: server), !session.isExpired() else {
+        openCurrent()
+    }
+
+    /// Opens the current server's web client when its kept session is still taken, else the Connection window.
+    private func openCurrent() {
+        guard let server = savedServer, let session = model.currentSession else {
             showConnection()
             return
         }
@@ -44,7 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if await SessionClient(origin: server).isValid(session) {
                 showMain(session)
             } else {
-                keychain.delete(origin: server)
                 showConnection()
             }
         }
@@ -85,6 +85,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showConnection()
     }
 
+    @objc func openAbout(_: Any?) {
+        showConnection(.about)
+    }
+
     @objc func checkForUpdates(_: Any?) {
         updates.check(force: true) { outcome in
             let alert = NSAlert()
@@ -103,17 +107,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Windows
 
-    private func showConnection() {
-        if connection == nil {
-            connection = ConnectionWindowController(
-                server: savedServer,
-                signedIn: savedServer.flatMap { keychain.load(origin: $0) }.map { !$0.isExpired() } ?? false,
-                signIn: { [weak self] session in self?.signedIn(session) },
-                signOut: { [weak self] in self?.signOut() })
-        }
+    private func showConnection(_ pane: ConnectionWindowController.Pane = .connection) {
+        let controller = connection ?? ConnectionWindowController(model: model)
+        connection = controller
+        if pane == .connection { model.showCurrent() }
+        controller.select(pane)
         NSApp.activate(ignoringOtherApps: true)
-        connection?.showWindow(nil)
-        connection?.window?.makeKeyAndOrderFront(nil)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeModel() -> ConnectionModel {
+        let model = ConnectionModel(keychain: keychain)
+        model.onSignedIn = { [weak self] session in self?.signedIn(session) }
+        model.onSignOut = { [weak self] server in self?.signOut(server) }
+        model.onSwitch = { [weak self] _ in
+            self?.closeMain()
+            self?.openCurrent()
+        }
+        model.onRemove = { [weak self] server in self?.signOut(server) }
+        return model
     }
 
     private func signedIn(_ session: StoredSession) {
@@ -122,22 +135,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             NSAlert(error: error).runModal()
         }
-        savedServer = session.origin
         connection?.close()
-        connection = nil
         showMain(session)
     }
 
-    private func signOut() {
-        guard let server = savedServer else { return }
+    /// Forgets a server's session here and on the server, and closes its window when it is open.
+    private func signOut(_ server: URL) {
         let session = keychain.load(origin: server)
         keychain.delete(origin: server)
-        main?.close()
-        main = nil
+        if let main, ServerAddress.sameOrigin(main.server, server) { closeMain() }
         Task {
             if let session { await SessionClient(origin: server).signOut(session) }
             await WebWindowController.forget(server: server)
         }
+    }
+
+    private func closeMain() {
+        main?.close()
+        main = nil
     }
 
     private func showMain(_ session: StoredSession) {

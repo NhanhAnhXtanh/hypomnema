@@ -6,8 +6,8 @@ import XCTest
 @testable import HypomnemaKit
 
 /// A stand-in for the network: the real generated client and middleware run, and the server's answer is given.
-private final class FakeTransport: ClientTransport, @unchecked Sendable {
-    var answer: (HTTPResponse, String?)
+private actor FakeTransport: ClientTransport {
+    let answer: (HTTPResponse, String?)
     private(set) var requests: [(HTTPRequest, String?, URL)] = []
 
     init(_ status: HTTPResponse.Status, headers: HTTPFields = [:], body: String? = nil) {
@@ -24,6 +24,14 @@ private final class FakeTransport: ClientTransport, @unchecked Sendable {
     }
 }
 
+private struct DownTransport: ClientTransport {
+    func send(_: HTTPRequest, body _: HTTPBody?, baseURL _: URL, operationID _: String) async throws
+        -> (HTTPResponse, HTTPBody?)
+    {
+        throw URLError(.cannotConnectToHost)
+    }
+}
+
 final class SessionClientTests: XCTestCase {
     let origin = URL(string: "https://zm.example.com/")!
 
@@ -37,7 +45,8 @@ final class SessionClientTests: XCTestCase {
             .signIn(username: "owner", password: "pw")
         XCTAssertEqual(session.value, "abc")
         XCTAssertEqual(session.origin, origin)
-        let (request, body, baseURL) = try XCTUnwrap(transport.requests.first)
+        let sent = await transport.requests.first
+        let (request, body, baseURL) = try XCTUnwrap(sent)
         XCTAssertEqual(request.method, .post)
         XCTAssertEqual(baseURL.absoluteString, "https://zm.example.com/api/v1")
         XCTAssertEqual(request.path, "/session")
@@ -75,14 +84,52 @@ final class SessionClientTests: XCTestCase {
             .ok, headers: [.contentType: "application/json"], body: #"{"id":"u1","name":"owner","kind":"owner"}"#)
         let valid = await SessionClient(origin: origin, transport: ok).isValid(session)
         XCTAssertTrue(valid)
-        XCTAssertEqual(ok.requests.first?.0.headerFields[.cookie], "__Host-hypomnema_session=abc")
-        XCTAssertEqual(ok.requests.first?.0.path, "/me")
-        XCTAssertEqual(ok.requests.first?.2.absoluteString, "https://zm.example.com/api/v1")
+        let request = await ok.requests.first
+        XCTAssertEqual(request?.0.headerFields[.cookie], "__Host-hypomnema_session=abc")
+        XCTAssertEqual(request?.0.path, "/me")
+        XCTAssertEqual(request?.2.absoluteString, "https://zm.example.com/api/v1")
 
         let gone = FakeTransport(
             .unauthorized, headers: [.contentType: "application/json"],
             body: #"{"code":"unauthorized","message":"sign in"}"#)
         let stillValid = await SessionClient(origin: origin, transport: gone).isValid(session)
         XCTAssertFalse(stillValid)
+    }
+
+    func testTheStatusSaysWhetherTheServerTakesTheSession() async {
+        let session = StoredSession(
+            origin: origin, name: "__Host-hypomnema_session", value: "abc", expires: nil, secure: true)
+        let me = FakeTransport(
+            .ok, headers: [.contentType: "application/json"], body: #"{"id":"u1","name":"owner","kind":"owner"}"#)
+        let refused = FakeTransport(
+            .unauthorized, headers: [.contentType: "application/json"],
+            body: #"{"code":"unauthorized","message":"sign in"}"#)
+
+        let connected = await SessionClient(origin: origin, transport: me).status(of: session)
+        XCTAssertEqual(connected, .connected)
+        let expired = await SessionClient(origin: origin, transport: refused).status(of: session)
+        XCTAssertEqual(expired, .sessionExpired)
+        let signedOut = await SessionClient(origin: origin, transport: refused).status(of: nil)
+        XCTAssertEqual(signedOut, .signedOut)
+        let lastRequest = await refused.requests.last
+        XCTAssertNil(lastRequest?.0.headerFields[.cookie])
+    }
+
+    func testAnExpiredCookieIsExpiredWithoutAsking() async {
+        let session = StoredSession(
+            origin: origin, name: "hypomnema_session", value: "abc", expires: Date(timeIntervalSince1970: 0),
+            secure: false)
+        let me = FakeTransport(.ok)
+        let status = await SessionClient(origin: origin, transport: me).status(of: session)
+        XCTAssertEqual(status, .sessionExpired)
+        let asked = await me.requests
+        XCTAssertTrue(asked.isEmpty)
+    }
+
+    func testAServerThatIsDownOrIsNotHypomnemaIsUnreachable() async {
+        let down = await SessionClient(origin: origin, transport: DownTransport()).status(of: nil)
+        guard case .unreachable = down else { return XCTFail("got \(down)") }
+        let other = await SessionClient(origin: origin, transport: FakeTransport(.notFound)).status(of: nil)
+        XCTAssertEqual(other, .unreachable("The server answered 404."))
     }
 }

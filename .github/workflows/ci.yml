@@ -524,7 +524,7 @@ jobs:
           mkdir -p "$out" "$raw"
           test -d "$RUNNER_TEMP/ui-tests.xcresult" || exit 0
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" --output-path "$raw"
-          jq -r '.[].attachments[] | select(.suggestedHumanReadableName | test("^[0-9]-.*[.]png$"))
+          jq -r '.[].attachments[] | select(.suggestedHumanReadableName | test("^[0-9]+-.*[.]png$"))
             | [.exportedFileName, (.suggestedHumanReadableName | sub("_[0-9]+_[0-9A-F-]+[.]png$"; ".png"))] | @tsv' \
             "$raw/manifest.json" | while IFS=$'\t' read -r file name; do cp "$raw/$file" "$out/$name"; done
           # Should the manifest's layout change, keep the PNGs under their exported names rather than none.
