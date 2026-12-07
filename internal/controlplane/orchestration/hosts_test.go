@@ -403,3 +403,68 @@ func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ReasonNoNodeReaches+gitlabHost, got.WaitingReason)
 }
+
+// Scenario (review of #2319): registering a GitHub repository under an alias
+// with a custom base branch only applies that base when the Run names the alias,
+// never when the Run passes the bare owner/name path.
+func TestBareGitHubRepoDoesNotInheritRegisteredAliasBase(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, err := w.s.SetConnection(ctx, githost.GitHubHost, "default", "octocat", "secret-github", nil)
+	require.NoError(t, err)
+
+	ghBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "GitHubOnly",
+		Connections: AllowList{Limited: true, Names: []string{Use(githost.GitHubHost, "default")}},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.AddRepo(ctx, "release", "kl3inIT/hypomnema", "release", "", "", "", nil)
+	require.NoError(t, err)
+
+	byAlias, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "via alias", CreatedBy: "pi", Repo: "release", Bot: ghBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "release", byAlias.Base, "naming the registered alias keeps its base branch")
+
+	byBare, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "via bare path", CreatedBy: "pi", Repo: "kl3inIT/hypomnema", Bot: ghBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, byBare.RepoHost)
+	assert.Equal(t, DefaultBase, byBare.Base, "a bare owner/name path must not inherit a registered alias's base branch")
+}
+
+// Scenario (review of #2319): a GitLab Connection may hold a project access
+// token that only reads one project on the host. When repository access cannot
+// be verified, creating a Run for a bare path on that host is refused before
+// saving the Run or creating any Dispatch.
+func TestGitLabConnectionWithoutVerifiedRepoAccessIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	const gitlabHost = "gitlab.company.example"
+
+	_, err := w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, gitlabHost, "proj-a", "proj-a-bot", "secret-proj-a", nil)
+	require.NoError(t, err)
+
+	bot, err := w.s.PutBot(ctx, Bot{
+		Name:        "ProjABot",
+		Connections: AllowList{Limited: true, Names: []string{Use(gitlabHost, "proj-a")}},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "read project b", CreatedBy: "pi", Repo: "team/project-b", Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid, "unverified GitLab Connection must not be assumed to hold every project")
+	assert.Contains(t, err.Error(), gitlabHost)
+}
