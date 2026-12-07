@@ -426,3 +426,79 @@ func TestGitHubAppCoveredRepoSucceedsWhenPATCannotReadIt(t *testing.T) {
 	assert.Equal(t, githost.GitHubHost, appOnlyRun.RepoHost)
 	assert.Equal(t, targetRepo, appOnlyRun.Repo)
 }
+
+// Scenario (review of PR #2327, round 3 P1): a Bot with the default Connection
+// list and --github-repos default=o/allowed must stay limited to o/allowed even
+// when the owner's GitHub App is also installed on o/app-covered. Creating a
+// Run for o/app-covered (bare or explicit URL) must be refused with no Run,
+// Dispatch, or App token minted.
+func TestGitHubAppRespectsBotRepositoryScope(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newAppWorld(t)
+
+	const (
+		allowedRepo = "o/allowed"
+		outsideRepo = "o/app-covered"
+	)
+
+	w.gh.Repositories = append(w.gh.Repositories, allowedRepo, outsideRepo)
+	resp, body := w.register()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode, body)
+	w.install()
+
+	tokens := connections{
+		svc:   w.svc,
+		vault: w.vault,
+		app:   w.app,
+		identities: &gitIdentities{
+			logger: slog.New(slog.DiscardHandler),
+			ways: &connproxy.Transports{
+				Direct: roundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(``))}, nil
+				}),
+			},
+		},
+	}
+
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, orchestration.DefaultConnection, "github_pat_scoped", nil))
+	w.svc.WithRepoAccess(tokens)
+
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name: "Scoped",
+		Scopes: map[string]orchestration.ConnectionScope{
+			orchestration.Use(githost.GitHubHost, orchestration.DefaultConnection): {
+				Repositories: []string{allowedRepo},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	tokensBefore := len(w.gh.TokenBodies())
+
+	_, err = w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "outside scope bare", CreatedBy: "pi", Repo: outsideRepo, Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid)
+
+	_, err = w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "outside scope explicit url", CreatedBy: "pi",
+		Repo: "https://github.com/" + outsideRepo, Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid)
+
+	runs, err := w.svc.ListRuns(ctx, orchestration.RunFilter{}, nil, 10)
+	require.NoError(t, err)
+	assert.Empty(t, runs.Runs, "no Run or Dispatch may be created for a repository outside the Bot's --github-repos scope")
+	assert.Equal(t, tokensBefore, len(w.gh.TokenBodies()),
+		"no GitHub App token may be minted for a repository outside the Bot's --github-repos scope")
+
+	// The repository inside the Bot's --github-repos scope still succeeds via the App.
+	allowedRun, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "inside scope", CreatedBy: "pi", Repo: allowedRepo, Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, allowedRun.RepoHost)
+	assert.Equal(t, allowedRepo, allowedRun.Repo)
+}
