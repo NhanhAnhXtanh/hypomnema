@@ -8,6 +8,15 @@ import SwiftUI
 final class ConnectionWindowController: NSWindowController {
     enum Pane: String, CaseIterable {
         case connection, servers, about
+
+        /// The tab's label and SF Symbol.
+        var tab: (String, String) {
+            switch self {
+            case .connection: ("Connection", "network")
+            case .servers: ("Servers", "server.rack")
+            case .about: ("About", "info.circle")
+            }
+        }
     }
 
     private let tabs = NSTabViewController()
@@ -15,19 +24,14 @@ final class ConnectionWindowController: NSWindowController {
     init(model: ConnectionModel) {
         tabs.tabStyle = .toolbar
         for pane in Pane.allCases {
-            let item = NSTabViewItem(viewController: Self.controller(for: pane, model: model))
+            let controller = Self.controller(for: pane, model: model)
+            let (label, symbol) = pane.tab
+            // The selected tab's title becomes the window's, as in System Settings-style windows.
+            controller.title = label
+            let item = NSTabViewItem(viewController: controller)
             item.identifier = pane.rawValue
-            switch pane {
-            case .connection:
-                item.label = "Connection"
-                item.image = NSImage(systemSymbolName: "network", accessibilityDescription: nil)
-            case .servers:
-                item.label = "Servers"
-                item.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)
-            case .about:
-                item.label = "About"
-                item.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
-            }
+            item.label = label
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             tabs.addTabViewItem(item)
         }
         let window = NSWindow(contentViewController: tabs)

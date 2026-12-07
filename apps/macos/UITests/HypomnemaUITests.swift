@@ -157,17 +157,19 @@ final class HypomnemaUITests: XCTestCase {
         return byID.exists ? byID : app.statusItems.firstMatch
     }
 
-    /// A tab of the Connection window's toolbar, by its label.
+    /// A tab of the Connection window's toolbar, by its label; on a miss the test keeps the window's element tree.
     @MainActor
     private func pane(_ label: String, of window: XCUIElement) -> XCUIElement {
-        let types: [XCUIElement.ElementType] = [.toolbarButton, .button, .radioButton]
         let tab = window.descendants(matching: .any)
-            .matching(
-                NSPredicate(
-                    format: "label == %@ AND elementType IN %@", label, types.map { NSNumber(value: $0.rawValue) })
-            )
+            .matching(NSPredicate(format: "label == %@ OR title == %@ OR identifier == %@", label, label, label))
             .firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 10), "no \(label) tab")
+        if !tab.waitForExistence(timeout: 10) {
+            let tree = XCTAttachment(string: window.debugDescription)
+            tree.name = "connection-window-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("no \(label) tab:\n\(window.debugDescription)")
+        }
         return tab
     }
 
