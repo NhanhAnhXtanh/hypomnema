@@ -131,5 +131,7 @@ final class SessionClientTests: XCTestCase {
         guard case .unreachable = down else { return XCTFail("got \(down)") }
         let other = await SessionClient(origin: origin, transport: FakeTransport(.notFound)).status(of: nil)
         XCTAssertEqual(other, .unreachable("The server answered 404."))
+        let bare = await SessionClient(origin: origin, transport: FakeTransport(.unauthorized)).status(of: nil)
+        XCTAssertEqual(bare, .signedOut, "a 401 without a body still answers")
     }
 }

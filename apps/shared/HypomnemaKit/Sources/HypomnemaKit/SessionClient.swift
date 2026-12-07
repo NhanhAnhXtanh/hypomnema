@@ -79,20 +79,23 @@ public struct SessionClient: Sendable {
     /// and Test; `RemoteGatewayProbe.swift`).
     public func status(of session: StoredSession?, at now: Date = Date()) async -> ConnectionStatus {
         if let session, session.isExpired(at: now) { return .sessionExpired }
+        let statusCode: Int
         do {
             switch try await client(cookie: session?.cookieHeader).getMe() {
-            case .ok:
-                return session == nil ? .signedOut : .connected
-            case .default(let statusCode, _) where statusCode == 401 || statusCode == 403:
-                return session == nil ? .signedOut : .sessionExpired
-            case .default(let statusCode, _):
-                return .unreachable("The server answered \(statusCode).")
+            case .ok: return session == nil ? .signedOut : .connected
+            case .default(let code, _): statusCode = code
             }
         } catch let error as ClientError {
-            return .unreachable(error.underlyingError.localizedDescription)
+            // An answer the client could not read, such as another server's HTML page, still has its status.
+            guard let response = error.response else {
+                return .unreachable(error.underlyingError.localizedDescription)
+            }
+            statusCode = response.status.code
         } catch {
             return .unreachable(error.localizedDescription)
         }
+        if statusCode == 401 || statusCode == 403 { return session == nil ? .signedOut : .sessionExpired }
+        return .unreachable("The server answered \(statusCode).")
     }
 
     /// Ends the session on the server (`DELETE /session`); a server that cannot be reached is not an error, as the
