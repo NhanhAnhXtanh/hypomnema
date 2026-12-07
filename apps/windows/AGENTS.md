@@ -2,7 +2,8 @@
 
 - Native owns the Connection window (`ui/`: tabs Connection, Servers, About, after OpenClaw's Mac
   `ConnectionWindow.swift`), the saved servers and their sessions in the Windows credential store and the WebView2
-  cookie (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`) and the tray (Open,
+  cookie, with every request to another port or scheme of the server's host refused so the cookie reaches its
+  exact origin alone (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`) and the tray (Open,
   Connection…, Quit).
 - The server's web client (`web/`) owns every product screen and setting; `ui/` holds the Connection window alone. The app
   reaches the control plane only through the Client API, as `web/` does.

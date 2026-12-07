@@ -69,6 +69,31 @@ fn navigation_allowed(app: &AppHandle, label: &str, url: &Url) -> bool {
     }
 }
 
+/// The server a window shows, as its navigation policy holds it.
+fn server_of(app: &AppHandle, label: &str) -> Option<Url> {
+    app.state::<AppState>()
+        .policies
+        .lock()
+        .expect("policies")
+        .get(label)
+        .and_then(|policy| policy.server.clone())
+}
+
+/// Keeps the window's requests, and so the session cookie, to the server's exact origin.
+fn guard(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let app = app.clone();
+        let label = window.label().to_string();
+        webview2::keep_to_origin(window, move || server_of(&app, &label))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, window);
+        Ok(())
+    }
+}
+
 fn new_window_requested(app: &AppHandle, url: Url) -> NewWindowResponse<tauri::Wry> {
     let server = app.state::<AppState>().server();
     match navigation::new_window(server.as_ref(), &url) {
@@ -99,8 +124,9 @@ fn window_builder<'a>(
 }
 
 /// A window of its own for a sign-in that comes back to the server, as a browser opens target=_blank: the
-/// main window's page keeps waiting for it, and the window shares the session cookie.
-fn open_sign_in_window(app: &AppHandle, server: Url, url: Url) -> tauri::Result<()> {
+/// main window's page keeps waiting for it, and the window shares the session cookie. It opens blank and goes
+/// to the address only once its requests are guarded.
+fn open_sign_in_window(app: &AppHandle, server: Url, url: Url) -> Result<(), String> {
     let state = app.state::<AppState>();
     let label = format!(
         "{SIGN_IN_PREFIX}{}",
@@ -111,11 +137,18 @@ fn open_sign_in_window(app: &AppHandle, server: Url, url: Url) -> tauri::Result<
         .lock()
         .expect("policies")
         .insert(label.clone(), Policy::returning_to(server));
-    window_builder(app, &label, WebviewUrl::External(url))
+    let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
+    let window = window_builder(app, &label, WebviewUrl::External(blank))
         .title("Sign in")
         .inner_size(720.0, 800.0)
-        .build()?;
-    Ok(())
+        .build()
+        .map_err(|error| error.to_string())?;
+    let opened =
+        guard(app, &window).and_then(|()| window.navigate(url).map_err(|error| error.to_string()));
+    if opened.is_err() {
+        let _ = window.destroy();
+    }
+    opened
 }
 
 fn open_main(app: &AppHandle, session: &session::Session) -> Result<(), String> {
@@ -348,12 +381,13 @@ fn main() {
             remove_server
         ])
         .setup(|app| {
-            window_builder(app.handle(), MAIN, WebviewUrl::App("index.html".into()))
+            let window = window_builder(app.handle(), MAIN, WebviewUrl::App("index.html".into()))
                 .title("Hypomnema")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(720.0, 520.0)
                 .center()
                 .build()?;
+            guard(app.handle(), &window)?;
             tray::build(app)?;
             Ok(())
         })

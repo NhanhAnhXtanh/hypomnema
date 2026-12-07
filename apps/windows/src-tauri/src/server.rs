@@ -52,6 +52,12 @@ pub fn same_origin(a: &Url, b: &Url) -> bool {
     a.origin() == b.origin()
 }
 
+/// Whether an address is on the server's host but at another scheme or port. A cookie is scoped to a host, not
+/// to a port or a scheme (RFC 6265 §8.5), so the session cookie would reach such an address: the app loads none.
+pub fn other_origin_of_host(url: &Url, server: &Url) -> bool {
+    url.host_str().is_some() && url.host_str() == server.host_str() && !same_origin(url, server)
+}
+
 pub fn is_private_host(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".local") || host.ends_with(".ts.net") {
@@ -169,5 +175,31 @@ mod tests {
             &server,
             &Url::parse("https://evil.hypomnema.example.com/").unwrap()
         ));
+    }
+
+    #[test]
+    fn other_origins_of_the_servers_host() {
+        let server = normalize("https://localhost:8443").unwrap();
+        for raw in [
+            "https://localhost:8444/probe",
+            "http://localhost:8443/",
+            "https://localhost/",
+        ] {
+            assert!(
+                other_origin_of_host(&Url::parse(raw).unwrap(), &server),
+                "{raw}"
+            );
+        }
+        for raw in [
+            "https://localhost:8443/api/v1/me",
+            "https://127.0.0.1:8444/",
+            "https://example.com/",
+            "about:blank",
+        ] {
+            assert!(
+                !other_origin_of_host(&Url::parse(raw).unwrap(), &server),
+                "{raw}"
+            );
+        }
     }
 }

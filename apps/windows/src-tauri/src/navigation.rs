@@ -8,7 +8,7 @@
 //! (`internal/controlplane/githubapp/githubapp.go:86`, `app.go:145`) and a remote MCP server's OAuth sign-in,
 //! whose `redirect_uri` is the control plane's callback (`internal/controlplane/integration/mcpoauth.go:54`).
 
-use crate::server::same_origin;
+use crate::server::{other_origin_of_host, same_origin};
 use url::Url;
 
 const MCP_CALLBACK_PATH: &str = "/api/v1/integrations/mcp/oauth/callback";
@@ -65,6 +65,10 @@ impl Policy {
             self.returning = false;
             return Decision::Allow;
         }
+        // Another port or scheme of the server's host would get the session cookie, even mid-sign-in.
+        if other_origin_of_host(url, server) {
+            return Decision::OpenExternal;
+        }
         if self.returning || returns_to(url, server) {
             self.returning = true;
             return Decision::Allow;
@@ -111,7 +115,7 @@ fn is_web_url(url: &Url) -> bool {
 
 /// Whether the address starts a flow that ends back on the server, carrying its session cookie.
 fn returns_to(url: &Url, server: &Url) -> bool {
-    if url.scheme() != "https" {
+    if url.scheme() != "https" || other_origin_of_host(url, server) {
         return false;
     }
     if url.host_str() == Some("github.com") {
@@ -281,6 +285,14 @@ mod tests {
             new_window(Some(&server), &url("file:///C:/x")),
             NewWindow::Deny
         );
+        // An identity provider on another port of the server's host would get its session cookie.
+        let same_host = url(
+            "https://zm.example.com:8444/authorize?redirect_uri=https%3A%2F%2Fzm.example.com%2Fapi%2Fv1%2Fintegrations%2Fmcp%2Foauth%2Fcallback",
+        );
+        assert_eq!(
+            new_window(Some(&server), &same_host),
+            NewWindow::OpenExternal
+        );
     }
 
     #[test]
@@ -300,5 +312,24 @@ mod tests {
             policy.navigation(&url("https://accounts.example.org/login")),
             Decision::OpenExternal
         );
+    }
+
+    #[test]
+    fn a_sign_in_never_loads_another_port_of_the_servers_host() {
+        let mut policy = Policy::returning_to(url("https://zm.example.com/"));
+        assert_eq!(
+            policy.navigation(&url("https://accounts.example.org/login")),
+            Decision::Allow
+        );
+        for raw in [
+            "https://zm.example.com:8444/login",
+            "http://zm.example.com/login",
+        ] {
+            assert_eq!(
+                policy.navigation(&url(raw)),
+                Decision::OpenExternal,
+                "{raw}"
+            );
+        }
     }
 }
