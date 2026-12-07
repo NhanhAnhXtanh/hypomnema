@@ -1338,6 +1338,53 @@ test("the owner registers and removes a repository", async ({ page }) => {
   expect(calls).toEqual(["PUT /repos/app", "DELETE /repos/app"])
 })
 
+// Scenario (issue #2265): a GitLab repository defaults to Review commit status off and shows a "Review status off"
+// badge in the list, while a GitHub repository defaults to on with no badge. Opening Edit shows On / Off (without
+// Default), and switching it to On saves and removes the badge.
+test("the owner toggles review commit status on a repository", async ({ page }) => {
+  const calls = await fakeServer(page, {
+    repos: [
+      registered("beyondpilot", "github.com", { base: "main" }),
+      registered("app", "git.company.example", { path: "team/app", base: "main" }),
+    ],
+  })
+  await page.goto("/settings/repositories")
+
+  const githubRow = page.locator("[data-slot=item]").filter({ hasText: "beyondpilot" })
+  const gitlabRow = page.locator("[data-slot=item]").filter({ hasText: "app" })
+  await expect(githubRow).not.toContainText("Review status off")
+  await expect(gitlabRow).toContainText("Review status off")
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+
+  await gitlabRow.getByRole("button", { name: "Edit app" }).click()
+  const dialog = page.locator("[data-slot=dialog-content]")
+  const toggle = dialog.getByRole("group", { name: "Review commit status" })
+  await expect(toggle.getByRole("button", { name: "Default", exact: true })).toHaveCount(0)
+  await expect(toggle.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.getByRole("button", { name: "On", exact: true }).click()
+  await expect(toggle.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.scrollIntoViewIfNeeded()
+  await shot(page, "repositories-edit-review-status-on")
+
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toBeHidden()
+  await expect(gitlabRow).not.toContainText("Review status off")
+  if (process.env.UI_CHECK) {
+    await expect(page.getByText("app was saved")).toBeHidden({ timeout: 15_000 })
+  }
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+  await shot(page, "repositories-review-status-on")
+  expect(calls).toEqual(["PUT /repos/app"])
+})
+
 // Scenario: Google has one account. The owner adds his work account: names it, lets Gmail only be read, opens
 // Google's page from the link and pastes back the address the browser ended on. Then he disconnects the first one.
 test("the owner signs a second Google account in and disconnects the first", async ({ page }) => {
