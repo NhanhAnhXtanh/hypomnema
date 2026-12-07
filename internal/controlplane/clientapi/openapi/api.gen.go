@@ -5533,7 +5533,7 @@ type ChatBotAsk struct {
 	// ToBot The id of the Bot asked.
 	ToBot string `json:"to_bot"`
 
-	// WorkChat The chat the asked Bot answers in.
+	// WorkChat The chat the asked Bot answers in; empty once that chat was deleted.
 	WorkChat string `json:"work_chat"`
 }
 

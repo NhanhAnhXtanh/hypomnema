@@ -15196,7 +15196,9 @@ components:
         from_bot: { type: string, description: The id of the Bot that asked. }
         from_chat: { type: string, description: The chat the question was asked in. }
         to_bot: { type: string, description: The id of the Bot asked. }
-        work_chat: { type: string, description: The chat the asked Bot answers in. }
+        work_chat:
+          type: string
+          description: The chat the asked Bot answers in; empty once that chat was deleted.
         state:
           type: string
           enum: [pending, answered, failed, stopped]

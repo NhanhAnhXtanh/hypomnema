@@ -7062,7 +7062,7 @@ export type ChatBotAsk = {
    */
   to_bot: string;
   /**
-   * The chat the asked Bot answers in.
+   * The chat the asked Bot answers in; empty once that chat was deleted.
    */
   work_chat: string;
   state: 'pending' | 'answered' | 'failed' | 'stopped';

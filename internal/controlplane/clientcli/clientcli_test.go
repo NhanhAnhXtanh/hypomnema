@@ -2499,4 +2499,11 @@ func TestChatPrintsBotAsks(t *testing.T) {
 	assert.Contains(t, out, "[answered; answered in chat "+ask.WorkChat+"]")
 	assert.Contains(t, out, "vmap answered: 42")
 	assert.NotContains(t, out, "<bot_answer")
+
+	_, err = w.svc.DeleteChat(ctx, ask.WorkChat)
+	require.NoError(t, err)
+
+	out, err = w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "How many orders shipped? [answered]")
 }

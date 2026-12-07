@@ -526,7 +526,7 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 
 	// The state of each Bot's question whose line this stream sent (issue #2250): an ask that settled since is sent
 	// again, as its line shows the state it has now.
-	asks := map[string]orchestration.BotAskState{}
+	asks := map[string]string{}
 
 	working := s.coordinator != nil && s.coordinator.Working(chatID)
 	if !writeSSE(w, "", openapi.ChatState{Working: working}, "state") {
@@ -573,7 +573,7 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 			}
 
 			if m.BotAsk != nil {
-				asks[m.BotAsk.ID] = m.BotAsk.State
+				asks[m.BotAsk.ID] = askSeen(m.BotAsk)
 			}
 
 			after = m.Seq
@@ -659,7 +659,7 @@ func (s *Server) sendRevised(ctx context.Context, w io.Writer, chatID string, af
 // sendAskLines sends again the line of each Bot's question of the chat whose state the stream has not sent (issue
 // #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still there.
 func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, after int64,
-	display orchestration.ToolDisplay, sent map[string]orchestration.BotAskState,
+	display orchestration.ToolDisplay, sent map[string]string,
 ) bool {
 	msgs, err := s.svc.ListChatBotAskMessages(ctx, chatID)
 	if err != nil {
@@ -672,11 +672,11 @@ func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, a
 	}
 
 	for _, m := range msgs {
-		if m.Seq > after || m.BotAsk == nil || sent[m.BotAsk.ID] == m.BotAsk.State {
+		if m.Seq > after || m.BotAsk == nil || sent[m.BotAsk.ID] == askSeen(m.BotAsk) {
 			continue
 		}
 
-		sent[m.BotAsk.ID] = m.BotAsk.State
+		sent[m.BotAsk.ID] = askSeen(m.BotAsk)
 
 		visible, ok := shownChatMessage(display, m)
 		if !ok {
@@ -690,6 +690,9 @@ func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, a
 
 	return true
 }
+
+// askSeen is what a stream sent of an ask: its state and the chat it is answered in, which a deleted chat takes away.
+func askSeen(a *orchestration.BotAskCard) string { return string(a.State) + "/" + a.WorkChat }
 
 // writeSSE writes one frame; id is empty for frames that are not kept. It
 // reports whether the client is still there.

@@ -42,6 +42,9 @@ export type ChatView = {
   // streamed says the stream brought a message or pi's live text since the page was read: what the reader watches
   // arrive, which the view follows with a smooth scroll, where the history it opened on lands at once (issue #1129).
   streamed: boolean
+  // askLines are Bot questions the stream sent again for lines older than the page, kept for the history that brings
+  // those lines, which would show the state they had when it was read (issue #2250).
+  askLines: Record<number, ChatMessage>
 }
 
 export type ChatAction =
@@ -65,6 +68,7 @@ export const emptyChat: ChatView = {
   earlier: false,
   loaded: false,
   streamed: false,
+  askLines: {},
 }
 
 export function chatReducer(view: ChatView, action: ChatAction): ChatView {
@@ -86,7 +90,9 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
       // A Bot's question sent again when its ask changed is older than the page when its chat has older history
       // unread: it is not put at the top (issue #2250); the history brings it.
       const top = view.messages[0]
-      if (m.bot_ask && view.earlier && top && m.seq < top.seq) return view
+      if (m.bot_ask && view.earlier && top && m.seq < top.seq) {
+        return { ...view, askLines: { ...view.askLines, [m.seq]: m } }
+      }
 
       const messages = [...view.messages, m].sort((a, b) => a.seq - b.seq)
 
@@ -145,7 +151,8 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     case "history": {
       // A message the stream already sent stays as the stream sent it, being the newer copy.
       const kept = new Set(view.messages.map((m) => m.seq))
-      const messages = [...action.messages.filter((m) => !kept.has(m.seq)), ...view.messages].sort(
+      const page = action.messages.map((m) => view.askLines[m.seq] ?? m)
+      const messages = [...page.filter((m) => !kept.has(m.seq)), ...view.messages].sort(
         (a, b) => a.seq - b.seq,
       )
 

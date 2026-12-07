@@ -312,8 +312,10 @@ func printChatMessage(e *env, m openapi.ChatMessage) {
 		if a := m.BotAsk; a != nil {
 			if m.ChatId == a.WorkChat {
 				e.printf("  · %s [%s; asked in chat %s]\n", val(m.DisplayText), a.State, a.FromChat)
-			} else {
+			} else if a.WorkChat != "" {
 				e.printf("  · %s [%s; answered in chat %s]\n", val(m.DisplayText), a.State, a.WorkChat)
+			} else {
+				e.printf("  · %s [%s]\n", val(m.DisplayText), a.State)
 			}
 
 			return
