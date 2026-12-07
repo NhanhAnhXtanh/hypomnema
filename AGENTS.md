@@ -24,6 +24,7 @@ Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-1
 | Node daemon, shim, cgroup v2 memory ceiling, disk & worktree policy | [node-and-disk.md](docs/internals/node-and-disk.md) |
 | Coordinator (`pi`), Channels, linked messaging, Inbox, Routines, media | [messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web client, OpenAPI codegen, shadcn/lint rules, Orca plugin | [web-client.md](docs/internals/web-client.md) |
+| Windows app (Tauri): connection page, WebView2 session, link policy, tray | [apps/windows/AGENTS.md](apps/windows/AGENTS.md) |
 | CI gates, Race shards & checks | [ci.md](docs/ci.md) |
 
 ## Talking to the owner

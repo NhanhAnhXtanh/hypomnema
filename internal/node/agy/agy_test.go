@@ -484,7 +484,7 @@ func TestAPromptWithToolImagesIsCheckedAsTheLongerFold(t *testing.T) {
 	require.LessOrEqual(t, textBytes(c, false), agyPromptLimit)
 	require.Greater(t, textBytes(c, true), agyPromptLimit)
 
-	err := checkPromptSize(c)
+	err := checkPromptSize(c.Messages, 0)
 	require.ErrorIs(t, err, ErrContextOverflow)
 }
 

@@ -101,6 +101,7 @@ internal/shared/          Small cross-binary packages: platform, sqlite, nodepro
 internal/e2e/             Test-only control-plane + node integration suite
 web/                      Embedded React/Vite/TanStack SPA (web/embed.go: Chats, Grid, Inbox, Models & Usage,
                           Settings) + Playwright tests
+apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray
 orca/                     Standalone Orca plugin following /events/stream and /questions
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
 ```
