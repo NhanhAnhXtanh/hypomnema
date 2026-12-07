@@ -15,6 +15,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
@@ -757,4 +758,151 @@ func TestReviewNeverStopsUnstartedFileSend(t *testing.T) {
 	assert.Contains(t, run.Deliveries[0].Error, "the text was sent, but not the file")
 	assert.Contains(t, run.Deliveries[0].Error, "to never for zalo:main")
 	assert.Empty(t, w.approvals())
+}
+
+// Scenario (issue #1890, Z3): when a Routine's delivery ends not_delivered or unknown, one open owner Inbox item is
+// added beside the chat message (or Lark notice when the Routine has no chat), naming the Routine, run, destinations
+// and reasons, and linking to the Routine's chat when it has one. Delivered and empty runs add none, a restart
+// settling a run as unknown adds only one item even if Interrupted runs again, and nothing retries the send.
+func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	ctx := t.Context()
+	chat := w.chat()
+	wa, za := "whatsapp:main:"+group, "zalo:main:"+zaloGroup
+	stats := w.stats(chat, to(wa, za))
+
+	inboxItems := func() []inboxstore.Todo {
+		t.Helper()
+
+		page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
+		require.NoError(t, err)
+
+		return page.Items
+	}
+
+	// Delivered and empty runs add no Inbox item.
+	w.script.then(exits("Hôm qua: 12 đơn\n", 0))
+	okRun := w.run(stats.ID, 1)
+	assert.Equal(t, routinestore.DeliveryDelivered, okRun.Delivery)
+	assert.Empty(t, inboxItems(), "a delivered run adds no Inbox item")
+
+	w.script.then(exits(" \n", 0))
+	emptyRun := w.run(stats.ID, 2)
+	assert.Equal(t, routinestore.DeliveryEmpty, emptyRun.Delivery)
+	assert.Empty(t, inboxItems(), "an empty run adds no Inbox item")
+
+	// Not delivered: chat message + one open owner Inbox item linked to the Routine's chat; never retried.
+	m.fails("zalo", errors.New("zalo: the session is not connected; try again when it is"))
+	w.script.then(exits("Hôm qua: 13 đơn\n", 0))
+	failed := w.run(stats.ID, 3)
+	assert.Equal(t, routinestore.DeliveryNotDelivered, failed.Delivery)
+	assert.Len(t, m.messages(), 3, "only the first run's two sends and WhatsApp's send here; no retry")
+	assert.Contains(t, w.said(chat, 1)[0], "- "+za+": not delivered: zalo: the session is not connected")
+
+	items := inboxItems()
+	require.Len(t, items, 1)
+	item := items[0]
+	assert.Equal(t, inboxstore.Open, item.State)
+	assert.Equal(t, inboxstore.Assignee{Kind: inboxstore.Me}, item.Assignee)
+	assert.Equal(t, inboxstore.Actor{Kind: inboxstore.System, ID: "routines"}, item.CreatedBy)
+	assert.Equal(t, inboxstore.FromChat, item.Source.Kind)
+	assert.Equal(t, chat, item.Source.ID, "links to the Routine's chat")
+	assert.Equal(t, &inboxstore.Link{Kind: inboxstore.LinkRun, Ref: failed.ID}, item.Source.Ref)
+	assert.Contains(t, item.Title, stats.Name)
+	assert.Contains(t, item.Notes, stats.Name)
+	assert.Contains(t, item.Notes, failed.ID)
+	assert.Contains(t, item.Notes, "- "+wa+": delivered")
+	assert.Contains(t, item.Notes, "- "+za+": not delivered: zalo: the session is not connected")
+
+	// Unknown delivery: one open owner Inbox item for this run too.
+	m.fails("zalo", fmt.Errorf("zalo: sending in %s: %w: %w", zaloGroup, messaging.ErrMaybeSent,
+		context.DeadlineExceeded))
+	w.script.then(exits("Hôm qua: 14 đơn\n", 0))
+	unknown := w.run(stats.ID, 4)
+	assert.Equal(t, routinestore.DeliveryUnknown, unknown.Delivery)
+
+	items = inboxItems()
+	require.Len(t, items, 2)
+	var unknownItem *inboxstore.Todo
+	for i := range items {
+		if items[i].Source.Ref != nil && items[i].Source.Ref.Ref == unknown.ID {
+			unknownItem = &items[i]
+		}
+	}
+	require.NotNil(t, unknownItem)
+	assert.Equal(t, inboxstore.FromChat, unknownItem.Source.Kind)
+	assert.Equal(t, chat, unknownItem.Source.ID)
+	assert.Contains(t, unknownItem.Title, stats.Name)
+	assert.Contains(t, unknownItem.Notes, unknown.ID)
+	assert.Contains(t, unknownItem.Notes, "- "+za+": unknown:")
+	assert.Contains(t, unknownItem.Notes, "Look in that chat before sending it again")
+
+	// A Routine with no chat falls back to FromRoutine with the run ID.
+	noChat, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "orphan-stats", Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho 'Hôm qua: 15 đơn'\n", Cron: "0 9 * * *", Timezone: "Asia/Ho_Chi_Minh",
+		Announce: true, Deliver: to(za),
+	}, owner)
+	require.NoError(t, err)
+
+	m.fails("zalo", errors.New("zalo: group not found"))
+	w.script.then(exits("Hôm qua: 15 đơn\n", 0))
+	noChatRun := w.run(noChat.ID, 1)
+	assert.Equal(t, routinestore.DeliveryNotDelivered, noChatRun.Delivery)
+
+	items = inboxItems()
+	require.Len(t, items, 3)
+	var noChatItem *inboxstore.Todo
+	for i := range items {
+		if items[i].Source.Ref != nil && items[i].Source.Ref.Ref == noChatRun.ID {
+			noChatItem = &items[i]
+		}
+	}
+	require.NotNil(t, noChatItem)
+	assert.Equal(t, inboxstore.FromRoutine, noChatItem.Source.Kind)
+	assert.Equal(t, noChatRun.ID, noChatItem.Source.ID)
+	assert.Contains(t, noChatItem.Notes, "zalo: group not found")
+
+	// Restart settling an unconfirmed delivery as unknown adds one item, idempotent if Interrupted runs again.
+	accepted, receipt := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(receipt) })
+	t.Cleanup(release)
+
+	sentBefore := len(m.messages())
+	sends := 0
+	m.beforeReceipt = func() {
+		if sends++; sends < 2 {
+			return
+		}
+
+		close(accepted)
+		<-receipt
+	}
+
+	w.script.then(exits("Hôm qua: 16 đơn\n", 0))
+	started, err := w.runner.RunNow(ctx, stats.ID)
+	require.NoError(t, err)
+	select {
+	case <-accepted:
+	case <-time.After(eventual):
+		t.Fatal("the stand-in Zalo did not accept the output")
+	}
+
+	w.runner.Interrupted(ctx)
+	w.runner.Interrupted(ctx)
+	release()
+
+	items = inboxItems()
+	require.Len(t, items, 4, "restart adds one Inbox item for the run, never two")
+	var restartItem *inboxstore.Todo
+	for i := range items {
+		if items[i].Source.Ref != nil && items[i].Source.Ref.Ref == started.ID {
+			restartItem = &items[i]
+		}
+	}
+	require.NotNil(t, restartItem)
+	assert.Contains(t, restartItem.Notes, "the control plane restarted before the delivery outcome was recorded")
+	assert.Len(t, m.messages(), sentBefore+2, "restart never retries the send")
 }
