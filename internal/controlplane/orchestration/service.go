@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/alertingstore"
@@ -74,6 +75,9 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified
+	// not to belong to that Task, so subsequent follower ticks do not re-query the host (issue #2278).
+	summaryRejected sync.Map
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -1103,6 +1107,22 @@ func nullMillis(t *time.Time) sql.NullInt64 {
 	}
 
 	return sql.NullInt64{Int64: t.UnixMilli(), Valid: true}
+}
+
+func nullInt(n *int64) sql.NullInt64 {
+	if n == nil {
+		return sql.NullInt64{}
+	}
+
+	return sql.NullInt64{Int64: *n, Valid: true}
+}
+
+func optionalInt(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+
+	return &v.Int64
 }
 
 func millis(ms int64) time.Time { return storeutil.Millis(ms) }
