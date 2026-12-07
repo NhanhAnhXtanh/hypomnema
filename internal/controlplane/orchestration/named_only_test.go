@@ -1,10 +1,13 @@
 package orchestration
 
 import (
+	"path"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // The scenarios of a Node that takes only work that names it (issue #2297, part 1 of #2266): the owner's computer
@@ -232,4 +235,131 @@ func TestAHandOffDownTheChainKeepsToItsNodes(t *testing.T) {
 			assert.Equal(t, home.ID, second.NodeID)
 		})
 	}
+}
+
+// A named Task whose worker failed on its Node goes down its chain there; while the Node is offline it says so, not
+// that its accounts cool.
+func TestAHandOffOfANamedTaskWaitsForItsOfflineNode(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	server := w.node
+	laptop := w.addNode("laptop", 12, "claude", "codex", "omp")
+	task := w.tasks(NewTask{Ref: "chain", Spec: "work", Node: laptop.Name})[0]
+	first := failWorkerError(t, w)
+	require.Equal(t, laptop.ID, first.NodeID)
+
+	w.advance(NodeOfflineAfter)
+	w.alive(server)
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, ReasonNamedNodeOffline+"laptop", w.task(task.ID).WaitingReason)
+}
+
+// A Node made named-only while an untargeted Task's worker runs there takes no new Conversation of that Task: its
+// hand-off down the chain starts on the server.
+func TestAHandOffOfAnUntargetedTaskLeavesANodeMadeNamedOnly(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	server := w.node
+	laptop := w.addNode("laptop", 12, "claude", "codex", "omp")
+	measureRoles := func() {
+		for _, n := range []struct {
+			id   string
+			cpu  float64
+			used int64
+		}{{server.ID, 80, 8 * gib}, {laptop.ID, 5, 2 * gib}} {
+			require.NoError(t, w.s.NodeHello(t.Context(), n.id, Hello{
+				WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
+				Runtimes: []RuntimeInfo{{Runtime: "claude", Path: "/bin/claude", Version: "1.0.0"},
+					{Runtime: "codex", Path: "/bin/codex", Version: "1.0.0"},
+					{Runtime: "omp", Path: "/bin/omp", Version: "1.0.0"}},
+			}))
+			require.NoError(t, w.s.NodeStats(t.Context(), n.id, SystemStats{CPUPercent: n.cpu, MemoryUsedBytes: n.used}))
+		}
+	}
+	measureRoles()
+	w.tasks(NewTask{Ref: "chain", Spec: "work"})
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	require.Equal(t, laptop.ID, first.NodeID)
+
+	w.namedOnly(laptop, true)
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureWorkerError,
+		Result: Result{Summary: "stopped without finish"}}))
+	measureRoles()
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	assert.NotEqual(t, first.Model, second.Model)
+	assert.Equal(t, server.ID, second.NodeID)
+}
+
+// A Conversation whose session could not be resumed is replaced by a new one (issue #688); on a Node made named-only
+// meanwhile, the new one of an untargeted Task starts elsewhere.
+func TestAFailedResumeOfAnUntargetedTaskLeavesANodeMadeNamedOnly(t *testing.T) {
+	t.Parallel()
+
+	w := newSchedWorld(t)
+	server := w.node
+	laptop := w.addNode("laptop", 4, "claude")
+	w.measureBoth(server, laptop)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	require.Equal(t, laptop.ID, first.NodeID)
+	require.NoError(t, w.finish(w.begin(first.ID), success("done")))
+
+	_, err := w.s.FollowUpTask(t.Context(), task.ID, AddressCoordinator, "one more thing")
+	require.NoError(t, err)
+	w.measureBoth(server, laptop)
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	require.Equal(t, first.ConversationID, second.ConversationID)
+
+	w.namedOnly(laptop, true)
+	require.NoError(t, w.finish(w.begin(second.ID), Outcome{Class: FailureWorkerError, ResumeFailed: true,
+		Result: Result{Summary: "session not found", Exit: Exit{Kind: "exit"}}}))
+	w.measureBoth(server, laptop)
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	third := w.dispatchOf(created[0])
+	assert.NotEqual(t, first.ConversationID, third.ConversationID)
+	assert.Equal(t, server.ID, third.NodeID)
+}
+
+// A Dispatch asked for directly keeps to the rule too: a new Conversation of an untargeted Task is refused on a
+// named-only Node.
+func TestADirectDispatchOfAnUntargetedTaskIsRefusedOnANamedOnlyNode(t *testing.T) {
+	t.Parallel()
+
+	w, _, laptop := namedOnlyWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	_, err := w.s.CreateDispatch(t.Context(), task.ID, DispatchSpec{NodeID: laptop.ID,
+		Worktree: path.Join("/srv/wt", task.RunID, task.ID), Runtime: "claude", AccountRef: profilestore.GatewayAccountRef})
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
+// A Task naming an offline Node says it waits for that Node, also when every Antigravity account is busy with other
+// work (issue #2067's wait does not hide it).
+func TestANamedNodeOfflineIsNotHiddenByBusyAgyAccounts(t *testing.T) {
+	t.Parallel()
+
+	w, _, nodes := newAgyChainWorld(t, 1, "server_agy", "laptop_agy")
+	w.advance(NodeOfflineAfter)
+	w.aliveAll(nodes[0])
+	made := make([]NewTask, agyWorkersPerAccount)
+	for i := range made {
+		made[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+	}
+	w.tasks(made...)
+	named := w.tasks(NewTask{Ref: "named", Kind: "narrow", Spec: "work", Node: "laptop_agy"})[0]
+
+	require.Len(t, w.schedule().Created, agyWorkersPerAccount)
+	w.aliveAll(nodes[0])
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, ReasonNamedNodeOffline+"laptop_agy", w.task(named.ID).WaitingReason)
 }
