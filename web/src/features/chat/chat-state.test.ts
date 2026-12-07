@@ -424,4 +424,23 @@ describe("a Bot's question row", () => {
 
     expect(view.messages.map((m) => m.seq)).toEqual([60, 61])
   })
+
+  test("sent again while older history loads keeps its new state when the page arrives", () => {
+    const old = (state: "pending" | "answered"): ChatMessage => ({ ...asked(state), seq: 40 })
+    const other = (n: number): ChatMessage => ({
+      seq: n,
+      chat_id: "cht_1",
+      role: "owner",
+      text: `m${n}`,
+      created_at: "2026-12-06T11:00:00Z",
+    })
+    const view = run(
+      { type: "history", messages: [other(60), other(61)], earlier: true },
+      { type: "message", message: old("answered") },
+      { type: "history", messages: [other(39), old("pending")], earlier: false },
+    )
+    const rows = chatItems(view).filter((i) => i.kind === "bot-ask")
+
+    expect(rows[0]?.kind === "bot-ask" && rows[0].ask.state).toBe("answered")
+  })
 })
