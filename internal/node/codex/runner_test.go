@@ -77,6 +77,20 @@ func fakeCodex(mode string) int {
 		})
 
 		return 1
+	case "rate_limited_429":
+		emit(out, map[string]any{"type": "error", "message": retryLimit429Message})
+		emit(out, map[string]any{
+			"type": "turn.failed", "error": map[string]any{"message": retryLimit429Message},
+		})
+
+		return 1
+	case "bad_gateway":
+		emit(out, map[string]any{"type": "error", "message": badGateway502Message})
+		emit(out, map[string]any{
+			"type": "turn.failed", "error": map[string]any{"message": badGateway502Message},
+		})
+
+		return 1
 	case "overflow":
 		emit(out, map[string]any{"type": "error", "message": overflowMessage})
 		emit(out, map[string]any{"type": "turn.failed", "error": map[string]any{"message": overflowMessage}})
@@ -100,6 +114,14 @@ func fakeCodex(mode string) int {
 // limitMessage is how the Codex CLI ends a turn on the gateway's usage limit
 // (issue #756): seen of codex-cli 0.169.0 against the gateway's answer.
 const limitMessage = "You’ve hit your usage limit. Try again at Nov 20th, 2099 1:12 PM."
+
+// retryLimit429Message is how codex-cli 0.174.0 ends a turn immediately on a plain HTTP 429
+// with Retry-After when stream_max_retries=0 (issue #2318).
+const retryLimit429Message = "exceeded retry limit, last status: 429 Too Many Requests"
+
+// badGateway502Message is how codex-cli 0.174.0 ends a turn after HTTP 502 exhausts
+// request_max_retries (issue #2318).
+const badGateway502Message = "unexpected status 502 Bad Gateway: <html>502 Bad Gateway</html>"
 
 // overflowMessage is how the Codex CLI ends a turn whose thread outgrew the
 // model's context window (codex-rs/protocol/src/error.rs:146-149), as the
@@ -296,6 +318,9 @@ func TestACodexWorkerRunsThroughTheGateway(t *testing.T) {
 		`model_providers.hypomnema.base_url="https://hypomnema.example/v1"`,
 		`model_providers.hypomnema.env_key="HYPOMNEMA_MODEL_KEY"`,
 		`model_providers.hypomnema.wire_api="responses"`,
+		`model_providers.hypomnema.supports_websockets=false`,
+		`model_providers.hypomnema.request_max_retries=6`,
+		`model_providers.hypomnema.stream_max_retries=0`,
 		`model_providers.hypomnema.supports_standalone_web_search=true`,
 		`model="gpt-sol"`,
 		`model_reasoning_effort="xhigh"`,
@@ -342,7 +367,8 @@ func TestHowACodexTurnEnds(t *testing.T) {
 	t.Parallel()
 
 	for mode, want := range map[string]string{
-		"refused": "start_failed", "limited": "rate_limited", "nofinish": "worker_error",
+		"refused": "start_failed", "limited": "rate_limited", "rate_limited_429": "rate_limited",
+		"bad_gateway": "worker_error", "nofinish": "worker_error",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
