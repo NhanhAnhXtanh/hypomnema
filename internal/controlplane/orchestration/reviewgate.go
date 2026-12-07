@@ -51,6 +51,12 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 		return nil
 	}
 
+	// A repository whose review status is off gets no review of a head no worker made either: its status and
+	// comments are posted together (postReviewStatus), and neither goes there (issue #2265).
+	if enabled, err := reviewStatusEnabled(ctx, s.read(), githost.GitHub, r.Repo); err != nil || !enabled {
+		return err
+	}
+
 	outside, err := s.outsideReviewOf(ctx, r, pr, head, h)
 	if err != nil {
 		return err
@@ -62,6 +68,11 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 
 	queue := func(outside *outsideReview) error {
 		return s.write(ctx, func(q *store.Queries, now int64) error {
+			enabled, err := reviewStatusEnabled(ctx, q, githost.GitHub, r.Repo)
+			if err != nil || !enabled {
+				return err
+			}
+
 			taskID, quick, err := reviewTaskOfGitHubHead(ctx, q, h.workRepo(r), h.Branch, head)
 			if err != nil {
 				return err
@@ -164,6 +175,15 @@ func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch,
 // queueFollowedGitHubHead covers worker PRs whose webhook was missed or arrived before publish_branch finished.
 func (s *Service) queueFollowedGitHubHead(ctx context.Context, f FollowedRequest, st githost.RequestState) error {
 	if f.Kind != githost.GitHub || st.Status != githost.RequestOpen || !fullSHA.MatchString(f.Head) {
+		return nil
+	}
+
+	enabled, err := reviewStatusEnabled(ctx, s.read(), f.Kind, f.Repo)
+	if err != nil {
+		return err
+	}
+
+	if !enabled {
 		return nil
 	}
 

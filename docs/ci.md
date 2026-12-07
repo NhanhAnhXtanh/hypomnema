@@ -66,32 +66,37 @@ held at the round limit, leaves the status pending and the control plane wakes t
 Hypomnema's CI reader evaluates `Required` and the other CI checks without counting this status. A
 review is not merge authority: merging follows the rules above.
 
-The GitHub App observes PRs when they open, reopen or receive a push. A worker head waits for its
-review as before. A head with no worker association (an outside contributor's from a fork, or a branch
-the owner or his session pushed by hand) gets a reviewer Task of the reviewer role's chain in a Run of
-its own, on open and on each push; a push cancels the review of the older head, and a late delivery of
-an older head, checked against the pull request's head on GitHub, changes nothing. A fork's branch is
-never taken for a worker's, even under a worker's branch name. That Run has no chat,
-so no coordinator is woken and no fix Task follows: the author fixes from the comments. A pull request
-from a fork is reviewed read-only: its reviewer reads the diff, given in its spec, and the base branch,
-and runs none of it (Claude Code without its shell and edit tools, Codex in its read-only sandbox; no
-other runtime takes it), its token reads only, and it reads no vault secret and no Connection's token. Running the code is left to GitHub CI. Docs-only
-work can use a quick Task, the same exemption as other quick work. A quick Task must report publishing
-that exact head through `publish_branch` to qualify. The follower also picks up open worker heads while
-their Runs are active and keeps looking up quick heads after their Runs finish. GitLab uses the existing
-`review` commit status and quick-head lookup.
+The GitHub App observes PRs when they open, reopen or receive a push. A worker head waits for its review
+as before. A head with no worker association (an outside contributor's from a fork, or a branch the
+owner or his session pushed by hand) gets a reviewer Task of the reviewer role's chain in a Run of its
+own, on open and on each push; a push cancels the review of the older head, and a late delivery of an
+older head, checked against the pull request's head on GitHub, changes nothing. A fork's branch is never
+taken for a worker's, even under a worker's branch name. That Run has no chat, so no coordinator is
+woken and no fix Task follows: the author fixes from the comments. A pull request from a fork is
+reviewed read-only: its reviewer reads the diff, given in its spec, and the base branch, and runs none
+of it (Claude Code without its shell and edit tools, Codex in its read-only sandbox; no other runtime
+takes it), its token reads only, and it reads no vault secret and no Connection's token. Running the
+code is left to GitHub CI. Docs-only work can use a quick Task, the same exemption as other quick work.
+A quick Task must report publishing that exact head through `publish_branch` to qualify. The follower
+also picks up open worker heads while their Runs are active and keeps looking up quick heads after their
+Runs finish.
 
-Each verdict also goes on the GitHub pull request, posted by the control plane with the App's token
-from the reviewer Task's result, for every reviewed pull request: one summary comment, found by its
-`<!-- hypomnema-review -->` marker and edited in place on each new review, and one review holding a
-line comment for each finding that names a `path:line` on the diff; a finding elsewhere stays in the
-summary only. A reviewer's own token never
-writes: on a repository the App covers it is the App's, read-only.
+Posting the review commit status is configurable per repository (`hypomnema repos set <name>
+--review-status on|off`, API `review_status`, and the web Repositories form; issue #2265). It defaults
+to on for GitHub (`hypomnema/review`) and off for GitLab (where commit statuses appear as an external
+pipeline stage; when enabled on GitLab it posts `review`). When off, reviews of worker heads still run
+and record their verdicts for the Run and coordinator Bot, while no pending, success, or failed status
+is posted; a head no worker made is not reviewed and gets no comment.
 
-The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic
-token with `repo` scope. The GitHub App reads PRs, receives webhook deliveries and posts the review
-comments. The follower retries
-failed requests on its next pass for up to a day.
+Each verdict also goes on the GitHub pull request, posted by the control plane with the App's token from
+the reviewer Task's result, for every reviewed pull request: one summary comment, found by its `<!--
+hypomnema-review -->` marker and edited in place on each new review, and one review holding a line
+comment for each finding that names a `path:line` on the diff; a finding elsewhere stays in the summary
+only. A reviewer's own token never writes: on a repository the App covers it is the App's, read-only.
+
+The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic token
+with `repo` scope. The GitHub App reads PRs, receives webhook deliveries and posts the review comments.
+The follower retries failed requests on its next pass for up to a day.
 
 ### Enable the required status
 
