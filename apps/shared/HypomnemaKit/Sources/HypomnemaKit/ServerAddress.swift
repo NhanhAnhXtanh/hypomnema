@@ -36,7 +36,7 @@ public enum ServerAddress {
         guard scheme == "http" || scheme == "https" else { throw Problem.scheme }
         guard let host = components.host?.lowercased(), !host.isEmpty else { throw Problem.invalid }
         guard components.user == nil, components.password == nil, components.query == nil,
-              components.fragment == nil
+            components.fragment == nil
         else { throw Problem.extras }
         guard components.path.isEmpty || components.path == "/" else { throw Problem.path }
         if scheme == "http", !isPrivateHost(host) { throw Problem.publicPlaintext }
@@ -74,7 +74,7 @@ public enum ServerAddress {
 
     private static func originKey(_ url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(), !host.isEmpty
+            let host = url.host?.lowercased(), !host.isEmpty
         else { return nil }
         let port = url.port ?? (scheme == "https" ? 443 : 80)
         return "\(scheme)://\(host):\(port)"
@@ -86,7 +86,7 @@ public enum ServerAddress {
         var octets: [Int] = []
         for part in parts {
             guard !part.isEmpty, part.count <= 3, part.allSatisfy(\.isASCII), let value = Int(part),
-                  (0...255).contains(value)
+                (0...255).contains(value)
             else { return nil }
             octets.append(value)
         }

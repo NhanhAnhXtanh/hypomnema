@@ -1,11 +1,12 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import HTTPTypes
 import HypomnemaAPI
 import OpenAPIRuntime
 import OpenAPIURLSession
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 /// Signs in to the control plane through the Client API, as the web client does (`POST /session`,
 /// `api/openapi.yaml`), and checks a kept session with `GET /me`.
@@ -18,7 +19,7 @@ public struct SessionClient: Sendable {
 
         public var description: String {
             switch self {
-            case let .rejected(message): message
+            case .rejected(let message): message
             case .noSession: "The server signed in but sent no session cookie."
             }
         }
@@ -38,12 +39,12 @@ public struct SessionClient: Sendable {
         let output = try await client(cookie: nil).createSession(
             body: .json(.init(username: username, password: password)))
         switch output {
-        case let .noContent(response):
+        case .noContent(let response):
             guard let header = response.headers.setCookie,
-                  let session = StoredSession(setCookie: header, origin: origin)
+                let session = StoredSession(setCookie: header, origin: origin)
             else { throw Failure.noSession }
             return session
-        case let .default(statusCode, response):
+        case .default(let statusCode, let response):
             throw Failure.rejected(Self.message(response, statusCode: statusCode))
         }
     }
@@ -54,7 +55,7 @@ public struct SessionClient: Sendable {
         do {
             switch try await client(cookie: session.cookieHeader).getMe() {
             case .ok: return true
-            case let .default(statusCode, _): return statusCode != 401 && statusCode != 403
+            case .default(let statusCode, _): return statusCode != 401 && statusCode != 403
             }
         } catch {
             return true
@@ -75,7 +76,7 @@ public struct SessionClient: Sendable {
     }
 
     private static func message(_ response: Components.Responses._Error, statusCode: Int) -> String {
-        if case let .json(error) = response.body, !error.message.isEmpty { return error.message }
+        if case .json(let error) = response.body, !error.message.isEmpty { return error.message }
         return "The server answered \(statusCode)."
     }
 
@@ -112,8 +113,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
         task _: URLSessionTask,
         willPerformHTTPRedirection _: HTTPURLResponse,
         newRequest _: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void)
-    {
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
         completionHandler(nil)
     }
 }

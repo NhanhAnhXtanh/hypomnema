@@ -1,6 +1,7 @@
 import Foundation
+
 #if canImport(FoundationNetworking)
-import FoundationNetworking
+    import FoundationNetworking
 #endif
 
 /// The web session `POST /session` answered with: the cookie the server set, kept as the server set it, for the one
@@ -49,7 +50,7 @@ public struct StoredSession: Codable, Equatable, Sendable {
             HTTPCookiePropertyKey("HttpOnly"): "TRUE",
         ]
         #if canImport(Darwin)
-        properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
+            properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
         #endif
         if secure { properties[.secure] = "TRUE" }
         if let expires { properties[.expires] = expires }

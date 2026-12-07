@@ -80,7 +80,8 @@ public struct NavigationPolicy: Sendable {
 
     /// Whether the address starts a flow that ends back on the server, carrying its session cookie.
     static func returns(_ url: URL, to server: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        guard url.scheme?.lowercased() == "https",
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return false }
         if url.host?.lowercased() == "github.com" {
             let segments = components.path.split(separator: "/").map(String.init)
@@ -93,7 +94,7 @@ public struct NavigationPolicy: Sendable {
         }
         return (components.queryItems ?? []).contains { item in
             guard item.name == "redirect_uri", let value = item.value, let redirect = URL(string: value),
-                  ServerAddress.sameOrigin(redirect, server)
+                ServerAddress.sameOrigin(redirect, server)
             else { return false }
             let path = URLComponents(url: redirect, resolvingAgainstBaseURL: false)?.path ?? ""
             return path == mcpCallbackPath || path.hasPrefix(mcpCallbackPath + "/")

@@ -7,8 +7,8 @@ import SwiftUI
 final class ConnectionWindowController: NSWindowController {
     init(
         server: URL?, signedIn: Bool, signIn: @escaping @MainActor (StoredSession) -> Void,
-        signOut: @escaping @MainActor () -> Void)
-    {
+        signOut: @escaping @MainActor () -> Void
+    ) {
         let view = ConnectionView(
             address: server.map(Self.display) ?? "", signedInTo: signedIn ? server.map(Self.display) : nil,
             signIn: signIn, signOut: signOut)

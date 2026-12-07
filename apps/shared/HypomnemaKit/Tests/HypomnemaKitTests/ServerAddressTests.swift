@@ -1,14 +1,18 @@
-@testable import HypomnemaKit
 import XCTest
+
+@testable import HypomnemaKit
 
 final class ServerAddressTests: XCTestCase {
     func testKeepsOnlyTheOrigin() throws {
-        XCTAssertEqual(try ServerAddress.origin("https://Hypomnema.example.com/").absoluteString,
-                       "https://hypomnema.example.com/")
-        XCTAssertEqual(try ServerAddress.origin(" hypomnema.example.com:8443 ").absoluteString,
-                       "https://hypomnema.example.com:8443/")
-        XCTAssertEqual(try ServerAddress.origin("https://hypomnema.example.com:443").absoluteString,
-                       "https://hypomnema.example.com/")
+        XCTAssertEqual(
+            try ServerAddress.origin("https://Hypomnema.example.com/").absoluteString,
+            "https://hypomnema.example.com/")
+        XCTAssertEqual(
+            try ServerAddress.origin(" hypomnema.example.com:8443 ").absoluteString,
+            "https://hypomnema.example.com:8443/")
+        XCTAssertEqual(
+            try ServerAddress.origin("https://hypomnema.example.com:443").absoluteString,
+            "https://hypomnema.example.com/")
         XCTAssertEqual(try ServerAddress.origin("http://127.0.0.1:8080").absoluteString, "http://127.0.0.1:8080/")
     }
 
@@ -27,8 +31,10 @@ final class ServerAddressTests: XCTestCase {
     }
 
     func testPlainHTTPOnlyForPrivateHosts() {
-        for host in ["127.0.0.1", "localhost", "10.0.0.7", "172.16.0.8", "192.168.0.9", "100.64.0.10",
-                     "studio.local", "zm.example.ts.net", "[::1]", "[fd00::1]"] {
+        for host in [
+            "127.0.0.1", "localhost", "10.0.0.7", "172.16.0.8", "192.168.0.9", "100.64.0.10",
+            "studio.local", "zm.example.ts.net", "[::1]", "[fd00::1]",
+        ] {
             XCTAssertNoThrow(try ServerAddress.origin("http://\(host):8080"), host)
         }
         for host in ["1.2.3.4", "100.128.0.1", "172.32.0.1", "hypomnema.example.com", "[2001:db8::1]"] {

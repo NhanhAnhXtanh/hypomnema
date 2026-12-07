@@ -10,10 +10,14 @@ enum MainMenu {
         app.addItem(
             withTitle: "About Hypomnema",
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        app.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)),
-                    keyEquivalent: "").target = target
-        app.addItem(withTitle: "Connection…", action: #selector(AppDelegate.openConnection(_:)),
-                    keyEquivalent: ",").target = target
+        app.addItem(
+            withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)),
+            keyEquivalent: ""
+        ).target = target
+        app.addItem(
+            withTitle: "Connection…", action: #selector(AppDelegate.openConnection(_:)),
+            keyEquivalent: ","
+        ).target = target
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Hypomnema", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Hypomnema", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

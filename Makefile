@@ -22,7 +22,7 @@ BINARIES := hypomnema hypomnema-node
 .PHONY: help verify verify-static fmt-check tidy-check lint deps-check cross-build-check sqlc-generate sqlc-check migration-check \
 	migration-create migration-fix goose-version-check \
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
-	web-api-check swift-api-generate swift-api-check web-build web-e2e release-node release-controlplane web-doctor \
+	web-api-check swift-api-generate swift-api-check swift-format swift-lint web-build web-e2e release-node release-controlplane web-doctor \
 	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate
 
 help: ## List the targets
@@ -205,6 +205,17 @@ swift-api-check: swift-api-generate ## Fail when the Swift apps' generated API c
 	@git diff --exit-code -- $(SWIFT_API_GEN)
 	@test -z "$$(git status --porcelain -- $(SWIFT_API_GEN))" || \
 		{ echo 'the Swift API client has generated files that are not committed'; exit 1; }
+
+# Every hand-written Swift file; the generated client is left as its generator writes it. swift-format comes with the
+# Swift toolchain and reads apps/.swift-format.
+SWIFT_SOURCES := apps/macos apps/shared/HypomnemaKit/Package.swift apps/shared/HypomnemaKit/Sources/HypomnemaKit \
+	apps/shared/HypomnemaKit/Tests apps/shared/tools
+
+swift-format: ## Format the Swift apps' code in place
+	swift format format --in-place --recursive $(SWIFT_SOURCES)
+
+swift-lint: ## Fail when the Swift apps' code is not formatted or breaks swift-format's lint rules
+	swift format lint --strict --recursive $(SWIFT_SOURCES)
 
 web-build: ## Build the web client into web/dist
 	$(WEB) build

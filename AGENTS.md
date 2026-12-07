@@ -25,6 +25,7 @@ Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-1
 | Coordinator (`pi`), Channels, linked messaging, Inbox, Routines, media | [messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web client, OpenAPI codegen, shadcn/lint rules, Orca plugin | [web-client.md](docs/internals/web-client.md) |
 | CI gates, Race shards & checks | [ci.md](docs/ci.md) |
+| Mac app and the shared Swift package (`apps/macos`, `apps/shared`) | [apps/macos/AGENTS.md](apps/macos/AGENTS.md), [apps/shared/AGENTS.md](apps/shared/AGENTS.md) |
 
 ## Talking to the owner
 

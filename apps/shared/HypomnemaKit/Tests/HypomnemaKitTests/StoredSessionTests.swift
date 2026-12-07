@@ -1,7 +1,9 @@
-@testable import HypomnemaKit
 import XCTest
+
+@testable import HypomnemaKit
+
 #if canImport(FoundationNetworking)
-import FoundationNetworking
+    import FoundationNetworking
 #endif
 
 final class StoredSessionTests: XCTestCase {
@@ -9,7 +11,8 @@ final class StoredSessionTests: XCTestCase {
 
     func testReadsTheServersSessionCookie() throws {
         // The header internal/controlplane/clientapi/session.go's cookieFor writes over HTTPS.
-        let header = "__Host-hypomnema_session=c2VjcmV0; Path=/; Expires=Wed, 06 Jan 2027 10:00:00 GMT; "
+        let header =
+            "__Host-hypomnema_session=c2VjcmV0; Path=/; Expires=Wed, 06 Jan 2027 10:00:00 GMT; "
             + "HttpOnly; Secure; SameSite=Lax"
         let session = try XCTUnwrap(StoredSession(setCookie: header, origin: origin))
         XCTAssertEqual(session.name, "__Host-hypomnema_session")

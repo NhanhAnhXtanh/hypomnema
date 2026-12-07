@@ -1,8 +1,9 @@
 import Foundation
 import HTTPTypes
-@testable import HypomnemaKit
 import OpenAPIRuntime
 import XCTest
+
+@testable import HypomnemaKit
 
 /// A stand-in for the network: the real generated client and middleware run, and the server's answer is given.
 private final class FakeTransport: ClientTransport, @unchecked Sendable {
@@ -27,9 +28,11 @@ final class SessionClientTests: XCTestCase {
     let origin = URL(string: "https://zm.example.com/")!
 
     func testSignInPostsTheCredentialsAndKeepsTheCookie() async throws {
-        let transport = FakeTransport(.noContent, headers: [
-            .setCookie: "__Host-hypomnema_session=abc; Path=/; HttpOnly; Secure; SameSite=Lax",
-        ])
+        let transport = FakeTransport(
+            .noContent,
+            headers: [
+                .setCookie: "__Host-hypomnema_session=abc; Path=/; HttpOnly; Secure; SameSite=Lax"
+            ])
         let session = try await SessionClient(origin: origin, transport: transport)
             .signIn(username: "owner", password: "pw")
         XCTAssertEqual(session.value, "abc")

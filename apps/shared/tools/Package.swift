@@ -7,8 +7,8 @@ import PackageDescription
 let package = Package(
     name: "tools",
     dependencies: [
-        .package(url: "https://github.com/apple/swift-openapi-generator", exact: "1.14.4"),
+        .package(url: "https://github.com/apple/swift-openapi-generator", exact: "1.14.4")
     ],
     targets: [
-        .target(name: "tools", path: "Sources"),
+        .target(name: "tools", path: "Sources")
     ])

@@ -48,9 +48,9 @@ final class HypomnemaUITests: XCTestCase {
         let item = statusItem(of: app)
         XCTAssertTrue(item.waitForExistence(timeout: 10), "no menu bar item")
         item.click()
-        let open = app.menuItems["Open Hypomnema"]
+        let open = app.menuItems["status-open"]
         XCTAssertTrue(open.waitForExistence(timeout: 10), "the menu bar item's menu did not open")
-        XCTAssertTrue(app.menuItems["Quit Hypomnema"].exists)
+        XCTAssertTrue(app.menuItems["status-quit"].exists)
         screenshot("3-menu-bar-item", of: nil)
         open.click()
         XCTAssertTrue(main.waitForExistence(timeout: 10), "Open did not bring the window back")
@@ -59,15 +59,16 @@ final class HypomnemaUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.windows["main-window"].waitForExistence(timeout: 20), "not signed in after a reopen")
-        XCTAssertTrue(app.windows["main-window"].webViews.staticTexts["Signed in as \(username)"]
-            .waitForExistence(timeout: 20))
+        XCTAssertTrue(
+            app.windows["main-window"].webViews.staticTexts["Signed in as \(username)"]
+                .waitForExistence(timeout: 20))
         XCTAssertFalse(app.windows["connection-window"].exists)
         screenshot("4-reopened-signed-in", of: app.windows["main-window"])
 
         // Quit from the menu bar item ends the app.
         statusItem(of: app).click()
-        XCTAssertTrue(app.menuItems["Quit Hypomnema"].waitForExistence(timeout: 10))
-        app.menuItems["Quit Hypomnema"].click()
+        XCTAssertTrue(app.menuItems["status-quit"].waitForExistence(timeout: 10))
+        app.menuItems["status-quit"].click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "Quit did not end the app")
     }
 
@@ -76,22 +77,13 @@ final class HypomnemaUITests: XCTestCase {
         return byID.exists ? byID : app.statusItems.firstMatch
     }
 
-    /// Keeps a screenshot in the test's results, and, when the job names a directory, as a PNG there too.
+    /// Keeps a screenshot in the test's results; the job exports it with `xcresulttool export attachments`, since the
+    /// sandboxed test runner may not write outside its container.
     private func screenshot(_ name: String, of element: XCUIElement?) {
         let shot = element?.screenshot() ?? XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        if let directory = ProcessInfo.processInfo.environment["HYPOMNEMA_SCREENSHOTS"] {
-            let url = URL(fileURLWithPath: directory).appendingPathComponent(name + ".png")
-            do {
-                try FileManager.default.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try shot.pngRepresentation.write(to: url)
-            } catch {
-                print("could not write \(url.path): \(error)")
-            }
-        }
     }
 }

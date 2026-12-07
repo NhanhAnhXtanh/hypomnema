@@ -151,11 +151,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         update.target = self
         update.isHidden = true
         menu.addItem(update)
-        menu.addItem(withTitle: "Open Hypomnema", action: #selector(openApp(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Connection…", action: #selector(openConnection(_:)), keyEquivalent: "").target = self
+        // Identifiers tell these apart from the main menu's own Quit in UI tests.
+        let open = menu.addItem(withTitle: "Open Hypomnema", action: #selector(openApp(_:)), keyEquivalent: "")
+        open.target = self
+        open.identifier = NSUserInterfaceItemIdentifier("status-open")
+        let connection = menu.addItem(
+            withTitle: "Connection…", action: #selector(openConnection(_:)), keyEquivalent: "")
+        connection.target = self
+        connection.identifier = NSUserInterfaceItemIdentifier("status-connection")
         menu.addItem(.separator())
-        menu.addItem(
-            withTitle: "Quit Hypomnema", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = menu.addItem(
+            withTitle: "Quit Hypomnema", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        quit.identifier = NSUserInterfaceItemIdentifier("status-quit")
         item.menu = menu
         statusItem = item
         updateItem = update

@@ -46,7 +46,8 @@ public enum ReleaseCheck {
     /// Numeric dotted-version comparison, "1.10.0" > "1.9.0"; missing or non-numeric parts count as 0 (look
     /// `UpdateChecker.swift`, `isVersion(_:newerThan:)`).
     public static func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
-        let a = components(lhs), b = components(rhs)
+        let a = components(lhs)
+        let b = components(rhs)
         for index in 0..<max(a.count, b.count) {
             let x = index < a.count ? a[index] : 0
             let y = index < b.count ? b[index] : 0

@@ -489,6 +489,8 @@ jobs:
           restore-keys: macos-swift-${{ runner.os }}-
       - name: Generated client
         run: make swift-api-check
+      - name: Format and lint
+        run: make swift-lint
       - name: Unit tests
         run: swift test --package-path apps/shared/HypomnemaKit
       # XcodeGen at a pinned version and checksum, as OpenClaw's scripts/install-xcodegen.sh installs it.
@@ -506,22 +508,28 @@ jobs:
           TEST_RUNNER_HYPOMNEMA_SERVER: http://127.0.0.1:8765
           TEST_RUNNER_HYPOMNEMA_USERNAME: owner
           TEST_RUNNER_HYPOMNEMA_PASSWORD: stub-password
-          TEST_RUNNER_HYPOMNEMA_SCREENSHOTS: ${{ runner.temp }}/macos-screenshots
         run: |
           python3 apps/macos/UITests/stub-server.py 8765 owner stub-password 2> "$RUNNER_TEMP/stub-server.log" &
           stub=$!
           trap 'kill "$stub"' EXIT
           xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
             -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult"
+      # The sandboxed UI test runner may not write to the runner's temp directory, so the screenshots are the test's
+      # attachments, exported from its result bundle and named as the test named them.
       - name: Export the screenshots
         if: always()
         run: |
-          out="$RUNNER_TEMP/macos-screenshots/xcresult"
-          mkdir -p "$out"
-          if [ -d "$RUNNER_TEMP/ui-tests.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" --output-path "$out" || true
-          fi
-          ls -la "$RUNNER_TEMP/macos-screenshots" "$out"
+          out="$RUNNER_TEMP/macos-screenshots"
+          raw="$RUNNER_TEMP/xcresult-attachments"
+          mkdir -p "$out" "$raw"
+          test -d "$RUNNER_TEMP/ui-tests.xcresult" || exit 0
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" --output-path "$raw"
+          jq -r '.[].attachments[] | select(.suggestedHumanReadableName | test("^[0-9]-.*[.]png$"))
+            | [.exportedFileName, (.suggestedHumanReadableName | sub("_[0-9]+_[0-9A-F-]+[.]png$"; ".png"))] | @tsv' \
+            "$raw/manifest.json" | while IFS=$'\t' read -r file name; do cp "$raw/$file" "$out/$name"; done
+          # Should the manifest's layout change, keep the PNGs under their exported names rather than none.
+          ls "$out"/*.png > /dev/null 2>&1 || cp "$raw"/*.png "$out"/ || true
+          ls -la "$out"
           cat "$RUNNER_TEMP/stub-server.log" || true
       - name: Build the unsigned app
         run: |

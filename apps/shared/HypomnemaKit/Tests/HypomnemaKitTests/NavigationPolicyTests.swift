@@ -1,5 +1,6 @@
-@testable import HypomnemaKit
 import XCTest
+
+@testable import HypomnemaKit
 
 final class NavigationPolicyTests: XCTestCase {
     let server = URL(string: "https://zm.example.com/")!
@@ -40,7 +41,8 @@ final class NavigationPolicyTests: XCTestCase {
             XCTAssertEqual(policy.navigation(to: url(raw)), .allow, raw)
         }
         XCTAssertEqual(
-            policy.navigation(to: url("https://zm.example.com/api/v1/integrations/github/app/installed?installation_id=1")),
+            policy.navigation(
+                to: url("https://zm.example.com/api/v1/integrations/github/app/installed?installation_id=1")),
             .allow)
         // Back on the server, the flow is over.
         XCTAssertEqual(policy.navigation(to: url("https://github.com/sessions/two-factor")), .openExternal)
@@ -60,18 +62,23 @@ final class NavigationPolicyTests: XCTestCase {
     func testAnMCPSignInOpensAnInAppWindowAndOnlyForThisServer() {
         let policy = NavigationPolicy(server: server)
         let callback = "https%3A%2F%2Fzm.example.com%2Fapi%2Fv1%2Fintegrations%2Fmcp%2Foauth%2Fcallback"
-        XCTAssertEqual(policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(callback)")),
-                       .signIn)
-        XCTAssertEqual(policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(callback)%2Fab12")),
-                       .signIn)
+        XCTAssertEqual(
+            policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(callback)")),
+            .signIn)
+        XCTAssertEqual(
+            policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(callback)%2Fab12")),
+            .signIn)
         let elsewhere = "https%3A%2F%2Fevil.example.com%2Fapi%2Fv1%2Fintegrations%2Fmcp%2Foauth%2Fcallback"
-        XCTAssertEqual(policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(elsewhere)")),
-                       .openExternal)
+        XCTAssertEqual(
+            policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(elsewhere)")),
+            .openExternal)
         let otherPath = "https%3A%2F%2Fzm.example.com%2Fsomewhere"
-        XCTAssertEqual(policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(otherPath)")),
-                       .openExternal)
-        XCTAssertEqual(policy.newWindow(for: url("http://auth.example.com/authorize?redirect_uri=\(callback)")),
-                       .openExternal)
+        XCTAssertEqual(
+            policy.newWindow(for: url("https://auth.example.com/authorize?redirect_uri=\(otherPath)")),
+            .openExternal)
+        XCTAssertEqual(
+            policy.newWindow(for: url("http://auth.example.com/authorize?redirect_uri=\(callback)")),
+            .openExternal)
     }
 
     func testNewWindowsOpenInTheBrowser() {
@@ -85,8 +92,9 @@ final class NavigationPolicyTests: XCTestCase {
     func testASignInWindowFollowsTheProvider() {
         var policy = NavigationPolicy.returning(to: server)
         XCTAssertEqual(policy.navigation(to: url("https://auth.example.com/login")), .allow)
-        XCTAssertEqual(policy.navigation(to: url("https://zm.example.com/api/v1/integrations/mcp/oauth/callback")),
-                       .allow)
+        XCTAssertEqual(
+            policy.navigation(to: url("https://zm.example.com/api/v1/integrations/mcp/oauth/callback")),
+            .allow)
         XCTAssertEqual(policy.navigation(to: url("https://docs.example.com/")), .openExternal)
     }
 }

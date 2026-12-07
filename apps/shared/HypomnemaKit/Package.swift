@@ -12,7 +12,7 @@ let package = Package(
         .iOS(.v17),
     ],
     products: [
-        .library(name: "HypomnemaKit", targets: ["HypomnemaKit"]),
+        .library(name: "HypomnemaKit", targets: ["HypomnemaKit"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-openapi-runtime", exact: "1.13.4"),
