@@ -113,6 +113,15 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 		"-c", provider + ".env_key=" + quote(keyVariable),
 		"-c", provider + ".wire_api=" + quote("responses"),
 		"-c", provider + ".supports_websockets=false",
+		// End a 429 on the first refusal so the control plane cools the account and starts the fallback at once, as
+		// LiteLLM's router does (litellm/router_utils/cooldown_handlers.py:384-386, 633, 6d8c2e009), while keeping
+		// enough HTTP-layer retries for brief 5xx/deploy restarts (issue #2318). In codex-cli 0.174.0,
+		// request_max_retries governs HTTP retries with retry_429=false, retry_5xx=true, retry_transport=true and
+		// 200 ms exponential backoff (codex-rs/model-provider-info/src/lib.rs:502-508; codex-client/src/retry.rs:43-52):
+		// 6 retries cover ~12.6 s of 5xx with zero 429 delay; stream_max_retries=0 stops the stream retry loop from
+		// sleeping through Retry-After on 429 (codex-rs/core/src/responses_retry.rs:157-183).
+		"-c", provider + ".request_max_retries=6",
+		"-c", provider + ".stream_max_retries=0",
 		// The gateway answers Codex's standalone search, its web.run tool, at <base URL>/alpha/search (issue #354);
 		// Codex offers the tool only to a provider that says so (codex-rs ext/web-search/src/extension.rs), as
 		// OpenClaw sets it for a provider that serves the endpoint (docs/plugins/codex-harness/runtime-behavior.md).
