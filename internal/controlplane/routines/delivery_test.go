@@ -921,3 +921,150 @@ func TestFailedOrUnknownDeliveryCreatesOneOwnerInboxItem(t *testing.T) {
 	assert.Contains(t, restartItem.Notes, "the control plane restarted before the delivery outcome was recorded")
 	assert.Len(t, m.messages(), sentBefore+2, "restart never retries the send")
 }
+
+// Scenario (issue #1890, Z3): a Routine configured with --on inbox.item_created and --deliver must not be
+// re-triggered by the Inbox notice its own failed or unknown delivery creates, which would re-deliver to
+// already-delivered and failed destinations.
+func TestInboxDeliveryNoticeDoesNotRetriggerRoutine(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	ctx := t.Context()
+	wa, za := "whatsapp:main:"+group, "zalo:main:"+zaloGroup
+
+	r, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "inbox-forward", Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho 'Hôm qua: 12 đơn'\n",
+		Triggers: []routinestore.EventTrigger{{
+			Source: routinestore.EventSourceInbox,
+			Kind:   routinestore.InboxEventItemCreated,
+		}},
+		Announce: true, Deliver: to(wa, za),
+	}, owner)
+	require.NoError(t, err)
+
+	m.fails("zalo", errors.New("zalo: the session is not connected"))
+	w.script.then(exits("Hôm qua: 12 đơn\n", 0))
+	started, err := w.runner.RunNow(ctx, r.ID)
+	require.NoError(t, err)
+
+	var first routinestore.RoutineRun
+	require.Eventually(t, func() bool {
+		runs, err := w.svc.Routines().ListRoutineRuns(ctx, r.ID, 10)
+		if err != nil {
+			return false
+		}
+		for _, run := range runs {
+			if run.ID == started.ID && run.State == routinestore.RunSucceeded {
+				first = run
+				return true
+			}
+		}
+		return false
+	}, eventual, every, "first run never finished")
+	assert.Equal(t, routinestore.DeliveryNotDelivered, first.Delivery)
+
+	var items []inboxstore.Todo
+	require.Eventually(t, func() bool {
+		page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
+		if err != nil {
+			return false
+		}
+		items = page.Items
+		return len(items) == 1
+	}, eventual, every, "failed delivery never created an owner Inbox item")
+	require.Len(t, items, 1)
+
+	runs, err := w.svc.Routines().ListRoutineRuns(ctx, r.ID, 10)
+	require.NoError(t, err)
+	assert.Len(t, runs, 1, "delivery failure Inbox notice must not trigger another run of the Routine")
+	assert.Len(t, m.messages(), 1, "only WhatsApp's single send from the first run; no re-delivery")
+}
+
+type cancelOnTellOwner struct {
+	cancel context.CancelFunc
+	told   chan struct{}
+	once   sync.Once
+}
+
+func (c *cancelOnTellOwner) TellOwner(_ context.Context, _, _, _, _ string) {
+	c.cancel()
+	c.once.Do(func() { close(c.told) })
+}
+
+// Scenario (issue #1890, Z3): if the control plane shuts down (cancels the recovery context) right after
+// settling an unconfirmed delivery as unknown during startup recovery, the owner Inbox notice must not be
+// lost on the next restart.
+func TestRecoveryCancellationKeepsDeliveryInboxNotice(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	ctx := t.Context()
+	za := "zalo:main:" + zaloGroup
+
+	recoveryCtx, cancelRecovery := context.WithCancel(ctx)
+	t.Cleanup(cancelRecovery)
+
+	larkCancel := &cancelOnTellOwner{cancel: cancelRecovery, told: make(chan struct{})}
+
+	proxy, err := serviceproxy.New(serviceproxy.Config{
+		Store: w.svc, Logger: slog.New(slog.DiscardHandler), Hold: 50 * time.Millisecond, RunHold: 50 * time.Millisecond,
+	})
+	require.NoError(t, err)
+
+	w.runner = routines.New(w.svc, w.svc.Routines(), routines.Config{
+		Command: []string{"hypomnema-routine"}, Coordinator: w.pi, Owner: larkCancel, Now: w.clock.Now,
+		Exec:    w.script.exec,
+		Deliver: routines.Messaging{Judge: proxy, Send: m.send, Bots: w.svc},
+	})
+
+	// Routine without a chat so finish notifies via Owner.TellOwner (Lark).
+	r, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "orphan-recovery", Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho 'Hôm qua: 17 đơn'\n", Cron: "0 9 * * *", Timezone: "Asia/Ho_Chi_Minh",
+		Announce: true, Deliver: to(za),
+	}, owner)
+	require.NoError(t, err)
+
+	accepted, receipt := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(receipt) })
+	t.Cleanup(release)
+
+	m.beforeReceipt = func() {
+		close(accepted)
+		<-receipt
+	}
+
+	w.script.then(exits("Hôm qua: 17 đơn\n", 0))
+	started, err := w.runner.RunNow(ctx, r.ID)
+	require.NoError(t, err)
+	select {
+	case <-accepted:
+	case <-time.After(eventual):
+		t.Fatal("the stand-in Zalo did not accept the output")
+	}
+
+	// Recovery settles the run as unknown; Lark cancels recoveryCtx mid-finish (simulating SIGTERM).
+	w.runner.Interrupted(recoveryCtx)
+	release()
+
+	select {
+	case <-larkCancel.told:
+	case <-time.After(eventual):
+		t.Fatal("expected Owner.TellOwner to be called during recovery")
+	}
+
+	// Next restart runs recovery again.
+	w.runner.Interrupted(ctx)
+
+	runs, err := w.svc.Routines().ListRoutineRuns(ctx, r.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, routinestore.RunSucceeded, runs[0].State)
+	assert.Equal(t, routinestore.DeliveryUnknown, runs[0].Delivery)
+
+	page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1, "owner Inbox notice must survive recovery cancellation")
+	assert.Equal(t, &inboxstore.Link{Kind: inboxstore.LinkRun, Ref: started.ID}, page.Items[0].Source.Ref)
+}
