@@ -29,6 +29,8 @@ type fakeGitLab struct {
 
 type fakeMR struct {
 	branch, head, state, pipeline string
+	author                        string
+	createdAt                     time.Time
 }
 
 func (g *fakeGitLab) set(project string, iid int, mr fakeMR) {
@@ -96,10 +98,18 @@ func (g *fakeGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 		}
 
-		return answer(map[string]any{
+		resp := map[string]any{
 			"state": mr.state, "has_conflicts": false, "sha": mr.head, "source_branch": mr.branch,
 			"head_pipeline": map[string]any{"status": mr.pipeline},
-		})
+		}
+		if mr.author != "" {
+			resp["author"] = map[string]any{"username": mr.author}
+		}
+		if !mr.createdAt.IsZero() {
+			resp["created_at"] = mr.createdAt.UTC().Format(time.RFC3339)
+		}
+
+		return answer(resp)
 	}
 
 	found := []map[string]int{}
@@ -127,6 +137,7 @@ type gitLabWorld struct {
 const (
 	elsewhereHost = "git.example"
 	cdpRepo       = "mobility/vmap-cdp"
+	workerLogin   = "worker-bot"
 )
 
 func newGitLabWorld(t *testing.T) *gitLabWorld {
@@ -135,6 +146,10 @@ func newGitLabWorld(t *testing.T) *gitLabWorld {
 	w := &gitLabWorld{reviewWorld: newReviewWorld(t), host: &fakeGitLab{}}
 	_, err := w.s.AddGitHost(t.Context(), elsewhereHost, githost.GitLab)
 	require.NoError(t, err)
+	_, err = w.s.SetConnection(t.Context(), elsewhereHost, DefaultConnection, "", "conn-"+elsewhereHost, nil)
+	require.NoError(t, err)
+	require.NoError(t, w.s.SetConnectionGitIdentity(t.Context(), elsewhereHost, DefaultConnection, "v1",
+		workerLogin, workerLogin+"@example.com"))
 
 	w.run, err = w.s.CreateRun(t.Context(), NewRun{
 		Objective: "Ship the BI design", CreatedBy: "pi", ChatID: w.chat, Repo: "https://" + elsewhereHost + "/" + cdpRepo,
@@ -304,24 +319,84 @@ func TestATasksBranchMergeRequestIsReviewedBesideOneItNamesInAnotherRepository(t
 	assert.Len(t, w.reviews(), 2)
 }
 
+// Scenario (issue #2278, case 1, as zm's stored reports look): a Task opens merge requests in two other repositories
+// of the host during its dispatch under the worker's account and names them only in its finish summary, with no
+// evidence. Even after the branch lookup window has expired with an empty lookup row, each gets its reviewer once
+// green.
+func TestMergeRequestsNamedOnlyInTheSummaryAreReviewed(t *testing.T) {
+	t.Parallel()
+
+	const (
+		infraRepo  = "mobility/infrastructure"
+		deployRepo = "mobility/deployment"
+	)
+
+	w := newGitLabWorld(t)
+	infra, deploy := mrURL(infraRepo, 57), mrURL(deployRepo, 1011)
+
+	task := w.tasks(NewTask{Ref: "vault", Profile: "implementer", Kind: "broad", Spec: "Add the Vault paths."})[0]
+	d, c := w.start(task.ID)
+	w.advance(time.Minute)
+	w.host.set(infraRepo, 57, fakeMR{
+		branch: "feat/vault", head: firstHead, state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+	w.advance(time.Minute)
+	w.host.set(deployRepo, 1011, fakeMR{
+		branch: "feat/cdp-bi", head: secondHead, state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+	w.advance(time.Minute)
+
+	done := success("Both MRs are open and Ready: " + infra + " (Vault paths), and " + deploy + ".")
+	done.Result.Evidence = nil
+	require.NoError(t, w.finish(c, done))
+
+	// Stored report shape on zm: an empty lookup row already exists from before the fix and is past lookUpWindow.
+	require.NoError(t, w.s.write(t.Context(), func(q *store.Queries, now int64) error {
+		return notePullRequestLookup(t.Context(), q, now, d.ID, "")
+	}))
+	w.advance(2 * lookUpWindow)
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(infra, firstHead))
+	assert.Equal(t, 1, w.reviewsOf(deploy, secondHead))
+	assert.Len(t, w.reviews(), 2)
+}
+
 // Scenario (review of PR #2290): a Task opens a merge request on its own branch, the default, and reports a commit
-// as its evidence; its summary names its own and cites a green merge request of another team's repository, for reference. Its
-// own, found on its branch, gets a reviewer; the cited one none: the summary is not read (issue #1168), and finish
-// refuses one naming a merge request its evidence does not.
+// as its evidence; its summary names its own and cites merge requests it did not open (another team's opened during
+// the dispatch, and an older one opened by the same account before the Task started). Its own, found on its branch,
+// gets a reviewer; the cited ones get none.
 func TestAMergeRequestCitedInTheSummaryIsNotReviewed(t *testing.T) {
 	t.Parallel()
 
 	w := newGitLabWorld(t)
-	task := w.tasks(NewTask{Ref: "bi", Profile: "implementer", Kind: "broad", Spec: "Write the BI design."})[0]
 	const otherRepo = "mobility/other-team"
 
-	own, cited := mrURL(cdpRepo, 44), mrURL(otherRepo, 12)
-	w.host.set(cdpRepo, 44, fakeMR{branch: TaskPushBranch(task.ID, ""), head: firstHead, state: "opened",
-		pipeline: "success"})
-	w.host.set(otherRepo, 12, fakeMR{branch: "team/other", head: secondHead, state: "opened", pipeline: "success"})
+	own, citedOther, citedOld := mrURL(cdpRepo, 44), mrURL(otherRepo, 12), mrURL(otherRepo, 9)
+	w.host.set(otherRepo, 9, fakeMR{
+		branch: "feat/old", head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+	w.advance(time.Hour)
 
+	task := w.tasks(NewTask{Ref: "bi", Profile: "implementer", Kind: "broad", Spec: "Write the BI design."})[0]
 	_, c := w.start(task.ID)
-	done := success("Opened " + own + ", laid out as " + cited + " is.")
+	w.advance(time.Minute)
+	w.host.set(cdpRepo, 44, fakeMR{
+		branch: TaskPushBranch(task.ID, ""), head: firstHead, state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+	w.host.set(otherRepo, 12, fakeMR{
+		branch: "team/other", head: secondHead, state: "opened", pipeline: "success",
+		author: "teammate", createdAt: w.clock.Now(),
+	})
+	w.advance(time.Minute)
+
+	done := success("Opened " + own + ", laid out as " + citedOther + " and " + citedOld + " are.")
 	done.Result.Evidence = []Evidence{{Kind: "commit", Ref: firstHead}}
 	require.NoError(t, w.finish(c, done))
 
@@ -329,7 +404,38 @@ func TestAMergeRequestCitedInTheSummaryIsNotReviewed(t *testing.T) {
 	w.follow()
 
 	assert.Equal(t, 1, w.reviewsOf(own, firstHead))
-	assert.Equal(t, 0, w.reviewsOf(cited, secondHead), "a merge request the summary only cites is not reviewed")
+	assert.Equal(t, 0, w.reviewsOf(citedOther, secondHead), "a teammate's MR cited in the summary is not reviewed")
+	assert.Equal(t, 0, w.reviewsOf(citedOld, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+		"an older MR of the same account cited in the summary is not reviewed")
+	assert.Len(t, w.reviews(), 1)
+}
+
+// Scenario (review of PR #2290): a stored report names a pre-existing merge request only in its summary, and reports
+// the commit it pushed as evidence. Because the MR's head matches the Task's commit evidence, it is followed and
+// reviewed even though the MR was created before the Task started by another author.
+func TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed(t *testing.T) {
+	t.Parallel()
+
+	const infraRepo = "mobility/infrastructure"
+
+	w := newGitLabWorld(t)
+	infra := mrURL(infraRepo, 55)
+	w.host.set(infraRepo, 55, fakeMR{
+		branch: "feat/existing", head: firstHead, state: "opened", pipeline: "success",
+		author: "teammate", createdAt: w.clock.Now(),
+	})
+	w.advance(time.Hour)
+
+	task := w.tasks(NewTask{Ref: "infra", Profile: "implementer", Kind: "broad", Spec: "Update infra MR."})[0]
+	_, c := w.start(task.ID)
+	done := success("Pushed the fix to " + infra + ".")
+	done.Result.Evidence = []Evidence{{Kind: "commit", Ref: firstHead}}
+	require.NoError(t, w.finish(c, done))
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(infra, firstHead))
 	assert.Len(t, w.reviews(), 1)
 }
 
