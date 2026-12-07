@@ -207,7 +207,9 @@ async function assertWorkingStatusVisibleAboveComposer(page: Page) {
   expect(scrollBox).not.toBeNull()
 
   expect(workingBox!.y).toBeGreaterThanOrEqual(scrollBox!.y)
-  expect(workingBox!.y + workingBox!.height).toBeLessThanOrEqual(scrollBox!.y + scrollBox!.height + 1)
+  expect(workingBox!.y + workingBox!.height).toBeLessThanOrEqual(
+    scrollBox!.y + scrollBox!.height + 1,
+  )
   expect(workingBox!.y + workingBox!.height).toBeLessThanOrEqual(formBox!.y + 1)
 }
 
@@ -244,21 +246,26 @@ test("composer fits 390px and 360px phone viewports with keyboard open and keeps
   await page.waitForTimeout(50)
   const composerDock = page.locator("[data-composer-dock]")
   await expect(composerDock).toBeVisible()
-  const closedPadding = await composerDock.evaluate((el) =>
-    Number.parseFloat(getComputedStyle(el).paddingBottom),
-  )
+  const closedPadding = await composerDock.evaluate((el) => {
+    const view = el.ownerDocument.defaultView
+    return view ? Number.parseFloat(view.getComputedStyle(el).paddingBottom) : 0
+  })
   expect(closedPadding).toBeGreaterThanOrEqual(15)
 
   await page.evaluate(() => {
-    const vv = window.visualViewport
+    const g = globalThis as unknown as {
+      visualViewport?: EventTarget & { height: number }
+    }
+    const vv = g.visualViewport
     if (!vv) return
     Object.defineProperty(vv, "height", { configurable: true, get: () => 500 })
     vv.dispatchEvent(new Event("resize"))
   })
   await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
-  const openPadding = await composerDock.evaluate((el) =>
-    Number.parseFloat(getComputedStyle(el).paddingBottom),
-  )
+  const openPadding = await composerDock.evaluate((el) => {
+    const view = el.ownerDocument.defaultView
+    return view ? Number.parseFloat(view.getComputedStyle(el).paddingBottom) : 0
+  })
   expect(openPadding).toBeLessThanOrEqual(8)
 })
 
