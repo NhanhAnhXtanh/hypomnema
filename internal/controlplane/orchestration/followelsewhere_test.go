@@ -21,9 +21,10 @@ import (
 // fakeGitLab answers the two GitLab calls the follower makes (githost.FindRequest): a merge request by its iid, and
 // the open merge requests of a source branch.
 type fakeGitLab struct {
-	mu    sync.Mutex
-	mrs   map[string]*fakeMR // by "<project path>!<iid>"
-	asked []string           // the project path of each read of a merge request
+	mu     sync.Mutex
+	mrs    map[string]*fakeMR // by "<project path>!<iid>"
+	asked  []string           // the project path of each read of a merge request
+	tokens map[string]string  // the token each project takes, its Connection's; none takes any token
 }
 
 type fakeMR struct {
@@ -39,6 +40,31 @@ func (g *fakeGitLab) set(project string, iid int, mr fakeMR) {
 	}
 
 	g.mrs[project+"!"+strconv.Itoa(iid)] = &mr
+}
+
+// connect gives project a Connection whose token only it takes.
+func (g *fakeGitLab) connect(project string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.tokens == nil {
+		g.tokens = map[string]string{}
+	}
+
+	g.tokens[project] = "token-of-" + project
+}
+
+// tokenOf is the token of the Connection of project, as the follower's RepoClient picks it by the followed
+// repository; a project without a Connection gets the Run's repository's one.
+func (g *fakeGitLab) tokenOf(project string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if t, ok := g.tokens[project]; ok {
+		return t
+	}
+
+	return "gl-token"
 }
 
 func (g *fakeGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -58,6 +84,10 @@ func (g *fakeGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 
 	project, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v4/projects/"), "/merge_requests")
+	if want, ok := g.tokens[project]; ok && r.Header.Get("Authorization") != "Bearer "+want {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	}
+
 	if iid := strings.TrimPrefix(rest, "/"); iid != "" {
 		g.asked = append(g.asked, project)
 
@@ -85,8 +115,9 @@ func (g *fakeGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 	return answer(found)
 }
 
-// gitLabWorld is a world whose Run is on a GitLab repository, read as the control plane's follower reads it: by
-// githost.FindRequest with the Task's branch and hint, and the repository the followed request names.
+// gitLabWorld is a world whose Run is on a GitLab repository, read as the control plane's follower reads it
+// (pullrequests.Follower.ReadPullRequest): by githost.FindRequest with the Task's branch and hint, and the token of
+// the Connection of the repository the followed request names.
 type gitLabWorld struct {
 	*reviewWorld
 
@@ -118,7 +149,7 @@ func (w *gitLabWorld) follow() {
 
 	client := &http.Client{Transport: w.host}
 	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
-		return githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, "gl-token")
+		return githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, w.host.tokenOf(f.Repo.Path))
 	}
 	require.NoError(w.t, w.s.FollowPullRequests(w.t.Context(), read, true))
 }
@@ -190,7 +221,7 @@ func TestAMergeRequestTwoTasksPushedToGetsOneReviewerPerGreenHead(t *testing.T) 
 
 // Scenario (issue #2278, case 1; zm, tsk_lzaxv5dn3khaas7cyte45s36le): a Task of a Run on mobility/vmap-cdp opens two
 // merge requests in two other repositories of the same host and names both in its report. Each is read in its own
-// repository (so with its Connection's token), gets its reviewer Task once green, and is settled when it merges, as
+// repository with its own Connection's token, which no other repository takes, gets its reviewer Task once green, and is settled when it merges, as
 // one in the Run's repository is.
 func TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled(t *testing.T) {
 	t.Parallel()
@@ -201,6 +232,9 @@ func TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled(t *
 	)
 
 	w := newGitLabWorld(t)
+	w.host.connect(cdpRepo)
+	w.host.connect(infraRepo)
+	w.host.connect(deployRepo)
 	infra, deploy := mrURL(infraRepo, 57), mrURL(deployRepo, 1011)
 	w.host.set(infraRepo, 57, fakeMR{branch: "feat/vault-nonprod-cdp-bi", head: firstHead, state: "opened",
 		pipeline: "success"})
@@ -240,4 +274,61 @@ func TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled(t *
 	w.host.set(deployRepo, 1011, fakeMR{branch: "feat/cdp-bi", head: secondHead, state: "merged", pipeline: "success"})
 	w.follow()
 	assert.Equal(t, string(PullRequestMerged), merged(deploy))
+}
+
+// Scenario (review of PR #2290): a Task opens a merge request on its own branch in the Run's repository, the default
+// the worker is told to use, and one in another repository of the host, and names only the second in its report.
+// Both are found and each gets its reviewer once green.
+func TestATasksBranchMergeRequestIsReviewedBesideOneItNamesInAnotherRepository(t *testing.T) {
+	t.Parallel()
+
+	const infraRepo = "mobility/infrastructure"
+
+	w := newGitLabWorld(t)
+	task := w.tasks(NewTask{Ref: "vault", Profile: "implementer", Kind: "broad", Spec: "Add the Vault paths."})[0]
+	branch := TaskPushBranch(task.ID, "")
+	here, infra := mrURL(cdpRepo, 44), mrURL(infraRepo, 57)
+	w.host.set(cdpRepo, 44, fakeMR{branch: branch, head: firstHead, state: "opened", pipeline: "success"})
+	w.host.set(infraRepo, 57, fakeMR{branch: "feat/vault", head: secondHead, state: "opened", pipeline: "success"})
+
+	_, c := w.start(task.ID)
+	done := success("Opened the CDP MR on my branch and " + infra + ".")
+	done.Result.Evidence = []Evidence{{Kind: "merge_request", Ref: infra}}
+	require.NoError(t, w.finish(c, done))
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(here, firstHead), "the merge request on the Task's branch gets its reviewer")
+	assert.Equal(t, 1, w.reviewsOf(infra, secondHead), "the one in the other repository gets its reviewer")
+	assert.Len(t, w.reviews(), 2)
+}
+
+// Scenario (issue #2278, case 1, as zm's Task reported it): a Task opens merge requests in two other repositories of
+// the host and names them only in its finish summary, with no evidence. Each gets its reviewer once green.
+func TestMergeRequestsNamedOnlyInTheSummaryAreReviewed(t *testing.T) {
+	t.Parallel()
+
+	const (
+		infraRepo  = "mobility/infrastructure"
+		deployRepo = "mobility/deployment"
+	)
+
+	w := newGitLabWorld(t)
+	infra, deploy := mrURL(infraRepo, 57), mrURL(deployRepo, 1011)
+	w.host.set(infraRepo, 57, fakeMR{branch: "feat/vault", head: firstHead, state: "opened", pipeline: "success"})
+	w.host.set(deployRepo, 1011, fakeMR{branch: "feat/cdp-bi", head: secondHead, state: "opened", pipeline: "success"})
+
+	task := w.tasks(NewTask{Ref: "vault", Profile: "implementer", Kind: "broad", Spec: "Add the Vault paths."})[0]
+	_, c := w.start(task.ID)
+	done := success("Both MRs are open and Ready: " + infra + " (Vault paths), and " + deploy + ".")
+	done.Result.Evidence = nil
+	require.NoError(t, w.finish(c, done))
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(infra, firstHead))
+	assert.Equal(t, 1, w.reviewsOf(deploy, secondHead))
+	assert.Len(t, w.reviews(), 2)
 }
