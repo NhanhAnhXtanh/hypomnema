@@ -49,6 +49,7 @@ type Store interface {
 	ChannelGroupChatFor(ctx context.Context, channel, externalChatID, title string) (channelstore.ChannelChat, error)
 	ChannelChats(ctx context.Context, channel string) ([]channelstore.ChannelChat, error)
 	ChannelGroup(ctx context.Context, channel, chatID string) (channelstore.ChannelGroup, error)
+	ChannelGroups(ctx context.Context, channel string) ([]channelstore.ChannelGroup, error)
 	JoinChannelGroup(ctx context.Context, channel, chatID, name string) error
 	JoinChannelGroupFrom(ctx context.Context, channel, chatID, name, messageID string) error
 	LeaveChannelGroup(ctx context.Context, channel, chatID string) error
@@ -108,6 +109,7 @@ type Coordinator interface {
 const (
 	noticeOwnerOnly = "This bot takes messages from its owner only."
 	noticeAllowlist = "This bot takes messages from its owner and the people he added."
+	noticeGroups    = "This bot takes messages from its owner and members of its groups."
 	noticeOutsider  = "This bot serves members of its %s organization only."
 	noticeTextOnly  = "This bot cannot read this kind of message: send text, a voice message, an image or a file."
 	noticeNoAnswer  = "%s is not running, so nothing will answer. Your message is kept."

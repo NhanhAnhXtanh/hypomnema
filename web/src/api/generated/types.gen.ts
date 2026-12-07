@@ -2561,9 +2561,9 @@ export type WhatsAppChannelList = {
 };
 
 /**
- * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+ * Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
  */
-export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'everyone';
+export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'groups' | 'everyone';
 
 export type WhatsAppChannelSettings = {
   /**
