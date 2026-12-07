@@ -101,6 +101,10 @@ internal/shared/          Small cross-binary packages: platform, sqlite, nodepro
 internal/e2e/             Test-only control-plane + node integration suite
 web/                      Embedded React/Vite/TanStack SPA (web/embed.go: Chats, Grid, Inbox, Models & Usage,
                           Settings) + Playwright tests
+apps/macos/               Mac app (Swift, XcodeGen project.yml): Connection window, the server's web client in
+                          WKWebView, a menu bar item; reaches the control plane only through the Client API
+apps/shared/HypomnemaKit/ Swift package the Apple apps share: the Client API client generated from api/openapi.yaml,
+                          sign-in, the session in the Keychain, the address and navigation rules
 apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray
 orca/                     Standalone Orca plugin following /events/stream and /questions
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
