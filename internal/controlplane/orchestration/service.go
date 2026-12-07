@@ -591,6 +591,11 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			return nil, err
 		}
 
+		nodeID, err := namedNode(ctx, q, nt)
+		if err != nil {
+			return nil, err
+		}
+
 		id := s.newID("tsk")
 		st, reason := initialStatus(deps, status)
 
@@ -600,7 +605,7 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			Runtime: nullString(nt.Runtime), Model: nullString(nt.Model), Effort: nullString(nt.Effort),
 			Status: string(st), BlockedReason: nullString(string(reason)), Now: now,
 			Continues: nullString(branches.continues), PushBranch: nullString(branches.push),
-			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase),
+			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase), NodeID: nullString(nodeID),
 		}); err != nil {
 			return nil, fmt.Errorf("inserting task %q: %w", nt.Ref, err)
 		}
@@ -628,6 +633,30 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 	}
 
 	return ids, nil
+}
+
+// namedNode is the id of the node a new Task names, by its id or its name; "" when it names none. A node removed, or
+// a name two nodes share, is refused: the Task would wait for a node that never comes, or run on one it did not mean.
+func namedNode(ctx context.Context, q *store.Queries, nt NewTask) (string, error) {
+	ref := strings.TrimSpace(nt.Node)
+	if ref == "" {
+		return "", nil
+	}
+
+	ids, err := q.FindLiveNode(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("finding node %q: %w", ref, err)
+	}
+
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("%w: task %q names node %q, which is not a node", ErrInvalid, nt.Ref, ref)
+	case 1:
+		return ids[0], nil
+	default:
+		return "", fmt.Errorf("%w: task %q names node %q, which is ambiguous: name it by its id", ErrInvalid, nt.Ref,
+			ref)
+	}
 }
 
 func validNewTask(nt NewTask, byRef map[string]string) error {
@@ -1207,7 +1236,7 @@ func taskFromRow(t store.Task) Task {
 		NotBefore: optionalTime(t.NotBefore), CancelRequestedAt: optionalTime(t.CancelRequestedAt),
 		WaitingReason: waitingReason(t),
 		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, StartFrom: t.StartFrom.String,
-		PRBase: t.PrBase.String,
+		PRBase: t.PrBase.String, NodeID: t.NodeID.String,
 	}
 }
 

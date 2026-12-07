@@ -61,6 +61,14 @@ WHERE id = @id AND status <> 'deleted';
 -- A node's optional cap, NULL for none, which the owner changes after the node was added (issues #660, #731).
 UPDATE nodes SET updated_at = @now, max_dispatches = @max_dispatches WHERE id = @id AND status <> 'deleted';
 
+-- name: SetNodeNamedOnly :execrows
+-- Whether a node takes only work that names it (issue #2297).
+UPDATE nodes SET updated_at = @now, named_only = @named_only WHERE id = @id AND status <> 'deleted';
+
+-- name: FindLiveNode :many
+-- The nodes not removed whose id or name is ref (issue #2297): a Task names its node by either.
+SELECT id FROM nodes WHERE status <> 'deleted' AND (id = @ref OR name = @ref) ORDER BY id;
+
 -- name: SetNodeReserved :execrows
 -- What the owner keeps back from a node's capacity (issue #731).
 UPDATE nodes SET updated_at = @now, reserved_cpu_millis = @reserved_cpu_millis,

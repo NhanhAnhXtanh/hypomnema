@@ -64,9 +64,9 @@ SELECT CAST(coalesce(max(position), 0) + 1 AS INTEGER) AS next FROM tasks WHERE 
 
 -- name: InsertTask :exec
 INSERT INTO tasks (id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason,
-                   created_at, updated_at, kind, author_vendor, continues, push_branch, start_from, pr_base)
+                   created_at, updated_at, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id)
 VALUES (@id, @run_id, @position, @profile, @spec, @runtime, @model, @effort, @status, @blocked_reason,
-        @now, @now, @kind, @author_vendor, @continues, @push_branch, @start_from, @pr_base);
+        @now, @now, @kind, @author_vendor, @continues, @push_branch, @start_from, @pr_base, @node_id);
 
 -- name: UnfinishedTaskPushingTo :one
 -- An unfinished Task, other than the one named, whose publish_branch pushes to branch: its own hyp/<id>, or the
