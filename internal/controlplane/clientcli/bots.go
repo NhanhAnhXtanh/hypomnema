@@ -85,7 +85,13 @@ func printBot(ctx context.Context, e *env, b *openapi.Bot) {
 
 	e.printf("connections: %s\n", allowLine(b.Connections, "every one switched on for chats"))
 	e.printf("workers: %s\n", allowLine(b.Workers, "every profile"))
-	e.printf("bots: %s\n", allowLine(namedPeers(b.Bots, botNames(ctx, e)), "every other bot"))
+
+	peers := b.Bots
+	if peers.Limited && len(peers.Names) > 0 {
+		peers = namedPeers(peers, botNames(ctx, e))
+	}
+
+	e.printf("bots: %s\n", allowLine(peers, "every other bot"))
 
 	for _, use := range slices.Sorted(maps.Keys(b.Scopes)) {
 		if repos := val(b.Scopes[use].Repositories); len(repos) > 0 {
@@ -1166,7 +1172,8 @@ func formatAccessPrompt(in BotPromptInput) string {
 	}
 
 	if len(in.Peers) > 0 {
-		fmt.Fprintf(&out, "\n## Bots you may ask\n\nThe owner lets you ask these Bots: %s.\n",
+		fmt.Fprintf(&out, "\n## Bots you may ask\n\n"+
+			"The owner lets you ask these Bots when the `ask_bot` tool is available: %s.\n",
 			strings.Join(in.Peers, ", "))
 	}
 
