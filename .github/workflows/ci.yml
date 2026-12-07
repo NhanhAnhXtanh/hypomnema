@@ -34,6 +34,9 @@ jobs:
       web_server: ${{ (github.event_name == 'workflow_dispatch' || (steps.filter.outputs.docs_count != steps.filter.outputs.all_count && (github.event_name != 'pull_request' || steps.filter.outputs.web_server == 'true'))) && 'true' || 'false' }}
       go-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.go-generated }}
       web-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.web-generated }}
+      # The Windows app runs only when its files change, on main too: a Windows runner is slow and the Go and web
+      # surfaces never reach it (issue #2298; OpenClaw linux-app.yml runs on its app's paths alone).
+      windows: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true') && 'true' || 'false' }}
     steps:
       # On pull requests dorny/paths-filter reads changed files from the GitHub API and needs no checkout;
       # push events diff the checked-out repository.
@@ -98,6 +101,9 @@ jobs:
               - 'web/package.json'
               - 'web/pnpm-*.yaml'
               - 'Makefile'
+              - '.github/workflows/ci.yml'
+            windows:
+              - 'apps/windows/**'
               - '.github/workflows/ci.yml'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
@@ -451,9 +457,85 @@ jobs:
           PLAYWRIGHT_PREBUILT: '1'
         run: pnpm --dir web test:e2e --project=server
 
+  # The Windows app (issue #2298): its unit tests, the installer, and a smoke run of the built app against a stand-in
+  # for the session routes, as OpenClaw's linux-app.yml test-windows-power job tests and packages its Tauri app.
+  windows:
+    name: Windows app
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/windows/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/windows/src-tauri/target
+          key: windows-app-${{ runner.os }}-${{ hashFiles('apps/windows/src-tauri/Cargo.lock') }}
+          restore-keys: windows-app-${{ runner.os }}-
+      - name: Format and lint
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Build the installer
+        run: npx --yes @tauri-apps/cli@2.13.0 build --ci
+      - name: Smoke test the built app
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/windows-app-screenshots
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'windows-app-smoke'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          # A certificate for localhost that Windows trusts, so the app's own HTTPS check and WebView2 both accept
+          # the stand-in server and the session cookie is the real __Host- one.
+          $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+          $password = ConvertTo-SecureString -String 'smoke' -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "$work\server.pfx" -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$work\server.cer" | Out-Null
+          Import-Certificate -FilePath "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $server = Start-Process node -ArgumentList '../tests/fake-server.mjs', "$work\server.pfx", 'smoke', '8443' -PassThru -NoNewWindow
+          try {
+            node ../tests/smoke.mjs target/release/hypomnema.exe https://localhost:8443 $env:SCREENSHOTS $work
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+      - name: Upload the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypomnema-windows-installer
+          retention-days: 14
+          if-no-files-found: error
+          path: apps/windows/src-tauri/target/release/bundle/nsis/*.exe
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypomnema-windows-screenshots
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/windows-app-screenshots/*.png
+
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server]
+    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, windows]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -472,9 +554,11 @@ jobs:
           WEB_BUILD: ${{ needs.web-build.result }}
           WEB_E2E: ${{ needs.web-e2e.result }}
           WEB_E2E_SERVER: ${{ needs.web-e2e-server.result }}
+          WINDOWS: ${{ needs.changes.outputs.windows }}
+          WINDOWS_APP: ${{ needs.windows.result }}
         run: |
-          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER"
-          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER"
+          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, windows: $WINDOWS"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER windows=$WINDOWS_APP"
           test "$CHANGES" = success
           check() {
             name="$1"
@@ -497,3 +581,4 @@ jobs:
           check web-build "$web_build_expected" "$WEB_BUILD"
           check web-e2e "$WEB" "$WEB_E2E"
           check web-e2e-server "$WEB_SERVER" "$WEB_E2E_SERVER"
+          check windows "$WINDOWS" "$WINDOWS_APP"

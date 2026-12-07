@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connection",
+  "description": "The bundled connection page signs in and opens the server. The server's pages get no command.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": ["allow-resume", "allow-sign-in"]
+}

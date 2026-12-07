@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hypomnema</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <img src="logo.png" alt="" width="56" height="56" />
+      <h1>Connect to Hypomnema</h1>
+      <p id="opening" hidden>Opening your server…</p>
+      <form id="connect" hidden>
+        <label for="server">Server address</label>
+        <input id="server" name="server" type="text" inputmode="url" autocomplete="url" spellcheck="false"
+          placeholder="https://hypomnema.example.com" required />
+        <label for="username">Name</label>
+        <input id="username" name="username" type="text" autocomplete="username" spellcheck="false" required />
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+        <p id="problem" role="alert" hidden></p>
+        <button id="submit" type="submit">Sign in</button>
+        <button id="retry" type="button" hidden>Try the saved session again</button>
+      </form>
+      <p class="hint">Plain http:// works only for this computer and private networks; a public server needs https://.</p>
+    </main>
+  </body>
+</html>

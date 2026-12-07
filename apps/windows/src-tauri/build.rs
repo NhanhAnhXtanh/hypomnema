@@ -1,0 +1,9 @@
+fn main() {
+    // Declaring the commands makes each one need a permission, granted to the connection page alone in
+    // capabilities/connection.json, as OpenClaw does (apps/linux/src-tauri/build.rs).
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(&["resume", "sign_in"])),
+    )
+    .expect("Tauri build configuration should be valid");
+}

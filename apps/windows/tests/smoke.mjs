@@ -1,0 +1,135 @@
+// Drives the built app on a Windows runner through WebView2's DevTools protocol (Microsoft's documented way to
+// automate WebView2 with Playwright): the connection page, sign-in against tests/fake-server.mjs, the session
+// cookie, the link policy, closing to the tray and reopening signed in. Usage:
+//   node smoke.mjs <app.exe> <server origin> <screenshots dir> <playwright-core dir>
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [exe, server, shots, playwrightDir] = process.argv.slice(2);
+const { chromium } = await import(pathToFileURL(join(playwrightDir, "node_modules/playwright-core/index.mjs")));
+const origin = new URL(server).origin;
+const port = 9222;
+mkdirSync(shots, { recursive: true });
+
+function check(ok, what) {
+  if (!ok) throw new Error(`failed: ${what}`);
+  console.log(`ok: ${what}`);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function launch() {
+  const app = spawn(exe, [], {
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+    stdio: "inherit",
+  });
+  app.on("exit", (code) => console.log(`app exited with ${code}`));
+  return app;
+}
+
+async function attach() {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      for (let j = 0; j < 60; j++) {
+        const page = browser.contexts().flatMap((context) => context.pages())[0];
+        if (page) return { browser, page };
+        await sleep(500);
+      }
+    } catch {
+      await sleep(500);
+    }
+  }
+  throw new Error("WebView2's DevTools endpoint did not come up");
+}
+
+const onServer = (page) => page.waitForURL((url) => url.origin === origin, { timeout: 30_000 });
+const state = (page) => page.locator("#state").textContent();
+
+async function stop(app) {
+  app.kill();
+  await new Promise((resolve) => (app.exitCode === null ? app.once("exit", resolve) : resolve()));
+  await sleep(2000);
+}
+
+// 1. First start: the bundled connection page.
+let app = launch();
+let { browser, page } = await attach();
+await page.locator("#connect").waitFor({ state: "visible" });
+check(new URL(page.url()).hostname === "tauri.localhost", `the connection page is bundled (${page.url()})`);
+await page.screenshot({ path: join(shots, "1-connection-page.png") });
+
+// 2. A public plain-http address and a wrong password are refused with a reason.
+await page.fill("#server", "http://hypomnema.example.com");
+await page.fill("#username", "owner");
+await page.fill("#password", "x");
+await page.click("#submit");
+await page.locator("#problem").waitFor({ state: "visible" });
+check((await page.locator("#problem").textContent()).includes("https://"), "public plain http is refused");
+await page.fill("#server", server);
+await page.click("#submit");
+await page.locator("#problem", { hasText: "Wrong name or password" }).waitFor();
+check(true, "a wrong password is refused");
+await page.screenshot({ path: join(shots, "2-wrong-password.png") });
+
+// 3. Sign in: the server's page opens in the window, carrying the session cookie.
+await page.fill("#password", "correct horse");
+await page.click("#submit");
+await onServer(page);
+await page.locator("#state").waitFor();
+check((await state(page)) === "signed in", "the server's page opens signed in");
+await page.screenshot({ path: join(shots, "3-signed-in.png") });
+
+const cookies = (await page.context().cookies()).filter((cookie) => cookie.name.includes("hypomnema_session"));
+console.log(JSON.stringify(cookies.map(({ value, ...rest }) => rest)));
+check(cookies.length === 1, "one session cookie");
+const [cookie] = cookies;
+check(cookie.name === "__Host-hypomnema_session", "the secure cookie name is kept");
+check(cookie.domain === new URL(server).hostname, `host-only for ${cookie.domain}, no leading dot`);
+check(cookie.httpOnly && cookie.secure && cookie.sameSite === "Lax", "HttpOnly, Secure, SameSite=Lax");
+check((await page.context().cookies("https://example.com/")).length === 0, "no cookie for another origin");
+
+// 4. An external link stays out of the window (the app hands it to the default browser).
+await page.click("#external");
+await sleep(3000);
+check(new URL(page.url()).origin === origin, "an external link does not leave the server");
+
+// 5. A GitHub App install stays in the window and returns to the server signed in.
+await page.evaluate(() => (location.href = "https://github.com/apps/hypomnema/installations/new"));
+await page.waitForURL((url) => url.hostname === "github.com", { timeout: 30_000 });
+check(true, `the GitHub App install opens in the window (${page.url()})`);
+await page.screenshot({ path: join(shots, "4-github-app-install.png") });
+await page.evaluate((back) => (location.href = back), `${origin}/api/v1/integrations/github/app/installed`);
+await onServer(page);
+await page.locator("#state").waitFor();
+check((await state(page)) === "signed in", "the return to the control plane carries the session");
+await page.evaluate(() => (location.href = "https://github.com/"));
+await sleep(3000);
+check(new URL(page.url()).origin === origin, "after the return, github.com is external again");
+
+// 6. Closing the window keeps the app running in the tray.
+await browser.close();
+execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`]);
+await sleep(3000);
+check(app.exitCode === null, "closing the window keeps the app running");
+const hidden = execFileSync("powershell", [
+  "-NoProfile",
+  "-Command",
+  `(Get-Process -Id ${app.pid}).MainWindowHandle`,
+]).toString();
+check(hidden.trim() === "0", "the window is hidden");
+
+// 7. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
+await stop(app);
+rmSync(join(process.env.LOCALAPPDATA, "dev.hypomnema.windows", "EBWebView"), { recursive: true, force: true });
+app = launch();
+({ browser, page } = await attach());
+await onServer(page);
+await page.locator("#state").waitFor();
+check((await state(page)) === "signed in", "reopened signed in from the credential store");
+await page.screenshot({ path: join(shots, "5-reopened-signed-in.png") });
+await browser.close();
+await stop(app);
+console.log("smoke passed");
