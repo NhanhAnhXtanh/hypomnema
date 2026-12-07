@@ -48,6 +48,17 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(policy.navigation(to: url("https://github.com/sessions/two-factor")), .openExternal)
     }
 
+    func testTheGitHubAppPageIsOnTheServerAndStaysInTheWindow() {
+        XCTAssertEqual(
+            NavigationPolicy.gitHubAppSetup(on: server).absoluteString,
+            "https://zm.example.com/api/v1/integrations/github/app/setup")
+        XCTAssertEqual(
+            NavigationPolicy.gitHubAppSetup(on: url("http://127.0.0.1:8080/")).absoluteString,
+            "http://127.0.0.1:8080/api/v1/integrations/github/app/setup")
+        var policy = NavigationPolicy(server: server)
+        XCTAssertEqual(policy.navigation(to: NavigationPolicy.gitHubAppSetup(on: server)), .allow)
+    }
+
     func testGitHubAppRegistrationStartsAReturningFlow() {
         for raw in [
             "https://github.com/settings/apps/new?state=abc",

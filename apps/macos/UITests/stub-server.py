@@ -1,12 +1,14 @@
 """A stand-in for the control plane in the macOS CI job (issue #2316): it answers the Client API routes the app
-calls, as internal/controlplane/clientapi/session.go does over plain HTTP, and serves a page that says whether the
-request carried the session cookie the app set.
+calls, as internal/controlplane/clientapi/session.go does over plain HTTP, and serves pages that say whether the
+request carried the session cookie the app set: the root, and the GitHub App's page and install callback
+(internal/controlplane/clientapi/githubapp.go).
 
 Usage: python3 stub-server.py PORT USERNAME PASSWORD
 """
 
 import json
 import sys
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT, USERNAME, PASSWORD = int(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -45,6 +47,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, headers=[("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")])
 
     def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/api/v1/integrations/github/app/installed":
+            # GitHub's return after an install; the real handler reads the installations and redirects to the page.
+            if not self.signed_in():
+                return self.error(401, "unauthorized", "sign in")
+            return self.send(303, headers=[("Location", "/api/v1/integrations/github/app/setup?done=installed")])
+        if url.path == "/api/v1/integrations/github/app/setup":
+            if not self.signed_in():
+                return self.error(401, "unauthorized", "sign in")
+            done = parse_qs(url.query).get("done") == ["installed"]
+            title = f"Installed, signed in as {USERNAME}" if done else f"GitHub App page, signed in as {USERNAME}"
+            page = f"""<!doctype html><html><head><title>GitHub App</title></head><body><h1>{title}</h1>
+<p><a href="/api/v1/integrations/github/app/installed?installation_id=1&setup_action=install"
+>Install it on repositories, or change which</a>
+</p></body></html>"""
+            return self.send(200, page.encode(), "text/html; charset=utf-8")
         if self.path == "/api/v1/me":
             if not self.signed_in():
                 return self.error(401, "unauthorized", "sign in")

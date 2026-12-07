@@ -1,8 +1,8 @@
 import XCTest
 
 /// Opens the built app against the stand-in server the CI job starts (stub-server.py), signs in once, and takes the
-/// screenshots the pull request shows: the Connection window, the signed-in web view, and the menu bar item
-/// (issue #2316). The server, user name and password come from the job: TEST_RUNNER_HYPOMNEMA_* in xcodebuild's
+/// screenshots the pull request shows: the Connection window, the signed-in web view, the GitHub App's page after an
+/// install's return, and the menu bar item (issue #2316). The server, user name and password come from the job: TEST_RUNNER_HYPOMNEMA_* in xcodebuild's
 /// environment reach the runner without the prefix.
 final class HypomnemaUITests: XCTestCase {
     private var server = ""
@@ -40,6 +40,21 @@ final class HypomnemaUITests: XCTestCase {
             main.webViews.staticTexts["Signed in as \(username)"].waitForExistence(timeout: 20),
             "the web view did not carry the session cookie")
         screenshot("2-signed-in-web-view", of: main)
+
+        // The GitHub App's page opens in the signed-in window from the menu bar item, and its install link's
+        // return to the server (here straight to the callback, as GitHub would send it) carries the session.
+        statusItem(of: app).click()
+        let gitHubApp = app.menuItems["status-github-app"]
+        XCTAssertTrue(gitHubApp.waitForExistence(timeout: 10), "no GitHub App item in the menu bar item's menu")
+        gitHubApp.click()
+        XCTAssertTrue(
+            main.webViews.staticTexts["GitHub App page, signed in as \(username)"].waitForExistence(timeout: 20),
+            "the GitHub App page did not open signed in")
+        main.webViews.links["Install it on repositories, or change which"].click()
+        XCTAssertTrue(
+            main.webViews.staticTexts["Installed, signed in as \(username)"].waitForExistence(timeout: 20),
+            "the install callback did not carry the session cookie")
+        screenshot("5-github-app-installed", of: main)
 
         // Closing the window keeps the app and its menu bar item.
         main.typeKey("w", modifierFlags: .command)
