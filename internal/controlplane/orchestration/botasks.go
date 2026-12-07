@@ -25,8 +25,9 @@ const (
 	MaxAskQuestion = 12000
 	// MaxOpenAsks is how many asks one chat may have open.
 	MaxOpenAsks = 4
-	// MaxChainAsks is how many asks one chain may make: the asks since the chat's latest input that is not an answer.
-	MaxChainAsks = 8
+	// MaxChainAsks is how many asks one chain may make: the asks since the chat's latest input that is not an answer
+	// (OpenMausBot's requests: 24, server/runtime/types.ts:393 and runtime.ts:254-256).
+	MaxChainAsks = 24
 )
 
 // BotAskState says how an ask stands.

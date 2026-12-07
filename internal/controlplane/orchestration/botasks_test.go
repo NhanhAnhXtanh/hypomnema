@@ -144,7 +144,7 @@ func TestBotAskKeepsToTheList(t *testing.T) {
 	assert.True(t, may)
 }
 
-// Scenario: the limits. A different question to a Bot with one open is refused, a fifth open ask is refused, and a ninth
+// Scenario: the limits. A different question to a Bot with one open is refused, a fifth open ask is refused, and a 25th
 // ask of one chain is refused until the next input that is not an answer.
 func TestBotAskLimits(t *testing.T) {
 	t.Parallel()
@@ -174,7 +174,7 @@ func TestBotAskLimits(t *testing.T) {
 	require.ErrorAs(t, err, &refused)
 	require.ErrorIs(t, err, ErrConflict, "a fifth open ask is refused")
 
-	// A chain: eight asks answered one after the other, then the ninth is refused.
+	// A chain: 24 asks answered one after the other, then the 25th is refused.
 	s2, _, asked2, chat2 := asks(t)
 
 	for i := range MaxChainAsks {
@@ -185,14 +185,15 @@ func TestBotAskLimits(t *testing.T) {
 		require.NoError(t, err, "an answer is no input that resets the chain")
 	}
 
-	_, _, err = s2.AskBot(ctx, chat2.ID, asked2.ID, "The ninth?")
+	_, _, err = s2.AskBot(ctx, chat2.ID, asked2.ID, "The 25th?")
 	require.ErrorAs(t, err, &refused)
 	require.ErrorIs(t, err, ErrConflict)
+	assert.Contains(t, refused.Text, "24")
 
 	_, err = s2.AddChatMessages(ctx, chat2.ID, NewChatMessage{Role: ChatOwner, Text: "go on"})
 	require.NoError(t, err)
 
-	_, created, err := s2.AskBot(ctx, chat2.ID, asked2.ID, "The ninth, again?")
+	_, created, err := s2.AskBot(ctx, chat2.ID, asked2.ID, "The 25th, again?")
 	require.NoError(t, err)
 	assert.True(t, created, "the owner's message starts another chain")
 }
