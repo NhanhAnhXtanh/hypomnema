@@ -5,6 +5,9 @@
   cookie, with every request to another port or scheme of the server's host refused so the cookie reaches its
   exact origin alone (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`) and the tray (Open,
   Connection…, Quit).
+- Known limit: an MCP OAuth server on another port or scheme of the control plane's host opens in the default
+  browser, so its return to `/api/v1/integrations/mcp/oauth/callback` needs a session in that browser too; signed in
+  only in the app, the callback answers 401.
 - The server's web client (`web/`) owns every product screen and setting; `ui/` holds the Connection window alone. The app
   reaches the control plane only through the Client API, as `web/` does.
 - The server's pages get no Tauri command: `capabilities/connection.json` grants the commands to the bundled page
