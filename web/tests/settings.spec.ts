@@ -577,6 +577,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         base?: string
         ssh_url?: string
         ssh_host_key?: string
+        review_status?: boolean
       }
       const added = {
         name,
@@ -585,6 +586,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         base: body.base,
         ssh_url: body.ssh_url,
         ssh_host_key: body.ssh_host_key,
+        review_status: body.review_status ?? false,
         created_at: now,
       }
       repos = [...repos, added]
@@ -1171,6 +1173,7 @@ const registered = (name: string, host: string, over: Partial<Repo> = {}): Repo 
   name,
   host,
   path: host === "github.com" ? `kl3inIT/${name}` : `mobility/${name}`,
+  review_status: host === "github.com",
   created_at: now,
   ...over,
 })
