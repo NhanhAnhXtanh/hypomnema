@@ -1052,6 +1052,51 @@ func TestAReportOnlyPullRequestStopsHoldingTheRun(t *testing.T) {
 		assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"])
 	})
 
+	t.Run("pre-existing unfollowed named only in the summary", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		chat, err := w.s.CreateChat(ctx, "", "Ship")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{
+			Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+
+		task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix"})[0]
+		_, c := w.start(task.ID)
+		done := success("Opened " + fixPR + ", waited for checks.")
+		done.Result.Evidence = nil
+		require.NoError(t, w.finish(c, done))
+
+		h := &fakeHost{cannot: true}
+		deliver := func() {
+			_, err := w.s.WakeChats(ctx)
+			require.NoError(t, err)
+			require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, 1<<40))
+		}
+
+		// Simulate a pre-existing Run settled as unfollowed before #2128: no pull_request_lookups row.
+		h.follow(t, w)
+		deliver()
+		_, err = w.db.ExecContext(ctx, `DELETE FROM pull_request_lookups`)
+		require.NoError(t, err)
+
+		for try := 1; try < lookupUnreadableAfter; try++ {
+			h.follow(t, w)
+			deliver()
+			w.advance(lookupRetryAfter)
+			assert.Empty(t, w.sweep(t), "try %d: seeded report-only PR is not unreadable yet", try)
+		}
+
+		h.follow(t, w)
+		deliver()
+		w.advance(autoFinishAfter)
+		assert.Equal(t, []string{w.run.ID}, w.sweep(t), "seeded and marked unreadable, the Run finishes")
+		assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"])
+	})
+
 	t.Run("ended task report-only with token", func(t *testing.T) {
 		t.Parallel()
 
