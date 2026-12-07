@@ -405,4 +405,23 @@ describe("a Bot's question row", () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]?.kind === "bot-ask" && rows[0].ask.state).toBe("answered")
   })
+
+  test("sent again for an ask older than the first page loaded is not put at the top", () => {
+    const newer = (n: number): ChatMessage => ({
+      seq: n,
+      chat_id: "cht_1",
+      role: "owner",
+      text: `m${n}`,
+      created_at: "2026-12-06T11:00:00Z",
+    })
+    const view = run(
+      { type: "history", messages: [newer(60), newer(61)], earlier: true } as ChatAction,
+      {
+        type: "message",
+        message: asked("answered"),
+      },
+    )
+
+    expect(view.messages.map((m) => m.seq)).toEqual([60, 61])
+  })
 })
