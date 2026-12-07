@@ -140,7 +140,7 @@ func TestRoleGatewayAliasHandsOffInTheSameWorktree(t *testing.T) {
 }
 
 // Scenario (issue #2318): a Codex worker hits a short burst 429 (<= 1m, plain rate_limit_error with Retry-After) and
-// exits immediately with stream_max_retries=0 ("exceeded retry limit, last status: 429 Too Many Requests", no resets_at
+// exits early with stream_max_retries=1 ("exceeded retry limit, last status: 429 Too Many Requests", no resets_at
 // on the worker report). The control plane still records the gateway's resets_at on the settled Dispatch and starts the
 // fallback at once with fallback_until = resets_at.
 func TestCodexShortBurst429EarlyExitPreservesResetsAtAndFallsBack(t *testing.T) {
