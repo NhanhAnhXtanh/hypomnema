@@ -21,10 +21,8 @@ function check(ok, what) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function launch() {
-  const app = spawn(exe, [], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-    stdio: "inherit",
-  });
+  // CI opens WebView2's DevTools port with the machine's WebView2 policy key (ci.yml, Windows app).
+  const app = spawn(exe, [], { stdio: "inherit" });
   app.on("exit", (code) => console.log(`app exited with ${code}`));
   return app;
 }

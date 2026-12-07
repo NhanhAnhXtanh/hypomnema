@@ -508,6 +508,11 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath "$work\server.pfx" -Password $password | Out-Null
           Export-Certificate -Cert $cert -FilePath "$work\server.cer" | Out-Null
           Import-Certificate -FilePath "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          # WebView2 ignores WEBVIEW2_* variables and HKCU overrides in an elevated process, as the runner's is, and
+          # honours the machine policy (learn.microsoft.com/microsoft-edge/webview2/concepts/security).
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $policy | Out-Null
+          New-ItemProperty -Force -Path $policy -Name hypomnema.exe -Value '--remote-debugging-port=9222' | Out-Null
           npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $server = Start-Process node -ArgumentList '../tests/fake-server.mjs', "$work\server.pfx", 'smoke', '8443' -PassThru -NoNewWindow
