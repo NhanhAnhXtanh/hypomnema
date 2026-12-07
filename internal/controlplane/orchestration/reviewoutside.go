@@ -33,6 +33,62 @@ type outsideReview struct {
 	diffErr error
 	// stale says the pull request's head is another now: nothing is done for this one.
 	stale bool
+	// known are the reviewer Tasks of the pull request that had not ended before its current head was read: those
+	// review older heads, which this one supersedes. A Task made since then may review a newer head (a later
+	// delivery that finished first) and is never canceled on this delivery's word; nil when the head was not read.
+	known map[string]bool
+}
+
+// errNewerReview says a reviewer Task of another head was made after this delivery read the pull request's head:
+// the head is read again before anything is superseded.
+var errNewerReview = errors.New("a review of another head was started meanwhile")
+
+// liveReviewsOf are the reviewer Tasks of pr that have not ended.
+func liveReviewsOf(ctx context.Context, q *store.Queries, pr string) ([]store.Task, error) {
+	reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+	}
+
+	kindOf := registeredKind(ctx, q)
+	live := reviewers[:0]
+
+	for _, t := range reviewers {
+		if !TaskStatus(t.Status).terminal() && strings.EqualFold(specReviewTarget(t.Spec, kindOf), pr) {
+			live = append(live, t)
+		}
+	}
+
+	return live, nil
+}
+
+// checkHead reads which reviews of pr have not ended, then pr's head now, into o: stale when the head moved past
+// head. A head that cannot be read is reviewed as delivered: a review too many, never none.
+func (s *Service) checkHead(ctx context.Context, pr, head string, h ReviewHead, o *outsideReview) error {
+	o.stale, o.known = false, nil
+	if h.Current == nil {
+		return nil
+	}
+
+	live, err := liveReviewsOf(ctx, s.read(), pr)
+	if err != nil {
+		return err
+	}
+
+	if current, err := h.Current(ctx); err == nil && fullSHA.MatchString(strings.ToLower(current)) {
+		if !sameCommit(current, head) {
+			o.stale = true
+
+			return nil
+		}
+
+		o.known = make(map[string]bool, len(live))
+		for _, t := range live {
+			o.known[t.ID] = true
+		}
+	}
+
+	return nil
 }
 
 // outsideReviewOf reads what the review of a head no worker is associated with needs: nil for a worker's head. The
@@ -50,14 +106,8 @@ func (s *Service) outsideReviewOf(ctx context.Context, r githost.Request, pr, he
 
 	o := &outsideReview{}
 
-	if h.Current != nil {
-		// A head that cannot be read is reviewed as delivered: a review too many, never none.
-		if current, err := h.Current(ctx); err == nil && fullSHA.MatchString(strings.ToLower(current)) &&
-			!sameCommit(current, head) {
-			o.stale = true
-
-			return o, nil
-		}
+	if err := s.checkHead(ctx, pr, head, h, o); err != nil || o.stale {
+		return o, err
 	}
 
 	if h.Fork {
@@ -88,9 +138,9 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 		}
 	}
 
-	reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
+	reviewers, err := liveReviewsOf(ctx, q, pr)
 	if err != nil {
-		return fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+		return err
 	}
 
 	superseded, err := q.SupersededReviewTasks(ctx)
@@ -98,13 +148,7 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 		return fmt.Errorf("reading the superseded reviews: %w", err)
 	}
 
-	kindOf := registeredKind(ctx, q)
-
 	for _, t := range reviewers {
-		if TaskStatus(t.Status).terminal() || !strings.EqualFold(specReviewTarget(t.Spec, kindOf), pr) {
-			continue
-		}
-
 		at := reviewHead(t.Spec)
 		if at != "" && sameCommit(at, head) {
 			return q.QueuePendingReviewStatus(ctx, store.QueuePendingReviewStatusParams{
@@ -114,6 +158,10 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 
 		if t.CancelRequestedAt.Valid || slices.Contains(superseded, t.ID) {
 			continue
+		}
+
+		if o.known != nil && !o.known[t.ID] {
+			return errNewerReview
 		}
 
 		if err := s.cancelTask(ctx, q, now, t.ID); err != nil {

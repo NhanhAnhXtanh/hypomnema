@@ -86,6 +86,10 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 			switch {
 			case taskID == "" && outside != nil:
 				if err := s.startOutsideReview(ctx, q, now, r, pr, head, h, outside); err != nil {
+					if errors.Is(err, errNewerReview) {
+						return err
+					}
+
 					return refusedReviewError{err}
 				}
 
@@ -109,6 +113,24 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 
 	err = queue(outside)
 
+	// A review of another head was started since this delivery read the head: read it again, and supersede that
+	// review only if this head is still the pull request's.
+	for range maxHeadRechecks {
+		if !errors.Is(err, errNewerReview) {
+			break
+		}
+
+		if err = s.checkHead(ctx, pr, head, h, outside); err != nil {
+			break
+		}
+
+		if outside.stale {
+			return nil // the delivery of the current head reviews it
+		}
+
+		err = queue(outside)
+	}
+
 	var refused refusedReviewError
 	if errors.As(err, &refused) {
 		// Nothing of the review was kept; the head still waits pending (its repository is not registered, say).
@@ -123,6 +145,10 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 
 	return nil
 }
+
+// maxHeadRechecks bounds how often a delivery reads its pull request's head again while other heads' reviews keep
+// being started (errNewerReview).
+const maxHeadRechecks = 3
 
 // refusedReviewError is a review of a pull request no worker made that could not be created: its transaction is undone.
 type refusedReviewError struct{ err error }
