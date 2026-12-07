@@ -82,9 +82,11 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 
 When a node's home (`~/.hypomnema-node`) or binary (`<nodeHome>/bin/hypomnema-node`) is deleted, repair it in place
 without registering a new node. `hypomnema-node install` is repeatable: it rewrites `config.json`, replaces the binary,
-checks connectivity, and restarts the service (`internal/node/install.go`). This follows the same in-place re-registration
-pattern as GitHub Actions runner (`config.sh --replace`), Buildkite agent (`install.sh` + reusable registration token),
-and Gitea `act_runner` (`scripts/run.sh` re-running `register` when its state file is missing).
+checks connectivity, and restarts the service (`internal/node/install.go`). This follows the repeatable
+install/re-registration pattern of GitHub Actions runner (`config.sh --replace`, which replaces the runner record in
+place) and Buildkite agent (`install.sh` with a reusable registration token); Gitea `act_runner` similarly reuses its
+normal entrypoint (`scripts/run.sh` re-running `register` when its state file is missing), though its server creates a
+new runner record rather than keeping the old one.
 
 1. **Mint a replacement token on the control plane** (with `HYPOMNEMA_DATABASE_PATH` set):
 
@@ -123,7 +125,10 @@ and Gitea `act_runner` (`scripts/run.sh` re-running `register` when its state fi
    hypomnema nodes list
    ```
 
-   Confirm `<node>` keeps its original ID and shows `connected`.
+   Confirm `<node>` keeps its original ID and shows `connected`. If you passed `--no-start`, start the daemon first
+   (`hypomnema-node run` or your service manager) before checking `connected` and revoking the old token: `install`
+   runs a one-shot connectivity check (`Check`) that briefly updates `last_seen_at` and makes `nodes list` report
+   `connected` even before the daemon is running.
 
 4. **Revoke the lost token** on the control plane:
 
@@ -134,8 +139,14 @@ and Gitea `act_runner` (`scripts/run.sh` re-running `register` when its state fi
 
 - **What is kept:** the node keeps its ID, name, status, capacity and reserve settings (`--max`, `--reserve-cpu`,
   `--reserve-memory`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
-- **What is lost:** local state under `<nodeHome>` (`state.db`, `config.json`, `bin/hypomnema-node`), bare mirrors and
-  per-Task worktrees under `<worktreeRoot>` (default `<nodeHome>/worktrees`), per-Dispatch run directories and private
-  temp (`<nodeHome>/run/<dispatch>/tmp`), shared caches (`<nodeHome>/cache`), and locally installed managed CLIs/skills
-  (which the daemon re-syncs from the control plane after reconnecting). Any in-flight Dispatches whose shims or
-  worktrees were removed cannot complete and will time out or be retried by the control plane.
+- **What is lost:** depends on which directory was deleted:
+  - **Only the binary (`<nodeHome>/bin/hypomnema-node`):** local state, worktrees, mirrors, run directories, private
+    temp, caches, and synced CLIs/skills are kept; `install` replaces the binary and rewrites `config.json` with the new
+    token.
+  - **`<nodeHome>`:** local state under `<nodeHome>` (`state.db`, `config.json`, `bin/hypomnema-node`), per-Dispatch run
+    directories and private temp (`<nodeHome>/run/<dispatch>/tmp`), shared caches (`<nodeHome>/cache`), locally
+    installed managed CLIs/skills (which the daemon re-syncs from the control plane after reconnecting), and bare
+    mirrors/worktrees when `<worktreeRoot>` is the default `<nodeHome>/worktrees`. (When `<worktreeRoot>` is outside
+    `<nodeHome>`, bare mirrors and per-Task worktrees are lost only if `<worktreeRoot>` itself was deleted.) Any
+    in-flight Dispatches whose shims or worktrees were removed cannot complete and will time out or be retried by the
+    control plane.
