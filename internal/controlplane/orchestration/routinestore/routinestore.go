@@ -284,6 +284,42 @@ func DeliveryFailure(ds []Delivery) string {
 	return strings.Join(out, "; ")
 }
 
+// DeliveryLines formats how a run went to each destination, one line each.
+func DeliveryLines(ds []Delivery) string {
+	lines := make([]string, len(ds))
+
+	for i, d := range ds {
+		lines[i] = "- " + d.To + ": " + strings.ReplaceAll(d.Delivery, "_", " ")
+		if d.Error != "" {
+			lines[i] += ": " + d.Error
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// DeliveryReport formats the owner-facing title and message for a run whose external delivery failed or ended
+// unknown (issue #1890, Z3). ok is false for delivered, empty or non-delivering runs.
+func DeliveryReport(routineName string, run RoutineRun) (title, text string, ok bool) {
+	out := strings.TrimSpace(run.Output)
+
+	switch run.Delivery {
+	case DeliveryNotDelivered:
+		return fmt.Sprintf("Routine %q delivery failed", routineName),
+			fmt.Sprintf("Routine %q ran (%s), but what it printed was not delivered to each of its "+
+				"destinations:\n%s\n\n%s", routineName, run.ID, DeliveryLines(run.Deliveries), out),
+			true
+	case DeliveryUnknown:
+		return fmt.Sprintf("Routine %q delivery is unknown", routineName),
+			fmt.Sprintf("Routine %q ran (%s); whether what it printed reached each of its destinations is "+
+				"unknown:\n%s\nLook in that chat before sending it again.\n\n%s", routineName, run.ID,
+				DeliveryLines(run.Deliveries), out),
+			true
+	default:
+		return "", "", false
+	}
+}
+
 func deliveriesJSON(ds []Delivery) (string, error) {
 	if len(ds) == 0 {
 		return "", nil

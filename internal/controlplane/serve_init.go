@@ -612,8 +612,8 @@ func initRoutines(
 	}
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
-	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
-	// whatsapp_send is (issue #1890).
+	// A script Routine's output goes to the messaging destinations the owner set for it (WhatsApp or Zalo), judged by
+	// the service proxy as whatsapp_send and zalo_send are (issue #1890).
 	return routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
 		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
