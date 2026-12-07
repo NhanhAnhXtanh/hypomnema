@@ -406,12 +406,18 @@ JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
 WHERE r.status = 'open'
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
-  AND d.result IS NOT NULL
+  AND d.result IS NOT NULL AND json_valid(d.result)
   AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
-  AND CASE WHEN json_valid(d.result) THEN (
-        SELECT count(*) FROM json_each(d.result, '$.evidence') e
-        WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request')) ELSE 0 END
-      > (SELECT count(*) FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '')
+  AND CASE
+        WHEN EXISTS (SELECT 1 FROM json_each(d.result, '$.evidence') e
+                     WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request'))
+          THEN (SELECT count(*) FROM json_each(d.result, '$.evidence') e
+                WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request'))
+               > (SELECT count(*) FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '')
+        ELSE (instr(coalesce(json_extract(d.result, '$.summary'), ''), '/pull/') > 0
+              OR instr(coalesce(json_extract(d.result, '$.summary'), ''), '/-/merge_requests/') > 0)
+             AND NOT EXISTS (SELECT 1 FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '')
+      END
 `
 
 type ListUnlookedReportDispatchesRow struct {
@@ -422,7 +428,8 @@ type ListUnlookedReportDispatchesRow struct {
 }
 
 // Non-reviewer Dispatches of open Runs with a repository whose report names more pull requests than it has
-// pull_request_lookups URLs (issues #2128, #2278).
+// pull_request_lookups URLs (issues #2128, #2278): by its evidence, or, with none there, by a pull request's URL in
+// its summary while none was found.
 func (q *Queries) ListUnlookedReportDispatches(ctx context.Context) ([]ListUnlookedReportDispatchesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUnlookedReportDispatches)
 	if err != nil {

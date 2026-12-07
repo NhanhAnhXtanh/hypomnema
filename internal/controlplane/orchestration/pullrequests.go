@@ -26,15 +26,15 @@ import (
 // (followups.go). Merged or closed wakes the coordinator, which then finishes the Run or decides. Each Dispatch's
 // report is settled once: a follow-up's new Dispatch reports again.
 //
-// The pull request is found by the Task's branch at the host, not by a sentence in the worker's summary (issue
-// #1168), as Coder's gitsync resolves a chat's pull request from its branch (coderd/x/gitsync/gitsync.go:282-343)
-// and Orca, t3code and Hermes find one by its head branch. The worker's pull_request evidence is a hint, read
-// first and dropped when its head branch is another that has its own; with none on the branch it is kept, and one
-// in another repository of the Run's host is followed too, a Dispatch having as many as its report names (issue
-// #2278: workers on GitLab push branches they name, and a Task may open one in each of two repositories). What was
-// found is kept (pull_request_lookups), as Coder keeps the URL, so a pull request that merged, and is no longer open
-// on its branch, is still read. Whether auto-merge is
-// armed is read from the host too: a conflict or a failed check is sent to the author only then, as before only a
+// The pull request is found by the Task's branch at the host first (issue #1168), as Coder's gitsync resolves a
+// chat's pull request from its branch (coderd/x/gitsync/gitsync.go:282-343) and Orca, t3code and Hermes find one by
+// its head branch. The pull requests the worker's report names (its evidence, else the URLs of its summary) are
+// hints, read first and dropped when the head branch is another that has its own; with none on the branch one is
+// kept, and those in other repositories of the Run's host are followed too, beside the branch's, a Dispatch having
+// as many as its report names (issue #2278: workers on GitLab push branches they name, and a Task may open one in
+// each of two repositories). What was found is kept (pull_request_lookups), as Coder keeps the URL, so a pull
+// request that merged, and is no longer open on its branch, is still read. Whether auto-merge is armed is read from
+// the host too: a conflict or a failed check is sent to the author only then, as before only a
 // pull request left with auto-merge on was followed; a merge or a close wakes the coordinator either way.
 
 // Looking up a branch's pull request: a branch without one yet is looked up again every lookUpEvery for
@@ -324,7 +324,7 @@ func (s *Service) PullRequestsToFollow(ctx context.Context, found bool) ([]Follo
 }
 
 // followedRequestsOf lists what to read of task's last Dispatch: each pull request found for it or named by its
-// report, unless already settled, or, with none, its branch's within the lookup window. A pull request of the Run's
+// report, unless already settled, and, with none of the Run's repository, its branch's within the lookup window. A pull request of the Run's
 // repository is read with the Task's branch: the branch's own one wins over a report naming another, and the named
 // one is kept when the branch has none, as when the worker pushed a branch it named itself (issue #2278). One in
 // another repository of the Run's host is read by its URL, with that repository's Connection (issue #2278).
@@ -425,19 +425,23 @@ func followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, ta
 		out = append(out, f)
 	}
 
-	if len(candidates) > 0 {
+	if slices.ContainsFunc(candidates, func(c candidate) bool { return c.req.Repo == repo }) {
 		return out, nil
 	}
 
-	settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
-		TaskID: nullString(task.ID), DispatchID: nullString(d.ID),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reading what task %s's pull request did: %w", task.ID, err)
-	}
+	// None of the Run's repository is known yet: its branch is looked up too, beside those of other repositories,
+	// as the worker opens its own on the branch it was given (node/runner's prompt).
+	if len(candidates) == 0 {
+		settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
+			TaskID: nullString(task.ID), DispatchID: nullString(d.ID),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading what task %s's pull request did: %w", task.ID, err)
+		}
 
-	if settled > 0 {
-		return nil, nil
+		if settled > 0 {
+			return nil, nil
+		}
 	}
 
 	lookup, err := q.PullRequestLookupOf(ctx, d.ID)
@@ -447,12 +451,12 @@ func followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, ta
 	case err != nil:
 		return nil, fmt.Errorf("reading the pull request found for task %s: %w", task.ID, err)
 	case now-lookup.Since > lookUpWindow.Milliseconds():
-		return nil, nil
+		return out, nil
 	default:
 		base.lookedUp = true
 	}
 
-	return []FollowedRequest{base}, nil
+	return append(out, base), nil
 }
 
 // evidenceHint is the one pull request of the Run's repository a report's evidence names, if it names one.
@@ -479,19 +483,30 @@ func evidenceHint(result Result, repo githost.Repo, kindOf func(string) (githost
 	return hint
 }
 
-// evidenceRequests are the pull requests a report's evidence names on the host of repo, in any of its repositories
-// (issue #2278), each once.
+// evidenceRequests are the pull requests a report names on the host of repo, in any of its repositories (issue
+// #2278), each once: those of its evidence, or, when its evidence names none, the URLs of its summary, the only part
+// of a report finish requires.
 func evidenceRequests(result Result, repo githost.Repo, kindOf func(string) (githost.Kind, bool)) []githost.Request {
 	var out []githost.Request
 
-	for _, e := range result.Evidence {
-		if e.Kind != "pull_request" && e.Kind != "merge_request" {
-			continue
-		}
-
-		if r := requestOnHost(e.Ref, repo, kindOf); r != nil && !slices.Contains(out, *r) {
+	add := func(ref string) {
+		if r := requestOnHost(ref, repo, kindOf); r != nil && !slices.Contains(out, *r) {
 			out = append(out, *r)
 		}
+	}
+
+	for _, e := range result.Evidence {
+		if e.Kind == "pull_request" || e.Kind == "merge_request" {
+			add(e.Ref)
+		}
+	}
+
+	if len(out) > 0 {
+		return out
+	}
+
+	for _, ref := range reviewURL.FindAllString(result.Summary, -1) {
+		add(strings.TrimRight(ref, ".,;:!?"))
 	}
 
 	return out
