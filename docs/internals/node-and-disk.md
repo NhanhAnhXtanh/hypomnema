@@ -126,9 +126,9 @@ new runner record rather than keeping the old one.
    ```
 
    Confirm `<node>` keeps its original ID and shows `connected`. If you passed `--no-start`, start the daemon first
-   (`hypomnema-node run` or your service manager) before checking `connected` and revoking the old token: `install`
-   runs a one-shot connectivity check (`Check`) that briefly updates `last_seen_at` and makes `nodes list` report
-   `connected` even before the daemon is running.
+   (`"<nodeHome>/bin/hypomnema-node" run --home "<nodeHome>"` or your service manager) before checking `connected` and
+   revoking the old token: `install` runs a one-shot connectivity check (`Check`) that briefly updates `last_seen_at`
+   and makes `nodes list` report `connected` even before the daemon is running.
 
 4. **Revoke the lost token** on the control plane:
 
