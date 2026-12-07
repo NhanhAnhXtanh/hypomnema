@@ -209,8 +209,8 @@ func (s *Server) underAccounts(
 	}
 	var cooling *CoolingError
 	if errors.As(err, &cooling) {
-		if now := s.svc.clock.Now(); runtime == codexRuntime && cooling.Until.Sub(now) > codexWaitsUpTo {
-			return accountCoolingResponse("/v1/responses", cooling.Until, cooling.Code, now), nil
+		if now := s.svc.clock.Now(); runtime == codexRuntime && cooling.Until.Sub(now) > codexWaitsUpToFor(ctx) {
+			return accountCoolingResponse(ctx, "/v1/responses", cooling.Until, cooling.Code, now), nil
 		}
 		// 429 with the time the first account is free again, as CLIProxyAPI
 		// answers when every credential cools (9router answers 503), and why
