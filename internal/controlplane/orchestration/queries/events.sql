@@ -93,12 +93,14 @@ SELECT * FROM pull_request_lookups
 WHERE dispatch_id IN (sqlc.slice('dispatch_ids')) AND url <> '' AND state <> '';
 
 -- name: MergedCIWaits :many
--- The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
--- #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci
--- escalation of that Task for that commit. From the open Runs of the repository by runs_open_repo to their events by
--- events_run.
+-- The merged pull requests of a repository that open Runs wait on and whose CI on their base no wake-up has told yet
+-- (issue #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no
+-- merged_ci escalation of that Task for that commit. Its repository is the payload's (repo) when the pull request is
+-- in another repository of the Run's host (issue #2278), else the Run's. From the open Runs of the host by
+-- runs_open_repo to their events by events_run.
 SELECT r.repo_host, r.repo, e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
-WHERE r.status = 'open' AND r.repo_host = @repo_host AND lower(r.repo) = lower(@repo)
+WHERE r.status = 'open' AND r.repo_host = @repo_host
+  AND lower(coalesce(json_extract(e.payload, '$.repo'), r.repo)) = lower(@repo)
   AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
   AND json_extract(e.payload, '$.state') = 'merged'
   AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
@@ -160,26 +162,19 @@ WHERE t.run_id = @run_id AND d.result IS NOT NULL AND t.profile <> 'reviewer' AN
 
 -- name: ListUnlookedReportDispatches :many
 -- Non-reviewer Dispatches of open Runs with a repository whose report names more pull requests than it has
--- pull_request_lookups URLs (issues #2128, #2278): by its evidence, or, with none there, by a pull request's URL in
--- its summary while none was found.
+-- pull_request_lookups URLs (issues #2128, #2278).
 SELECT d.id AS dispatch_id, d.result, r.repo_host, r.repo
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
 WHERE r.status = 'open'
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
-  AND d.result IS NOT NULL AND json_valid(d.result)
+  AND d.result IS NOT NULL
   AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
-  AND CASE
-        WHEN EXISTS (SELECT 1 FROM json_each(d.result, '$.evidence') e
-                     WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request'))
-          THEN (SELECT count(*) FROM json_each(d.result, '$.evidence') e
-                WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request'))
-               > (SELECT count(*) FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '')
-        ELSE (instr(coalesce(json_extract(d.result, '$.summary'), ''), '/pull/') > 0
-              OR instr(coalesce(json_extract(d.result, '$.summary'), ''), '/-/merge_requests/') > 0)
-             AND NOT EXISTS (SELECT 1 FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '')
-      END;
+  AND CASE WHEN json_valid(d.result) THEN (
+        SELECT count(*) FROM json_each(d.result, '$.evidence') e
+        WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request')) ELSE 0 END
+      > (SELECT count(*) FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '');
 
 -- name: PullRequestLatestState :one
 -- What the Run's last pull_request escalation about a pull request said (issue #1802): merged, closed, reopened,

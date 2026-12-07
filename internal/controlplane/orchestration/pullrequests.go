@@ -26,9 +26,9 @@ import (
 // (followups.go). Merged or closed wakes the coordinator, which then finishes the Run or decides. Each Dispatch's
 // report is settled once: a follow-up's new Dispatch reports again.
 //
-// The pull request is found by the Task's branch at the host first (issue #1168), as Coder's gitsync resolves a
-// chat's pull request from its branch (coderd/x/gitsync/gitsync.go:282-343) and Orca, t3code and Hermes find one by
-// its head branch. The pull requests the worker's report names (its evidence, else the URLs of its summary) are
+// The pull request is found by the Task's branch at the host, not by a sentence in the worker's summary (issue
+// #1168), as Coder's gitsync resolves a chat's pull request from its branch (coderd/x/gitsync/gitsync.go:282-343)
+// and Orca, t3code and Hermes find one by its head branch. The pull requests the worker's evidence names are
 // hints, read first and dropped when the head branch is another that has its own; with none on the branch one is
 // kept, and those in other repositories of the Run's host are followed too, beside the branch's, a Dispatch having
 // as many as its report names (issue #2278: workers on GitLab push branches they name, and a Task may open one in
@@ -483,30 +483,20 @@ func evidenceHint(result Result, repo githost.Repo, kindOf func(string) (githost
 	return hint
 }
 
-// evidenceRequests are the pull requests a report names on the host of repo, in any of its repositories (issue
-// #2278), each once: those of its evidence, or, when its evidence names none, the URLs of its summary, the only part
-// of a report finish requires.
+// evidenceRequests are the pull requests a report's evidence names on the host of repo, in any of its repositories
+// (issue #2278), each once. Its summary is not read (issue #1168): finish refuses a summary naming one its evidence
+// does not (node/workertools).
 func evidenceRequests(result Result, repo githost.Repo, kindOf func(string) (githost.Kind, bool)) []githost.Request {
 	var out []githost.Request
 
-	add := func(ref string) {
-		if r := requestOnHost(ref, repo, kindOf); r != nil && !slices.Contains(out, *r) {
+	for _, e := range result.Evidence {
+		if e.Kind != "pull_request" && e.Kind != "merge_request" {
+			continue
+		}
+
+		if r := requestOnHost(e.Ref, repo, kindOf); r != nil && !slices.Contains(out, *r) {
 			out = append(out, *r)
 		}
-	}
-
-	for _, e := range result.Evidence {
-		if e.Kind == "pull_request" || e.Kind == "merge_request" {
-			add(e.Ref)
-		}
-	}
-
-	if len(out) > 0 {
-		return out
-	}
-
-	for _, ref := range reviewURL.FindAllString(result.Summary, -1) {
-		add(strings.TrimRight(ref, ".,;:!?"))
 	}
 
 	return out
@@ -586,6 +576,10 @@ func (s *Service) settlePullRequest(ctx context.Context, f FollowedRequest, outc
 
 		if f.MergeCommit != "" && f.Base != "" {
 			payload["base"], payload["merge_commit"] = f.Base, f.MergeCommit
+			// The repository whose CI is waited on, when not the Run's (issue #2278; mergedci.go).
+			if f.Repo.Path != "" {
+				payload["repo"] = f.Repo.Path
+			}
 		}
 
 		if note != "" {
