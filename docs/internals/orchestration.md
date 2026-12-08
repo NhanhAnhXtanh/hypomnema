@@ -79,6 +79,21 @@ worker itself.
   worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
   (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
   never marked.
+- **Named-only nodes and Tasks that name a node.** A Task may name a node (`tasks.node_id`, `tasks create --node`, by
+  id or name, checked at create); a node may be `named_only` (`hypomnema nodes set <node> --named-only on|off`, the
+  API's `named_only`, the Machines page menu). `nodeLoad.chooses` (`placement.go`) filters every new Conversation:
+  a Task that names a node goes only there, one that names none never goes to a `named_only` node, and the waiting
+  reasons (`anyReaches`, `anyHas`, `anyAtLimit`, ...) count only those nodes. Retries and recovery after a lost node
+  start new Conversations through `pickNode`; a hand-off to another chain entry or after a failed resume
+  (`placeHandoff`) stays in its worktree only on a node the Task may choose, else starts through `placeNew`; and a
+  direct `CreateDispatch` of a new Conversation is refused elsewhere (`conversationFor`). A Conversation that goes on
+  stays on its node, as a Kubernetes cordon leaves running pods. While the named node is offline or its machine is
+  off, the Task waits with `named_node_offline:<name>`, which is not escalated and which a busy account does not
+  hide (issue #2297).
+- **Per-repository review commit status.** `repos.review_status` (`reviewstatus.go`, `reviewgate.go`, issue #2265)
+  controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
+  GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
+  their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
   and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
   rules.

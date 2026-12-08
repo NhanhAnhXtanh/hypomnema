@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connection",
+  "description": "The bundled connection page signs in and opens the server. The server's pages get no command.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "allow-connection",
+    "allow-resume",
+    "allow-test",
+    "allow-sign-in",
+    "allow-open-server",
+    "allow-sign-out",
+    "allow-remove-server"
+  ]
+}

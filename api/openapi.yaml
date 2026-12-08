@@ -722,8 +722,8 @@ paths:
     patch:
       operationId: UpdateNode
       summary: >-
-        Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it
-        runs stay
+        Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that
+        name it (owner only); its id, its tokens and what it runs stay
       requestBody:
         required: true
         content:
@@ -7890,7 +7890,7 @@ components:
         uses:
           type: array
           maxItems: 16
-          items: { type: string, pattern: "^[a-z][a-z0-9-]{0,30}:[a-z0-9][a-z0-9-]{0,30}$" }
+          items: { type: string, pattern: "^[a-z][a-z0-9-]{0,30}([.][a-z0-9-]{1,63}){0,8}:[a-z0-9][a-z0-9-]{0,30}$" }
           description: >-
             The Connections the Run's workers may use, each as integration:label, such as google:work. None by
             default. A coordinator may give only Connections the owner allowed for chats.
@@ -7946,7 +7946,8 @@ components:
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
             available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
             active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node,
-            no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free
+            no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and
+            named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
             for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
             after it, a line for each other entry of the chain saying why it cannot run now: resting until when,
             skipped because it already answered the Task or is of the author's vendor, or no node or account fits;
@@ -7965,6 +7966,9 @@ components:
         pr_base:
           type: string
           description: The base of the pull request it opens when it is not the Run's base.
+        node_id:
+          type: string
+          description: The node the Task names and runs only on (issue #2297); left out for a Task that names none.
     PullRequestStatus:
       type: string
       enum: [open, draft, merged, closed]
@@ -8310,6 +8314,14 @@ components:
           description: >-
             With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the
             Run's base.
+        node:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs
+            stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs
+            on any node that is not named_only. Refused when no node has that id or name.
     DispatchStatus:
       type: string
       enum: [queued, starting, running, stopping, unknown, stop_unknown, succeeded, failed, gated, canceled, expired, abandoned]
@@ -8360,6 +8372,27 @@ components:
         activity:
           type: string
           description: One line about the newest thing the worker said or did.
+        memory_peak_bytes:
+          type: integer
+          format: int64
+          description: >-
+            The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its
+            node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS,
+            Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+        cpu_usec:
+          type: integer
+          format: int64
+          description: >-
+            The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat
+            usage_usec (issue #2287). Absent when the node could not read it.
+        cpu_user_usec:
+          type: integer
+          format: int64
+          description: The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+        cpu_system_usec:
+          type: integer
+          format: int64
+          description: The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
     TranscriptItemKind:
       type: string
       enum: [message, reasoning, tool_call, tool_result, notice]
@@ -8555,7 +8588,7 @@ components:
     Node:
       type: object
       required:
-        [id, name, status, reserved, allocatable, requested, runtimes, connected, active, created_at]
+        [id, name, status, named_only, reserved, allocatable, requested, runtimes, connected, active, created_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -8567,6 +8600,11 @@ components:
           description: >-
             The node's optional cap on the Dispatches it runs at once; left out for none, when the requests of its
             Dispatches against its allocatable decide (issue #731).
+        named_only:
+          type: boolean
+          description: >-
+            The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however
+            free it is.
         reserved:
           $ref: "#/components/schemas/Resources"
           description: What the owner keeps back from the node's capacity for what else runs on it.
@@ -8667,6 +8705,11 @@ components:
           description: >-
             What the owner keeps back from the node's capacity for what else runs on it (issue #731); both parts
             are set together.
+        named_only:
+          type: boolean
+          description: >-
+            Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries,
+            hand-offs and recovery never go there. What it runs goes on.
     NewTerminal:
       type: object
       additionalProperties: false
@@ -9365,7 +9408,7 @@ components:
         group: { $ref: "#/components/schemas/ListeningGroup" }
         code:
           $ref: "#/components/schemas/ListeningCode"
-          description: Why its last reading did not pass, when it is broken or was read in part.
+          description: Why its last reading did not pass, when it is broken, was read in part, or is unverified after a failed reading.
         regressed:
           type: boolean
           description: It passed on an earlier day and fails today.
@@ -10441,10 +10484,11 @@ components:
           items: { $ref: "#/components/schemas/WhatsAppChannel" }
     WhatsAppChannelMode:
       type: string
-      enum: [owner, allowlist, everyone]
+      enum: [owner, allowlist, groups, everyone]
       description: >-
-        Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who
-        writes to the number. In a group that is on, the same choice applies to each member.
+        Who may talk through the Channel: its owner only, the owner and the people he added, the owner and
+        current members of its switched-on groups (in the group and by direct message), or anyone who writes
+        to the number. In a group that is on, the same choice applies to each member.
     WhatsAppChannelSettings:
       type: object
       additionalProperties: false
@@ -11473,7 +11517,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, created_at]
+      required: [name, host, path, review_status, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -11494,6 +11538,12 @@ components:
           description: >-
             The SSH host's public keys the owner confirmed, one "<type>
             <base64>" a line; nodes trust the host under them alone.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their
+            verdicts.
         bot:
           type: string
           description: >-
@@ -11586,6 +11636,12 @@ components:
             The SSH host's public keys, as `ssh-keyscan -p <port> <host>`
             prints them; required with ssh_url. Nodes trust the host under
             them alone, never on first use.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing
+            repository on the same host keeps its setting.
     NodeList:
       type: object
       required: [data]
@@ -12828,10 +12884,11 @@ components:
         moved_on_reason:
           type: string
           description: >-
-            Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's
-            attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters,
-            such as `provider of model "primary": no first event for 2m; provider of model "backup": connection
-            closed` (issue #1550); absent when it moved on from none.
+            Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a
+            network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal
+            with its HTTP status and error text, or every account of a target resting (issue #2282), such as
+            `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded):
+            busy`; absent when it moved on from none.
         model_base:
           type: string
           description: >-
@@ -13298,7 +13355,8 @@ components:
         Where a value comes from; codex is the window Codex itself gives a Codex
         subscription's model, antigravity the window or largest output
         CLIProxyAPI's registry gives an Antigravity subscription's model,
-        opencode_go the one OpenCode Go's model list gives a Go model, qoder
+        opencode_go the one OpenCode's model list gives an OpenCode Go or
+        OpenCode Free model, qoder
         the one a Qoder account's model list gives, else 9router-go's table of
         Qoder's models.
       enum: [set, models_dev, codex, antigravity, opencode_go, qoder, unknown]

@@ -7,8 +7,11 @@ and filters jobs by surface (`go`, `web`, and `web_server`, issue #2209):
 Go jobs (`Static`, `Unit`, `Race`) run on Go/shared/migration/OpenAPI/tooling/CI changes;
 web client jobs (`Web checks`, `Web e2e`) run on `web/**`, `api/openapi.yaml`, `Makefile`, or `.github/**` changes;
 `Web e2e (server)` runs on `web/**`, `api/**`, `internal/controlplane/**`, `internal/shared/**`, `go.mod`, `go.sum`, `Makefile`, or `.github/**` changes;
-and `Web build` runs whenever either `web` or `web_server` is active.
-On non-docs pushes to `main` and manual dispatches, every surface runs.
+and `Web build` runs whenever `web`, `web_server` or `windows` is active.
+On non-docs pushes to `main` and manual dispatches, every surface runs, except `macos` and `windows`:
+`Mac app` runs only when `apps/macos/**`, `apps/shared/**`, `api/openapi.yaml`, `Makefile` or `ci.yml` changes,
+on `main` too, and on manual dispatches (issue #2316);
+`Windows app` runs only when `apps/windows/**` changes, on `main` too, and on manual dispatches, with `Web build` for the web client it serves (issue #2298).
 On pushes to `main` `Changes` diffs the checked-out repository.
 `Required` is the branch protection check. It runs after every check, including
 the Unit, Race and browser matrices. It requires every job whose surface gate is active to succeed
@@ -23,6 +26,8 @@ A failed, cancelled, or unexpectedly skipped job makes the gate fail.
 | Web checks | All code runs lint and unit test the web client. All code runs also check unused code (knip) and formatting. PRs check the generated web API client when its inputs or outputs change. Pushes and manual dispatches also run the Zalo bridge and pi extension checks. |
 | Web build | One production frontend build. The build also typechecks the web client. The cache uses the tracked web tree, Node version and runner platform. The job shares `web/dist` as a run artifact. |
 | Web e2e | Eight Playwright shards share the desktop and phone projects at test-level granularity. Each starts only Vite preview using the shared web build. |
+| Mac app | On `macos-latest` with Xcode 26.3: `make swift-api-check` (the Swift client generated from `api/openapi.yaml`), `make swift-lint` (swift-format), `swift test` of `apps/shared/HypomnemaKit`, the XcodeGen project, an XCUITest (`apps/macos/UITests`) that signs in to a stand-in server (`stub-server.py`), closes and reopens the app and screenshots the Connection window, the signed-in web view and the menu bar item, then a Release universal build zipped unsigned (ad-hoc signature only). Uploads the zip and the screenshots as artifacts. |
+| Windows app | On `windows-latest`: `cargo fmt --check`, `clippy -D warnings` and `cargo test` of `apps/windows/src-tauri`, the NSIS installer (`tauri build`), and `apps/windows/tests/smoke.mjs`, which drives the built app over WebView2's DevTools port against the control plane with the web client from `Web build` (`web/tests/server`, built on the runner, behind `tests/front.mjs`'s HTTPS), a stand-in second server (`tests/fake-server.mjs`) and a stand-in GitHub for the GitHub App's registration and installation (`tests/fake-github.mjs`, reached through its proxy), with a certificate the runner trusts. Uploads the installer and the smoke screenshots as artifacts. |
 | Web e2e (server) | Runs Playwright's `server` project (`web/tests/server.spec.ts`) against the Go control plane (`go run ./tests/server`) embedding the shared web build. |
 
 All Go jobs (`Static`, `Unit`, `Race`, `Web e2e (server)`) share one `~/go/pkg/mod` cache
@@ -69,8 +74,14 @@ The GitHub App observes PRs when they open, reopen or receive a push. Owner and 
 without a worker association get `success` with “no review needed.” Docs-only work can use a quick
 Task, the same exemption as other quick work. A quick Task must report publishing that exact head
 through `publish_branch` to qualify. The follower also picks up open worker heads while their Runs
-are active and keeps looking up quick heads after their Runs finish. GitLab uses the existing
-`review` commit status and quick-head lookup.
+are active and keeps looking up quick heads after their Runs finish.
+
+Posting the review commit status is configurable per repository (`hypomnema repos set <name>
+--review-status on|off`, API `review_status`, and the web Repositories form; issue #2265). It
+defaults to on for GitHub (`hypomnema/review`) and off for GitLab (where commit statuses appear as
+an external pipeline stage; when enabled on GitLab it posts `review`). When off, reviews still run
+on every head and record their verdicts for the Run and coordinator Bot, while no pending, success,
+or failed status is posted.
 
 The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic
 token with `repo` scope. The GitHub App reads PRs and receives webhook deliveries. The follower retries

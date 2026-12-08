@@ -164,6 +164,50 @@ func TestFinishIsRecordedInTheBridge(t *testing.T) {
 	assert.Contains(t, text(t, c.read()), "needs a summary")
 }
 
+// Scenario (issue #2278): the control plane follows only the pull requests a
+// report's evidence names, so finish refuses a summary that names one the
+// evidence does not, and records nothing; with it in the evidence, or with no
+// pull or merge request in the summary, the report is recorded.
+func TestFinishRefusesAPullRequestNamedOnlyInTheSummary(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mr = "https://git.example/mobility/vmap-cdp/-/merge_requests/43"
+		pr = "https://github.com/kl3inIT/second-bite/pull/7"
+	)
+
+	finish := func(summary string, evidence []map[string]string) (string, bool) {
+		c := newClient(t)
+		c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+			"name": "finish", "arguments": map[string]any{"summary": summary, "evidence": evidence},
+		}})
+		reply := text(t, c.read())
+
+		_, ok, err := bridge.Finished(c.dir)
+		require.NoError(t, err)
+
+		return reply, ok
+	}
+
+	reply, ok := finish("Opened "+mr+".", []map[string]string{{"kind": "commit", "ref": "0123abcd"}})
+	assert.False(t, ok, "nothing is recorded")
+	assert.Contains(t, reply, mr)
+	assert.Contains(t, reply, "evidence")
+
+	reply, ok = finish("Opened "+pr+" and "+mr+".", []map[string]string{{"kind": "pull_request", "ref": pr}})
+	assert.False(t, ok, "one of two is missing from the evidence")
+	assert.Contains(t, reply, mr)
+	assert.NotContains(t, reply, pr)
+
+	_, ok = finish("Opened "+mr+", green; see "+pr+".", []map[string]string{
+		{"kind": "pull_request", "ref": mr}, {"kind": "pull_request", "ref": "kl3inIT/second-bite#7"},
+	})
+	assert.True(t, ok, "each is in the evidence, the GitHub one by its short form")
+
+	_, ok = finish("Fixed it; CI https://github.com/kl3inIT/second-bite/actions/runs/1 is green.", nil)
+	assert.True(t, ok, "no pull or merge request in the summary")
+}
+
 // Scenario: the worker asks and waits. Progress notifications keep the call
 // alive while it waits; the answer the runner writes ends the call.
 func TestAskWaitsWithProgressUntilAnswered(t *testing.T) {

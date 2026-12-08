@@ -528,6 +528,10 @@ type Dispatch struct {
 	DeclinedLowDisk  int64
 	StopReason       sql.NullString
 	ResumeFailed     int64
+	MemoryPeakBytes  sql.NullInt64
+	CpuUsec          sql.NullInt64
+	CpuUserUsec      sql.NullInt64
+	CpuSystemUsec    sql.NullInt64
 }
 
 type DispatchCheckpoint struct {
@@ -1170,6 +1174,7 @@ type Node struct {
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
 	BootID              string
+	NamedOnly           int64
 	UnavailableReason   sql.NullString
 }
 
@@ -1316,14 +1321,15 @@ type RemovedBot struct {
 }
 
 type Repo struct {
-	Name       string
-	Host       string
-	Path       string
-	Base       sql.NullString
-	CreatedAt  int64
-	Connection sql.NullString
-	SshUrl     sql.NullString
-	SshHostKey sql.NullString
+	Name         string
+	Host         string
+	Path         string
+	Base         sql.NullString
+	CreatedAt    int64
+	Connection   sql.NullString
+	SshUrl       sql.NullString
+	SshHostKey   sql.NullString
+	ReviewStatus int64
 }
 
 type RestartBoot struct {
@@ -1620,6 +1626,7 @@ type Task struct {
 	PushBranch        sql.NullString
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
+	NodeID            sql.NullString
 }
 
 type TaskDep struct {

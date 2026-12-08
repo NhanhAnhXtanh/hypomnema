@@ -340,7 +340,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 					return err
 				}
 			}
+			// A Task waiting for the node it names says so, however busy its accounts are (issue #2297).
 			full := spec == nil && !r.gateway && !bound && p.full(r.runtime) &&
+				!strings.HasPrefix(reason, ReasonNamedNodeOffline) &&
 				(resolvesByItself(reason) || reason == ReasonNodesLowMemory)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
@@ -481,9 +483,19 @@ func groupOfRun(ctx context.Context, q *store.Queries, run store.Run) (string, i
 // node, where the worktree is, in that worktree. No reference has more than
 // one machine; Orca and t3code keep the working directory when a session
 // moves to another agent, and here that directory is on one node (inferred).
-func placeHandoff(p *placement, conv store.Conversation, b resolved, host where) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+// A node made named-only since takes no new Conversation of a Task that does
+// not name it (issue #2297), so the backup starts as new work does instead.
+func placeHandoff(p *placement, task store.Task, conv store.Conversation, b resolved, host where,
+	avoided map[string]avoid,
+) (*DispatchSpec, string) {
+	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) {
 		return nil, ""
+	}
+	if n, ok := p.nodes[conv.NodeID]; ok && !n.chooses(host) {
+		return placeNew(p, task, b, host, avoided)
+	}
+	if p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+		return nil, p.namedDown(host)
 	}
 
 	account := profilestore.GatewayAccountRef
@@ -577,7 +589,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// A Task the routing moved to another entry leaves its Conversation, which no model answered, for a new one in
 	// its worktree, as going back up its chain does (issue #1446).
 	if open && r.moved {
-		spec, reason := placeHandoff(p, conv, r, host)
+		spec, reason := placeHandoff(p, task, conv, r, host, avoided)
 		return spec, reason, nil
 	}
 
@@ -598,7 +610,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 
 		fits := p.checkNodeFit(conv.NodeID, conv.Runtime, host) == nil
 		if !fits {
-			return nil, ReasonNoNode, nil
+			return nil, or(p.namedDown(host), ReasonNoNode), nil
 		}
 		if len(r.chain) > 0 && r.gateway {
 			if !p.gatewayHasAccount(r.accounts) {
@@ -623,7 +635,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// worktree on the same node with a fresh Conversation so edited files are preserved (issue #688).
 	if last, err := q.LastDispatchOfTask(ctx, task.ID); err == nil && last.ResumeFailed == 1 {
 		if prevConv, err := q.GetConversation(ctx, last.ConversationID); err == nil {
-			spec, reason := placeHandoff(p, prevConv, r, host)
+			spec, reason := placeHandoff(p, task, prevConv, r, host, avoided)
 			if spec != nil || reason != "" {
 				return spec, reason, nil
 			}
@@ -649,12 +661,16 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 
 	n := p.pickNode(runtime, host, avoided)
 	if runtime == "" || n == nil {
+		if down := p.namedDown(host); down != "" {
+			return nil, down
+		}
+
 		// A Run without a repository has no host to reach: with no node connected, it has no node.
-		if host.host != "" && !p.anyReaches(host.host) {
+		if host.host != "" && !p.anyReaches(host) {
 			return nil, ReasonNoNodeReaches + host.host
 		}
 
-		if missing := p.anyHas(host.tools); missing != "" {
+		if missing := p.anyHas(host); missing != "" {
 			return nil, ReasonNoNodeHasTool + missing
 		}
 
@@ -719,6 +735,7 @@ func hostOf(run store.Run, task store.Task) where {
 	return where{
 		host: run.RepoHost.String, tools: toolsOf(splitUses(run.Uses)),
 		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid,
+		node:         task.NodeID.String,
 	}
 }
 
@@ -765,11 +782,11 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 }
 
 // resolvesByItself reports whether a wait ends without anyone acting: a
-// cooling account, or every node that could run it full now. Such a wait is
-// not escalated.
+// cooling account, every node that could run it full now, or the node it
+// names offline. Such a wait is not escalated.
 func resolvesByItself(reason string) bool {
 	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
-		reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+		reason == ReasonNodesFull || reason == ReasonNodesLowDisk || strings.HasPrefix(reason, ReasonNamedNodeOffline)
 }
 
 // waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane
@@ -1010,7 +1027,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		var spec *DispatchSpec
 		var wait string
 		if open {
-			spec, wait = placeHandoff(p, conv, earlier, host.asking(earlier))
+			spec, wait = placeHandoff(p, task, conv, earlier, host.asking(earlier), avoided)
 		} else {
 			spec, wait = placeNew(p, task, earlier, host.asking(earlier), avoided)
 		}

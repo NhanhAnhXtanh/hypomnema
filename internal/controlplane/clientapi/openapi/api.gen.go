@@ -4060,6 +4060,7 @@ func (e WebSearchRest) Valid() bool {
 const (
 	WhatsAppChannelModeAllowlist WhatsAppChannelMode = "allowlist"
 	WhatsAppChannelModeEveryone  WhatsAppChannelMode = "everyone"
+	WhatsAppChannelModeGroups    WhatsAppChannelMode = "groups"
 	WhatsAppChannelModeOwner     WhatsAppChannelMode = "owner"
 )
 
@@ -4069,6 +4070,8 @@ func (e WhatsAppChannelMode) Valid() bool {
 	case WhatsAppChannelModeAllowlist:
 		return true
 	case WhatsAppChannelModeEveryone:
+		return true
+	case WhatsAppChannelModeGroups:
 		return true
 	case WhatsAppChannelModeOwner:
 		return true
@@ -6066,7 +6069,16 @@ type Dispatch struct {
 	Activity *string `json:"activity,omitempty"`
 
 	// ChainEntry One-based position in the Task's effective routing chain.
-	ChainEntry   *int      `json:"chain_entry,omitempty"`
+	ChainEntry *int `json:"chain_entry,omitempty"`
+
+	// CpuSystemUsec The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+	CpuSystemUsec *int64 `json:"cpu_system_usec,omitempty"`
+
+	// CpuUsec The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+	CpuUsec *int64 `json:"cpu_usec,omitempty"`
+
+	// CpuUserUsec The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+	CpuUserUsec  *int64    `json:"cpu_user_usec,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	Effort       *string   `json:"effort,omitempty"`
 	Epoch        int       `json:"epoch"`
@@ -6079,10 +6091,13 @@ type Dispatch struct {
 	FallbackUntil *time.Time `json:"fallback_until,omitempty"`
 
 	// Handoff With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
-	Handoff *bool   `json:"handoff,omitempty"`
-	Id      string  `json:"id"`
-	Model   *string `json:"model,omitempty"`
-	NodeId  string  `json:"node_id"`
+	Handoff *bool  `json:"handoff,omitempty"`
+	Id      string `json:"id"`
+
+	// MemoryPeakBytes The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
+	Model           *string `json:"model,omitempty"`
+	NodeId          string  `json:"node_id"`
 
 	// ProfileVersionId The profile version it ran with; absent for Dispatches from before profiles.
 	ProfileVersionId *string         `json:"profile_version_id,omitempty"`
@@ -6412,7 +6427,7 @@ type GatewayModelEffort string
 type GatewayModelEfforts struct {
 	ModelsDev *[]GatewayModelEffort `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource    `json:"source"`
 	Value  *[]GatewayModelEffort `json:"value,omitempty"`
 }
@@ -6421,7 +6436,7 @@ type GatewayModelEfforts struct {
 type GatewayModelInput struct {
 	ModelsDev *[]GatewayModelInputKind `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource       `json:"source"`
 	Value  *[]GatewayModelInputKind `json:"value,omitempty"`
 }
@@ -6446,7 +6461,7 @@ type GatewayModelPrice struct {
 type GatewayModelReasoning struct {
 	ModelsDev *bool `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 	Value  *bool              `json:"value,omitempty"`
 }
@@ -6460,7 +6475,7 @@ type GatewayModelSettings struct {
 	Reasoning     *bool                    `json:"reasoning,omitempty"`
 }
 
-// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 type GatewayModelSource string
 
 // GatewayModelTarget defines model for GatewayModelTarget.
@@ -6474,7 +6489,7 @@ type GatewayModelTokens struct {
 	// ModelsDev What models.dev gives, when it gives one.
 	ModelsDev *int64 `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 
 	// Value The number of tokens used; absent when unknown.
@@ -6569,7 +6584,7 @@ type GatewayRequest struct {
 	// ModelBase The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
 	ModelBase *string `json:"model_base,omitempty"`
 
-	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+	// MovedOnReason Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
 	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
 	Outcome       GatewayRequestOutcome `json:"outcome"`
 
@@ -8612,6 +8627,9 @@ type NewRepo struct {
 	// Repo owner/name on GitHub, or the URL of a repository on a known host.
 	Repo string `json:"repo"`
 
+	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+	ReviewStatus *bool `json:"review_status,omitempty"`
+
 	// SshHostKey The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
 	SshHostKey *string `json:"ssh_host_key,omitempty"`
 
@@ -8677,6 +8695,9 @@ type NewTask struct {
 
 	// Model The model instead of the profile's, named with its provider as <provider>/<model>, such as opencode-go/deepseek-v4-pro (issue #1002); a name without its provider is refused.
 	Model *string `json:"model,omitempty"`
+
+	// Node The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs on any node that is not named_only. Refused when no node has that id or name.
+	Node *string `json:"node,omitempty"`
 
 	// PrBase With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the Run's base.
 	PrBase *NewTaskPrBase `json:"pr_base,omitempty"`
@@ -8814,6 +8835,9 @@ type Node struct {
 	MemoryLimit *NodeMemoryLimit `json:"memory_limit,omitempty"`
 	Name        string           `json:"name"`
 
+	// NamedOnly The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however free it is.
+	NamedOnly bool `json:"named_only"`
+
 	// Requested An amount of CPU and memory (issue
 	Requested Resources `json:"requested"`
 
@@ -8859,6 +8883,9 @@ type NodeChange struct {
 	// MaxDispatches The node's optional cap on the Dispatches it runs at once (issues #660, #731); 0 for none. The next scheduling pass places by it; Dispatches it already runs over a lower number go on.
 	MaxDispatches *int    `json:"max_dispatches,omitempty"`
 	Name          *string `json:"name,omitempty"`
+
+	// NamedOnly Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries, hand-offs and recovery never go there. What it runs goes on.
+	NamedOnly *bool `json:"named_only,omitempty"`
 
 	// Reserved An amount of CPU and memory (issue
 	Reserved *Resources `json:"reserved,omitempty"`
@@ -9300,6 +9327,9 @@ type Repo struct {
 	Host       string    `json:"host"`
 	Name       string    `json:"name"`
 	Path       string    `json:"path"`
+
+	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+	ReviewStatus bool `json:"review_status"`
 
 	// SshHostKey The SSH host's public keys the owner confirmed, one "<type> <base64>" a line; nodes trust the host under them alone.
 	SshHostKey *string `json:"ssh_host_key,omitempty"`
@@ -10491,6 +10521,9 @@ type Task struct {
 	Kind         TaskKind   `json:"kind"`
 	Model        *string    `json:"model,omitempty"`
 
+	// NodeId The node the Task names and runs only on (issue
+	NodeId *string `json:"node_id,omitempty"`
+
 	// NotBefore No new Dispatch starts before it (a back-off or a rate limit).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Position  int        `json:"position"`
@@ -10511,7 +10544,7 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -10586,6 +10619,9 @@ type TaskDetail struct {
 	LatestDispatch *Dispatch   `json:"latest_dispatch,omitempty"`
 	Model          *string     `json:"model,omitempty"`
 
+	// NodeId The node the Task names and runs only on (issue
+	NodeId *string `json:"node_id,omitempty"`
+
 	// NotBefore No new Dispatch starts before it (a back-off or a rate limit).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Position  int        `json:"position"`
@@ -10610,7 +10646,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -11759,7 +11795,7 @@ type WhatsAppChannel struct {
 	// LastError Why the last attempt to connect failed.
 	LastError *string `json:"last_error,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode WhatsAppChannelMode `json:"mode"`
 
 	// Name The Channel's name.
@@ -11819,7 +11855,7 @@ type WhatsAppChannelList struct {
 	Data []WhatsAppChannel `json:"data"`
 }
 
-// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 type WhatsAppChannelMode string
 
 // WhatsAppChannelPerson defines model for WhatsAppChannelPerson.
@@ -11839,7 +11875,7 @@ type WhatsAppChannelSettings struct {
 	Bot     *string `json:"bot,omitempty"`
 	Enabled *bool   `json:"enabled,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode *WhatsAppChannelMode `json:"mode,omitempty"`
 
 	// Owner The owner's own WhatsApp number, with its country code; needed to link a new Channel.
@@ -16642,14 +16678,14 @@ type ClientInterface interface {
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
 	RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateNodeWithBody Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /nodes/{node_id} (the `UpdateNode` operationId).
 	UpdateNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -24559,7 +24595,7 @@ func (c *Client) RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// UpdateNodeWithBody Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes any type of body and a specified content type.
 //
@@ -24576,7 +24612,7 @@ func (c *Client) UpdateNodeWithBody(ctx context.Context, nodeId NodeID, contentT
 	return c.Client.Do(req)
 }
 
-// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes a body of the `application/json` content type.
 //
@@ -48413,14 +48449,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
 	RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error)
 
-	// UpdateNodeWithBodyWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /nodes/{node_id} (the `UpdateNode` operationId).
 	UpdateNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateNodeResponse, error)
 
-	// UpdateNodeWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -73648,7 +73684,7 @@ func (c *ClientWithResponses) RemoveNodeWithResponse(ctx context.Context, nodeId
 	return ParseRemoveNodeResponse(rsp)
 }
 
-// UpdateNodeWithBodyWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73661,7 +73697,7 @@ func (c *ClientWithResponses) UpdateNodeWithBodyWithResponse(ctx context.Context
 	return ParseUpdateNodeResponse(rsp)
 }
 
-// UpdateNodeWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89341,7 +89377,7 @@ type ServerInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
 	RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// StartNodeDevice Ask a node to start the Android phone it holds (owner only). The node installs the emulator and the phone image at the first start, then boots the phone, which takes minutes; `GET /device` shows how it goes. Refused with 409 for a node that holds no phone and 503 for one that is not connected
@@ -118590,7 +118626,7 @@ type StrictServerInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
 	RemoveNode(ctx context.Context, request RemoveNodeRequestObject) (RemoveNodeResponseObject, error)
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(ctx context.Context, request UpdateNodeRequestObject) (UpdateNodeResponseObject, error)
 	// StartNodeDevice Ask a node to start the Android phone it holds (owner only). The node installs the emulator and the phone image at the first start, then boots the phone, which takes minutes; `GET /device` shows how it goes. Refused with 409 for a node that holds no phone and 503 for one that is not connected

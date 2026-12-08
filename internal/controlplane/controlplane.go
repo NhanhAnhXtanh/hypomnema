@@ -368,6 +368,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return err
 		})
 	tokens.app = app
+	svc.WithRepoAccess(tokens)
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
 	sshKey := &gitSSHKey{vault: secrets}

@@ -195,7 +195,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		var spec *DispatchSpec
 		if started {
 			var wait string
-			spec, wait = placeHandoff(p, conv, backup, host.asking(backup))
+			spec, wait = placeHandoff(p, task, conv, backup, host.asking(backup), avoided)
 			if wait != "" {
 				*tried = append(*tried, p.unplacedLine(name, backup, wait))
 				return nil, current, wait, nil
