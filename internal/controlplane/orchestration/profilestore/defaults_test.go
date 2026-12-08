@@ -20,7 +20,7 @@ func TestAFreshStoreGetsTheDeploymentProfiles(t *testing.T) {
 
 	applied, err := s.SeedDefaults(ctx, profiles.Files)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, profilestore.Roles, applied)
+	assert.ElementsMatch(t, profilestore.Roles, appliedNames(applied))
 
 	for _, role := range profilestore.Roles {
 		raw, err := profiles.Files.ReadFile(role + ".yaml")
@@ -50,7 +50,7 @@ func TestSeedingKeepsWhatTheOperatorMadeAndIsIdempotent(t *testing.T) {
 
 	applied, err := s.SeedDefaults(ctx, profiles.Files)
 	require.NoError(t, err)
-	assert.NotContains(t, applied, "reviewer")
+	assert.NotContains(t, appliedNames(applied), "reviewer")
 
 	got, err := s.GetProfile(ctx, "reviewer")
 	require.NoError(t, err)
@@ -117,4 +117,13 @@ func TestSeedingDoesNotBringBackADeletedProfile(t *testing.T) {
 		_, err = s.GetProfile(ctx, "explorer")
 		require.ErrorIs(t, err, storeerr.ErrNotFound)
 	})
+}
+
+func appliedNames(ps []profilestore.Profile) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.Name
+	}
+
+	return out
 }

@@ -252,6 +252,17 @@ func (q *Queries) GetProvider(ctx context.Context, name string) (Provider, error
 	return i, err
 }
 
+const hasSeededDefaultProfile = `-- name: HasSeededDefaultProfile :one
+SELECT EXISTS(SELECT 1 FROM seeded_default_profiles WHERE name = ?1) AS seeded
+`
+
+func (q *Queries) HasSeededDefaultProfile(ctx context.Context, name string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasSeededDefaultProfile, name)
+	var seeded bool
+	err := row.Scan(&seeded)
+	return seeded, err
+}
+
 const hideModel = `-- name: HideModel :exec
 INSERT INTO hidden_models (provider, model) VALUES (?1, ?2) ON CONFLICT DO NOTHING
 `
@@ -686,6 +697,20 @@ func (q *Queries) ProviderUses(ctx context.Context, pname sql.NullString) (Provi
 		&i.Targets,
 	)
 	return i, err
+}
+
+const recordSeededDefaultProfile = `-- name: RecordSeededDefaultProfile :exec
+INSERT INTO seeded_default_profiles (name, seeded_at) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type RecordSeededDefaultProfileParams struct {
+	Name string
+	Now  int64
+}
+
+func (q *Queries) RecordSeededDefaultProfile(ctx context.Context, arg RecordSeededDefaultProfileParams) error {
+	_, err := q.db.ExecContext(ctx, recordSeededDefaultProfile, arg.Name, arg.Now)
+	return err
 }
 
 const setProfileVersion = `-- name: SetProfileVersion :exec

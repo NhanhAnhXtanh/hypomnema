@@ -916,9 +916,13 @@ func (a appReviews) AppReviewed(ctx context.Context, r serviceproxy.AppReview) {
 // the control plane serves on, as publishBuiltinSkills does.
 func seedDefaultProfiles(ctx context.Context, svc *orchestration.Service, logger *slog.Logger) {
 	applied, err := svc.Profiles().SeedDefaults(ctx, deployprofiles.Files)
-	for _, name := range applied {
-		logger.InfoContext(ctx, "default profile applied", slog.String("event", "controlplane.default_profile"),
-			slog.String("profile", name))
+	for _, p := range applied {
+		logger.InfoContext(ctx, "default profile applied",
+			slog.String("event", "controlplane.default_profile"),
+			slog.String("profile", p.Name),
+			slog.String("version_id", p.VersionID),
+			slog.Int("profile_version", p.Version),
+			slog.String("source", "system"))
 	}
 
 	if err != nil {
