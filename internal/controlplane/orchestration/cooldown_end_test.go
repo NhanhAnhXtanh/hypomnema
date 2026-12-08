@@ -278,6 +278,7 @@ func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
 	setup := func(t *testing.T) (*world, Task) {
 		t.Helper()
 		w := roleWorld(t)
+		w.gatewayCooling("/v1/messages", claudeModel, t0.Add(60*time.Hour))
 		task := w.waitOnTheGateway(NewTask{Ref: "role", Kind: "narrow", Spec: "work"}, "/v1/responses", codexModel,
 			t0.Add(50*time.Hour))
 		w.alive(w.node)
@@ -293,7 +294,8 @@ func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
 		ended, err := w.s.AccountUsableAgain(t.Context(), "codex", codexRef, w.clock.Now(), servesCodex)
 		require.NoError(t, err)
 		assert.Equal(t, []string{codexModel}, ended.Models)
-		assert.Empty(t, w.coolingRows())
+		assert.Equal(t, map[string]int64{"/v1/messages " + claudeModel: t0.Add(60 * time.Hour).UnixMilli()},
+			w.coolingRows(), "another provider's wait stays")
 
 		w.alive(w.node)
 		created := w.schedule().Created
@@ -322,6 +324,6 @@ func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
 		ended, err = w.s.AccountUsableAgain(ctx, "codex", codexRef, w.clock.Now(), servesCodex)
 		require.NoError(t, err)
 		assert.Empty(t, ended.Models, "an account resting for another cause is not usable")
-		assert.Len(t, w.coolingRows(), 1)
+		assert.Len(t, w.coolingRows(), 2)
 	})
 }

@@ -220,6 +220,16 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			return fmt.Errorf("adding usage to the daily ledger: %w", err)
 		}
 
+		// An answer ends the word that every account of its model rests, as CLIProxyAPI clears an auth's cooldown on
+		// its first success (sdk/cliproxy/auth/conductor_cooldown.go, clearAuthStateOnSuccess; issue #2401).
+		if u.Outcome == OutcomeOK && u.Model != "" {
+			if err := q.EndModelCooling(ctx, store.EndModelCoolingParams{
+				Model: u.Model, Started: now - u.Duration.Milliseconds(),
+			}); err != nil {
+				return fmt.Errorf("ending the wait of model %s: %w", u.Model, err)
+			}
+		}
+
 		return nil
 	})
 }

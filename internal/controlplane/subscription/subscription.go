@@ -194,6 +194,9 @@ type Accounts interface {
 	EndUsageCooldown(
 		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
 	) (orchestration.EndedCooldown, error)
+	AccountUsableAgain(
+		ctx context.Context, runtime, id string, readAt time.Time, serves func(upstream string) bool,
+	) (orchestration.EndedCooldown, error)
 }
 
 // State says whether an account's tokens can be used.

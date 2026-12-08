@@ -186,22 +186,34 @@ type limitsEntry struct {
 // as 9router-go does: a failed call does not blank what was known. With no
 // reading of the call, what the vendor said on the account's last answer is
 // given (NoteAnswer), as omp reads the limits from an answer's headers.
+//
+// A reading the vendor gave now is acted on as the account's own rest (afterReading).
 func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, error) {
+	limits, read, err := s.readLimits(ctx, id, fresh)
+	if err == nil && read {
+		s.afterReading(ctx, id, limits)
+	}
+
+	return limits, err
+}
+
+// readLimits is Limits without acting on the reading; read says the vendor was asked now and answered.
+func (s *Service) readLimits(ctx context.Context, id string, fresh bool) (_ Limits, read bool, _ error) {
 	ctx = WithAccount(ctx, id)
 
 	a, err := s.Get(ctx, id)
 	if err != nil {
-		return Limits{}, err
+		return Limits{}, false, err
 	}
 
 	reader, ok := s.vendors[a.Runtime].(LimitReader)
 	if !ok {
-		return Limits{}, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
+		return Limits{}, false, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
 	}
 
 	// An account Google wants verified is not asked before its next try (issue #822).
 	if err := s.verifyWaits(a.Verification); err != nil {
-		return Limits{}, err
+		return Limits{}, false, err
 	}
 
 	now := s.clock.Now()
@@ -213,24 +225,24 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 	// An account of a deactivated workspace is not asked: its last reading is given with why it is old (issue
 	// #1414). Only CheckWorkspace asks, when the owner presses "Check again".
 	if a.OffCode == orchestration.OffWorkspaceDeactivated {
-		return entry.orElse(ErrWorkspaceDeactivated, now)
+		return orElse(entry.orElse(ErrWorkspaceDeactivated, now))
 	}
 
 	if entry.read && !fresh && now.Sub(entry.limits.ReadAt) < limitsKept {
-		return entry.limits, nil
+		return entry.limits, false, nil
 	}
 
 	if now.Before(entry.restUntil) {
-		return entry.orElse(&LimitsRestingError{Until: entry.restUntil}, now)
+		return orElse(entry.orElse(&LimitsRestingError{Until: entry.restUntil}, now))
 	}
 
 	token, err := s.usableToken(ctx, a)
 	if err != nil {
-		return Limits{}, err
+		return Limits{}, false, err
 	}
 
 	if entry.refused != nil && entry.refusedVersion == token.Version {
-		return entry.orElse(entry.refused, now)
+		return orElse(entry.orElse(entry.refused, now))
 	}
 
 	var (
@@ -248,10 +260,10 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 
 	if err = s.noteVerification(ctx, token, err); err != nil {
 		if errors.Is(err, errVerificationSuperseded) {
-			return Limits{}, ErrNoLimits
+			return Limits{}, false, ErrNoLimits
 		}
 		if verify := (*VerificationError)(nil); errors.As(err, &verify) {
-			return Limits{}, err // Not hidden behind an earlier reading: the owner has a link to open.
+			return Limits{}, false, err // Not hidden behind an earlier reading: the owner has a link to open.
 		}
 
 		var refused *limitsRefusedError
@@ -282,7 +294,7 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 
 		s.logLimitsFailed(ctx, id, err, reason)
 
-		return entry.orElse(reason, now)
+		return orElse(entry.orElse(reason, now))
 	}
 
 	if _, ok := reader.(limitsWithResets); !ok {
@@ -305,7 +317,38 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 	})
 	s.noteLimitReading(id, windows, omitted, readAt)
 
-	return limits, nil
+	return limits, true, nil
+}
+
+// orElse is a reading given in place of the vendor's answer: not read now.
+func orElse(limits Limits, err error) (Limits, bool, error) { return limits, false, err }
+
+// afterReading acts on a reading the vendor gave now of an account of a runtime whose windows keep it out of use
+// (exhaustedWindow): with every window below 100 %, the account is usable again, and the gateway's waits that say
+// every account of a model it serves rests end (orchestration.AccountUsableAgain; issue #2401). What it could not do
+// is logged: the reading stands.
+func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
+	a, err := s.Get(ctx, id)
+	if err != nil || (a.Runtime != claudeRuntime && a.Runtime != codexRuntime) {
+		return
+	}
+
+	if quotaBack(limits, nil) != nil {
+		return
+	}
+
+	ended, err := s.accounts.AccountUsableAgain(ctx, a.Runtime, a.ID, limits.ReadAt, s.servesUpstream(a))
+	if err != nil {
+		s.logger.WarnContext(ctx, "the waits of an account's models were not ended after a reading",
+			slog.String("event", "subscription.waits_kept"), slog.String("account_id", a.ID),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	if len(ended.Models) > 0 {
+		s.logEnded(ctx, a, "reading", ended)
+	}
 }
 
 // logLimitsFailed logs a failed limits call, once each time its reason
