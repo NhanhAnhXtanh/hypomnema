@@ -5,7 +5,7 @@
 //! cannot be hidden.
 
 use crate::node_state::Row;
-use crate::updates::UpdateStatus;
+use crate::updates::{UpdateErrorStage, UpdateStatus};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -68,11 +68,14 @@ fn update_notice_parts(status: &UpdateStatus) -> (String, bool, String) {
             false,
             "Hypomnema".to_string(),
         ),
-        UpdateStatus::Error { .. } => (
-            "Couldn't check for updates".to_string(),
-            false,
-            "Hypomnema".to_string(),
-        ),
+        UpdateStatus::Error { stage, .. } => {
+            let label = match stage {
+                UpdateErrorStage::Check => "Couldn't check for updates",
+                UpdateErrorStage::Download => "Couldn't download update",
+                UpdateErrorStage::Install => "Couldn't install update",
+            };
+            (label.to_string(), false, "Hypomnema".to_string())
+        }
     }
 }
 
@@ -205,4 +208,25 @@ pub fn update(app: &AppHandle, rows: Vec<Row>) {
         state.update.clone()
     };
     rebuild(app, rows, update_status);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_error_labels_match_failure_stage() {
+        assert_eq!(
+            update_notice_parts(&UpdateStatus::error(UpdateErrorStage::Check, "offline")).0,
+            "Couldn't check for updates"
+        );
+        assert_eq!(
+            update_notice_parts(&UpdateStatus::error(UpdateErrorStage::Download, "timeout")).0,
+            "Couldn't download update"
+        );
+        assert_eq!(
+            update_notice_parts(&UpdateStatus::error(UpdateErrorStage::Install, "denied")).0,
+            "Couldn't install update"
+        );
+    }
 }
