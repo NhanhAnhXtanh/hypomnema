@@ -26,7 +26,8 @@ SELECT * FROM chats WHERE id = @id;
 -- opens with the label the Channel put on another person's direct message then, "[Lark message from <name>, who is
 -- not the owner. ...]" (channels/channels.go before commit 49050bf6, unchanged since issue #136). The label is asked
 -- too, since the web titles a chat by its first line and the owner may begin one with "Lark: ". The label is
--- compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. ListChats reads the same marks by the same rules.
+-- compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. work: the chat answers another
+-- Bot's question (chats.consult, issue #2250), set when it was made. ListChats reads the same marks by the same rules.
 SELECT
     CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
         OR EXISTS (
@@ -44,7 +45,8 @@ SELECT
             WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NULL
               AND substr(m.text, 1, length('[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'))
                   = '[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'
-        )) AS INTEGER) AS channel
+        )) AS INTEGER) AS channel,
+    c.consult AS work
 FROM chats c WHERE c.id = @id;
 
 -- name: ListChats :many
@@ -73,6 +75,7 @@ SELECT sqlc.embed(chats),
                  AND substr(m.text, 1, length('[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'))
                      = '[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'
            )) AS INTEGER) AS channel,
+       chats.consult AS work,
        CAST(coalesce((
            SELECT substr(m.text, 1, 400) FROM chat_messages m
            WHERE m.chat_id = chats.id AND m.role IN ('owner', 'coordinator') AND trim(m.text) <> ''
@@ -94,6 +97,7 @@ WHERE (CAST(@bot AS TEXT) = '' OR chats.bot_id = CAST(@bot AS TEXT))
             SELECT (
                 SELECT l.id FROM chats l
                 WHERE l.bot_id = b.id
+                  AND l.consult = 0
                   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
                   AND NOT EXISTS (
                       SELECT 1 FROM chat_messages m

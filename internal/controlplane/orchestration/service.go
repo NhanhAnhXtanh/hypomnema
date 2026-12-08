@@ -642,14 +642,21 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 // namedNode is the id of the node a new Task names, by its id or its name; "" when it names none. A node removed, or
 // a name two nodes share, is refused: the Task would wait for a node that never comes, or run on one it did not mean.
 func namedNode(ctx context.Context, q *store.Queries, nt NewTask) (string, error) {
+	if nt.Node == "" {
+		return "", nil
+	}
 	ref := strings.TrimSpace(nt.Node)
 	if ref == "" {
-		return "", nil
+		return "", fmt.Errorf("%w: task %q names a blank node", ErrInvalid, nt.Ref)
 	}
 
 	ids, err := q.FindLiveNode(ctx, ref)
 	if err != nil {
 		return "", fmt.Errorf("finding node %q: %w", ref, err)
+	}
+
+	if slices.Contains(ids, ref) {
+		return ref, nil
 	}
 
 	switch len(ids) {
@@ -988,7 +995,8 @@ func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error
 				ErrConflict, id, task.Status)
 		}
 
-		if err := branchFree(ctx, q, pushBranchOf(task), id); err != nil {
+		if err := branchFree(ctx, q, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String),
+			pushBranchOf(task), id); err != nil {
 			return err
 		}
 

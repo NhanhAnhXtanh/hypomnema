@@ -1097,14 +1097,22 @@ func (q *Queries) TakeBackTaskFailures(ctx context.Context, arg TakeBackTaskFail
 const tasksPushingToOfOpenRuns = `-- name: TasksPushingToOfOpenRuns :many
 SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open'
-  AND (t.push_branch = CAST(?1 AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(?1 AS TEXT)))
+  AND lower(COALESCE(r.repo_host, '')) = lower(CAST(?1 AS TEXT))
+  AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(?2 AS TEXT))
+  AND (t.push_branch = CAST(?3 AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(?3 AS TEXT)))
 ORDER BY t.created_at, t.id
 `
 
-// The Tasks of the open Runs whose publish_branch pushes to branch: its own hyp/<id>, or the branch it continues
-// (issue #1801).
-func (q *Queries) TasksPushingToOfOpenRuns(ctx context.Context, branch string) ([]Task, error) {
-	rows, err := q.db.QueryContext(ctx, tasksPushingToOfOpenRuns, branch)
+type TasksPushingToOfOpenRunsParams struct {
+	RepoHost string
+	Repo     string
+	Branch   string
+}
+
+// The Tasks of the open Runs whose publish_branch pushes to branch on (repo_host, repo): its own hyp/<id>, or the
+// branch it continues (issues #1801, #2376).
+func (q *Queries) TasksPushingToOfOpenRuns(ctx context.Context, arg TasksPushingToOfOpenRunsParams) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, tasksPushingToOfOpenRuns, arg.RepoHost, arg.Repo, arg.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -1224,23 +1232,32 @@ func (q *Queries) TransitionTask(ctx context.Context, arg TransitionTaskParams) 
 }
 
 const unfinishedTaskPushingTo = `-- name: UnfinishedTaskPushingTo :one
-SELECT id FROM tasks
-WHERE id <> ?1
-  AND status NOT IN ('succeeded', 'failed', 'canceled')
-  AND (push_branch = CAST(?2 AS TEXT) OR (push_branch IS NULL AND 'hyp/' || id = CAST(?2 AS TEXT)))
-ORDER BY created_at, id
+SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+WHERE t.id <> ?1
+  AND t.status NOT IN ('succeeded', 'failed', 'canceled')
+  AND lower(COALESCE(r.repo_host, '')) = lower(CAST(?2 AS TEXT))
+  AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(?3 AS TEXT))
+  AND (t.push_branch = CAST(?4 AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(?4 AS TEXT)))
+ORDER BY t.created_at, t.id
 LIMIT 1
 `
 
 type UnfinishedTaskPushingToParams struct {
-	Except string
-	Branch string
+	Except   string
+	RepoHost string
+	Repo     string
+	Branch   string
 }
 
-// An unfinished Task, other than the one named, whose publish_branch pushes to branch: its own hyp/<id>, or the
-// branch it continues (issue #690).
+// An unfinished Task, other than the one named, whose publish_branch pushes to branch on (repo_host, repo): its own
+// hyp/<id>, or the branch it continues (issues #690, #2376).
 func (q *Queries) UnfinishedTaskPushingTo(ctx context.Context, arg UnfinishedTaskPushingToParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, unfinishedTaskPushingTo, arg.Except, arg.Branch)
+	row := q.db.QueryRowContext(ctx, unfinishedTaskPushingTo,
+		arg.Except,
+		arg.RepoHost,
+		arg.Repo,
+		arg.Branch,
+	)
 	var id string
 	err := row.Scan(&id)
 	return id, err

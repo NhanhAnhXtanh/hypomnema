@@ -76,6 +76,12 @@ type Store interface {
 	// OwnerTurn says whether a chat's pi works on the owner's own request now (issue #468).
 	OwnerTurn(ctx context.Context, chatID string) (bool, error)
 	ReadRun(ctx context.Context, chatID string) (bool, error)
+	// IsConsultChat says a chat answers another Bot's question; AskableBotsOf, ChatMayAsk and AskBot serve ask_bot
+	// (issue #2250).
+	IsConsultChat(ctx context.Context, chatID string) (bool, error)
+	AskableBotsOf(ctx context.Context, bot orchestration.Bot) ([]orchestration.AskableBot, error)
+	ChatMayAsk(ctx context.Context, chatID string) (bool, error)
+	AskBot(ctx context.Context, fromChat, toBot, question string) (orchestration.BotAsk, bool, error)
 	// RoutineRunOf is the live run of a Routine's script's token, or of the Routine's run a pi's chat was opened for;
 	// empty when there is none (a read's sign-in item names it, issue #1023).
 	RoutineRunOf(ctx context.Context, tok orchestration.Token) (string, error)
@@ -267,6 +273,9 @@ type agent struct {
 	chatID  string
 	bot     string
 	readRun bool
+	// consult says the agent's chat answers another Bot's question (issue #2250): a work chat, whose tools only read
+	// (agenttool.ConsultAllows).
+	consult bool
 	// readLive says the read run the agent works in still goes: a read run's rights to the owner's accounts end with
 	// the run (issue #1071), while its chat reads only for good (readRun).
 	readLive bool
@@ -436,10 +445,15 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			readLive = run != ""
 		}
 
+		consult, err := s.store.IsConsultChat(r.Context(), token.Chat)
+		if err != nil {
+			return agent{}, err
+		}
+
 		return agent{
 			name: fmt.Sprintf("bot %s in chat %s", token.Bot, token.Chat), coordinator: true, chatID: token.Chat,
 			bot: token.Bot, key: "b-" + token.Chat, may: s.botMay(r.Context(), bot, token.Chat, readLive),
-			readRun: readRun, readLive: readLive,
+			readRun: readRun, readLive: readLive, consult: consult,
 			ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 			offered:       bot.MayUse,
 			botSwitches:   bot.ToolSwitches(),

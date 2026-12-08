@@ -6770,6 +6770,10 @@ export type Chat = {
    * A Lark chat (issue #923): a person's or a group's at a Channel, one someone other than the owner wrote in, or another person's from before sender ids (titled "Lark: <name>", with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines); it is never its Bot's main chat.
    */
   channel: boolean;
+  /**
+   * A work chat (issue #2250): the chat a Bot answers another Bot's question in. It is never its Bot's main chat, the sidebar does not list it and a chat search leaves it out; the owner opens it from the asking chat or the Bot's page.
+   */
+  work: boolean;
   created_at: string;
   updated_at: string;
 };
