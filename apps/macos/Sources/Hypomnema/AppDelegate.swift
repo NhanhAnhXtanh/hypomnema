@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make(target: self)
         installStatusItem()
         updates.onChange = { [weak self] in self?.showAvailableUpdate() }
+        updates.start()
         NSApp.activate(ignoringOtherApps: true)
 
         openCurrent()

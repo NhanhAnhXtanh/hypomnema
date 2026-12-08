@@ -24,8 +24,9 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate {
     override init() {
         configured = Self.hasValidPublicKey()
         super.init()
+        // Do not start Sparkle before `applicationDidFinishLaunching` (SPUStandardUpdaterController.h:55).
         let updaterController = SPUStandardUpdaterController(
-            startingUpdater: configured,
+            startingUpdater: false,
             updaterDelegate: self,
             userDriverDelegate: nil
         )
@@ -34,6 +35,11 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate {
             updaterController.updater.updateCheckInterval = Self.checkInterval
         }
         controller = updaterController
+    }
+
+    func start() {
+        guard configured else { return }
+        controller?.startUpdater()
     }
 
     static func hasValidPublicKey(in bundle: Bundle = .main) -> Bool {

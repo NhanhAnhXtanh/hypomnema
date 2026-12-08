@@ -549,7 +549,7 @@ jobs:
           for bundle in "$app" "$work/v2-stage/Hypomnema.app"; do
             /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $pubkey" "$bundle/Contents/Info.plist"
             /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://127.0.0.1:8766/appcast.xml" "$bundle/Contents/Info.plist"
-            codesign --force --sign - "$bundle"
+            codesign --force --sign - --preserve-metadata=entitlements "$bundle"
           done
           ditto -c -k --sequesterRsrc --keepParent "$work/v2-stage/Hypomnema.app" "$work/Hypomnema-0.2.0.zip"
           sig="$("$tools/bin/sign_update" --ed-key-file "$work/test.key" -p "$work/Hypomnema-0.2.0.zip")"
@@ -557,15 +557,16 @@ jobs:
             2> "$work/sparkle-server.log" &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          rc=0
           TEST_RUNNER_HYPOMNEMA_APPCAST_URL="http://127.0.0.1:8766/appcast.xml" \
           xcodebuild test-without-building -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
             -destination platform=macOS \
             -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
-            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult"
+            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
+            || rc=$?
           echo "=== Installed version after Sparkle update ==="
           installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           echo "CFBundleShortVersionString=$installed_ver"
-          test "$installed_ver" = "0.2.0"
           echo "=== Quarantine attributes (xattr -lr) ==="
           xattr -lr "$app" || true
           echo "=== Gatekeeper check (spctl -a -vvv) ==="
@@ -574,6 +575,8 @@ jobs:
           cat "$work/sparkle-server.log" || true
           echo "=== Sparkle unified log (last 5m) ==="
           log show --last 5m --style compact --predicate 'subsystem == "org.sparkle-project.Sparkle"' | tail -n 80 || true
+          test "$rc" -eq 0
+          test "$installed_ver" = "0.2.0"
       # The sandboxed UI test runner may not write to the runner's temp directory, so the screenshots are the test's
       # attachments, exported from its result bundles and named as the test named them.
       - name: Export the screenshots
