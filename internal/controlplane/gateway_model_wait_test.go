@@ -224,7 +224,7 @@ func TestARestReadFromTheLimitsIsTheStoresRest(t *testing.T) {
 	rest, cooling, err := w.orch.AccountCooldown(ctx, "codex", w.ids["weekly"])
 	require.NoError(t, err)
 	require.True(t, cooling, "the scheduler and the CLI read the rest from the store")
-	assert.Equal(t, resets, rest.Until.UTC())
+	assert.Equal(t, resets.UnixMilli(), rest.Until.UnixMilli())
 	assert.Equal(t, "usage_limit", rest.Code)
 	assert.Equal(t, "The weekly usage window is used up.", rest.Reason, "which window it comes from")
 
@@ -232,12 +232,13 @@ func TestARestReadFromTheLimitsIsTheStoresRest(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.NotNil(t, listed[0].CoolingUntil)
-	assert.Equal(t, resets, listed[0].CoolingUntil.UTC())
+	assert.Equal(t, resets.UnixMilli(), listed[0].CoolingUntil.UnixMilli())
 
 	page, err := w.subs.Get(ctx, w.ids["weekly"])
 	require.NoError(t, err)
 	require.NotNil(t, page.CoolingUntil)
-	assert.Equal(t, *listed[0].CoolingUntil, *page.CoolingUntil, "the page and the store say the same rest")
+	assert.Equal(t, listed[0].CoolingUntil.UnixMilli(), page.CoolingUntil.UnixMilli(),
+		"the page and the store say the same rest")
 	assert.Equal(t, rest.Reason, page.CoolingReason)
 
 	w.vendor.set("weekly", fiveHours(10, w.clock.Now().Add(5*time.Hour)), week(0, w.clock.Now().Add(170*time.Hour)))

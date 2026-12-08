@@ -320,6 +320,39 @@ func (s *Service) readLimits(ctx context.Context, id string, fresh bool) (_ Limi
 	return limits, true, nil
 }
 
+// restUntilWindowReset keeps an account whose window is used up out of use until the window's reset, as a usage-limit
+// rest that names the window, as sub2api writes an account's rate limit from its usage into the account itself
+// (backend/internal/service/ratelimit_service.go) and 9router-go keeps its quota cache until the reset (issue #2401).
+// A usage-limit rest takes the window's exact reset (issue #1835); a rest for another cause that lasts as long stays.
+func (s *Service) restUntilWindowReset(ctx context.Context, a Account, window Window, seen orchestration.Cooldown,
+	cooling bool,
+) {
+	reason := exhaustedWindowReason(window.Name)
+
+	var err error
+
+	switch {
+	case cooling && seen.Code == usageLimitCode:
+		if seen.Until.Equal(window.ResetsAt) && seen.Reason == reason {
+			return
+		}
+
+		err = s.accounts.ReplaceUsageCooldown(ctx, a.Runtime, a.ID, window.ResetsAt, reason)
+	case cooling && !seen.Until.Before(window.ResetsAt):
+		return
+	case cooling && (seen.Code == verificationCode || seen.Code == "billing"):
+		return
+	default:
+		err = s.accounts.CoolAccount(ctx, a.Runtime, a.ID, window.ResetsAt, usageLimitCode, reason)
+	}
+
+	if err != nil {
+		s.logger.WarnContext(ctx, "an account's used-up window was not kept as its rest",
+			slog.String("event", "subscription.window_rest_failed"), slog.String("account_id", a.ID),
+			slog.String("error", err.Error()))
+	}
+}
+
 // endAfterReading ends the usage-limit rest an account had when a reading showed its quota back. A limit met since
 // (orchestration.ErrCooldownChanged) stays.
 func (s *Service) endAfterReading(ctx context.Context, a Account, seen orchestration.Cooldown) {
@@ -347,6 +380,9 @@ func orElse(limits Limits, err error) (Limits, bool, error) { return limits, fal
 //   - otherwise the gateway's waits that say every account of a model it serves rests end
 //     (orchestration.AccountUsableAgain).
 //
+// With a 5-hour or weekly window used up until its reset, that is the account's rest in the store of accounts
+// (restUntilWindowReset), which the scheduler and `accounts list` read, not only this service's view of it (List).
+//
 // What it could not do is logged: the reading stands.
 func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 	a, err := s.Get(ctx, id)
@@ -354,7 +390,8 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 		return
 	}
 
-	if quotaBack(limits, nil) != nil {
+	window, exhausted := s.exhaustedWindow(a.ID, s.clock.Now())
+	if !exhausted && quotaBack(limits, nil) != nil {
 		return
 	}
 
@@ -363,6 +400,12 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 		s.logger.WarnContext(ctx, "an account's rest was not read after a reading",
 			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
 			slog.String("error", err.Error()))
+
+		return
+	}
+
+	if exhausted {
+		s.restUntilWindowReset(ctx, a, window, seen, cooling)
 
 		return
 	}
