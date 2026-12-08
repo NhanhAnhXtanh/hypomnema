@@ -473,7 +473,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	go serveCleanup(ctx, cleanupSocket(socketHome), d, kill, logger)
 
 	go func() {
-		_ = status.run(ctx, func(err error) {
+		status.run(ctx, func(err error) {
 			logger.WarnContext(ctx, "the app's status is not written", slog.String("event", "node.app_status_failed"),
 				slog.String("error", err.Error()))
 		})

@@ -100,7 +100,7 @@ func TestAServersNodeWritesNoAppStatus(t *testing.T) {
 		return nodeproto.ToolState{Name: "omp", Version: "1"}
 	})
 	assert.Equal(t, "1", install(t.Context(), nodeproto.Tool{Name: "omp"}).Version)
-	require.NoError(t, status.run(t.Context(), func(error) {}))
+	status.run(t.Context(), func(error) {})
 }
 
 // Scenario (issue #2365): on Windows a rename over the status file can be refused for a moment, as while another
@@ -119,9 +119,12 @@ func TestTheDesktopAppsNodeWritesItsStatusAgainAfterAFailedWrite(t *testing.T) {
 		var warned []error
 
 		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
+		done := make(chan struct{})
 
-		go func() { done <- status.run(ctx, func(err error) { warned = append(warned, err) }) }()
+		go func() {
+			status.run(ctx, func(err error) { warned = append(warned, err) })
+			close(done)
+		}()
 
 		synctest.Wait()
 		require.NoError(t, os.RemoveAll(file))
@@ -129,7 +132,7 @@ func TestTheDesktopAppsNodeWritesItsStatusAgainAfterAFailedWrite(t *testing.T) {
 		time.Sleep(appStatusEvery)
 		synctest.Wait()
 		cancel()
-		require.NoError(t, <-done)
+		<-done
 
 		assert.Len(t, warned, 1, "the failure is said once")
 		assert.FileExists(t, file, "the next turn writes the file")
