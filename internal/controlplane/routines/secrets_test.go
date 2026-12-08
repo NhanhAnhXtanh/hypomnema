@@ -183,3 +183,19 @@ func TestACutOutputIsMaskedAtItsStart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "*** then ***\n", w.ended(sync.ID, 1, routinestore.RunSucceeded).Output)
 }
+
+// A token set's scope is not secret (vault.KeyScope): the script gets it, and it is not masked in what it prints.
+func TestATokenSetsScopeIsNotMasked(t *testing.T) {
+	t.Parallel()
+
+	w := secretsWorld(t)
+	w.vault.(vault).values["mail"] = map[string]string{"access_token": "ya29.mail", "scope": "email"}
+	sync := w.grant(w.hourly("sync", w.chat()), "mail")
+
+	w.script.then(exits("sent email report with ya29.mail\n", 0))
+
+	_, err := w.runner.RunNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "sent email report with ***\n", w.ended(sync.ID, 1, routinestore.RunSucceeded).Output)
+	assert.Contains(t, w.script.secrets[0], routines.EnvSecret{Name: "HYPOMNEMA_SECRET_MAIL_SCOPE", Value: "email"})
+}
