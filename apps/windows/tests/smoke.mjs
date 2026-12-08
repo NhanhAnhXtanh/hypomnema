@@ -2,12 +2,13 @@
 // automate WebView2 with Playwright): each tab and status of the Connection window, sign-in to the real control
 // plane with its web client (web/tests/server behind tests/front.mjs) and to a stand-in second server
 // (tests/fake-server.mjs), the session cookie and where it goes, the link policy, the GitHub App's registration and
-// installation against a stand-in GitHub (tests/fake-github.mjs), closing to the tray and reopening signed in. It
-// saves a screenshot of each state. Usage:
+// installation against a stand-in GitHub (tests/fake-github.mjs), closing to the tray and reopening signed in, and
+// the Node the app carries: paired from the tray, restarted when killed, offline, stopped, giving up, and ended by
+// Quit. It saves a screenshot of each state. Usage:
 //   node smoke.mjs <app.exe> <server.pfx> <pfx passphrase> <screenshots dir> <playwright-core dir> \
 //     <control plane exe> <web dir>
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -23,6 +24,8 @@ const LAB_PASSWORD = "browser tests";
 const GITHUB_PORT = 8445;
 const GITHUB_PROXY = "http://127.0.0.1:8446";
 const CONNECTION_PAGE = "http://tauri.localhost/index.html#connection";
+// Where the app keeps its Node (apps/windows/src-tauri/src/node.rs, home).
+const NODE_HOME = join(process.env.LOCALAPPDATA, "Hypomnema", "Node");
 mkdirSync(shots, { recursive: true });
 
 function check(ok, what) {
@@ -126,35 +129,82 @@ function desktopShot(name) {
   );
 }
 
+const user32 =
+  "Add-Type -Name W -Namespace U -MemberDefinition '" +
+  '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);' +
+  '[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);' +
+  '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);' +
+  '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' +
+  '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);' +
+  '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);' +
+  "'; ";
+
 // Right-clicks the app's tray icon through UI Automation, opening the hidden-icons flyout first when the
-// taskbar keeps it there, and photographs the menu.
-function trayMenuShot(name) {
-  powershell(`
+// taskbar keeps it there.
+const OPEN_TRAY_MENU = `
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Name M -Namespace U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);'
+${user32}
 $A = [Windows.Automation.AutomationElement]
-function Find($pattern) {
-  $buttons = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,
-    (New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
-  foreach ($b in $buttons) { if ($b.Current.Name -match $pattern) { return $b } }
+function Find($type, $pattern) {
+  $found = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,
+    (New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, $type)))
+  foreach ($b in $found) { if ($b.Current.Name -match $pattern) { return $b } }
 }
-$icon = Find '^Hypomnema$'
+function Click($element, $down, $up) {
+  $r = $element.Current.BoundingRectangle
+  [void][U.W]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+  [U.W]::mouse_event($down, 0, 0, 0, [System.UIntPtr]::Zero)
+  [U.W]::mouse_event($up, 0, 0, 0, [System.UIntPtr]::Zero)
+}
+$Button = [Windows.Automation.ControlType]::Button
+$icon = Find $Button '^Hypomnema$'
 if (-not $icon) {
-  $chevron = Find '(?i)show hidden icons'
+  $chevron = Find $Button '(?i)show hidden icons'
   if (-not $chevron) { throw 'no tray icon and no hidden-icons button' }
   $chevron.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   Start-Sleep -Milliseconds 800
-  $icon = Find '^Hypomnema$'
+  $icon = Find $Button '^Hypomnema$'
 }
 if (-not $icon) { throw 'the tray icon is not found' }
-$r = $icon.Current.BoundingRectangle
-[void][U.M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
-[U.M]::mouse_event(0x0008, 0, 0, 0, [System.UIntPtr]::Zero)
-[U.M]::mouse_event(0x0010, 0, 0, 0, [System.UIntPtr]::Zero)
+Click $icon 0x0008 0x0010
 Start-Sleep -Milliseconds 800
-`);
-  desktopShot(name);
+`;
+
+const closeMenus = () =>
   powershell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')");
+
+// Photographs the tray menu.
+function trayMenuShot(name) {
+  powershell(OPEN_TRAY_MENU);
+  desktopShot(name);
+  closeMenus();
+}
+
+// Clicks an item of the tray menu, found by its title.
+function trayClick(title) {
+  const item = title.replaceAll("'", "''");
+  try {
+    powershell(`${OPEN_TRAY_MENU}
+$item = Find ([Windows.Automation.ControlType]::MenuItem) ('^' + [regex]::Escape('${item}') + '$')
+if (-not $item) { throw 'no menu item ${item}' }
+Click $item 0x0002 0x0004
+`);
+  } catch (error) {
+    closeMenus();
+    throw error;
+  }
+  console.log(`ok: clicked "${title}" in the tray menu`);
+}
+
+// WM_CLOSE (0x10), what the title bar's close button sends: the window hides and the app stays in the tray.
+async function closeMainWindow() {
+  // PowerShell passes $null to a string parameter as "", which FindWindow would take as a class name.
+  const handle = powershell(`${user32}[U.W]::FindWindow([NullString]::Value, 'Hypomnema')`).trim();
+  check(/^[1-9]\d*$/.test(handle), `the main window is found (${handle})`);
+  powershell(`${user32}[void][U.W]::SendMessage([IntPtr]${handle}, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)`);
+  await sleep(3000);
+  const after = powershell(`${user32}"$([U.W]::IsWindow([IntPtr]${handle})) $([U.W]::IsWindowVisible([IntPtr]${handle}))"`);
+  check(after.trim() === "True False", "the window is hidden, not destroyed");
 }
 
 const shot = (page, name) => page.screenshot({ path: join(shots, `${name}.png`) });
@@ -191,7 +241,7 @@ async function signIn(page, server, name) {
 
 const github = await startNode("github", "fake-github.mjs", String(GITHUB_PORT), new URL(GITHUB_PROXY).port);
 const controlPlaneProcess = await startControlPlane();
-const lab = await startNode("8443", "front.mjs", new URL(LAB).port, new URL(CONTROL_PLANE).port);
+let lab = await startNode("8443", "front.mjs", new URL(LAB).port, new URL(CONTROL_PLANE).port);
 let second = await startServer(SECOND);
 
 // 1. First start: the bundled Connection window, no server yet.
@@ -358,22 +408,8 @@ check(await signedInTo(page, LAB), "Open in the list switches to Lab, signed in"
 
 // 15. Closing the window keeps the app running in the tray.
 await browser.close();
-const user32 =
-  "Add-Type -Name W -Namespace U -MemberDefinition '" +
-  '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);' +
-  '[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);' +
-  '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);' +
-  '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' +
-  "'; ";
-// PowerShell passes $null to a string parameter as "", which FindWindow would take as a class name.
-const handle = powershell(`${user32}[U.W]::FindWindow([NullString]::Value, 'Hypomnema')`).trim();
-check(/^[1-9]\d*$/.test(handle), `the main window is found (${handle})`);
-// WM_CLOSE (0x10), what the title bar's close button sends.
-powershell(`${user32}[void][U.W]::SendMessage([IntPtr]${handle}, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)`);
-await sleep(3000);
+await closeMainWindow();
 check(app.exitCode === null, "closing the window keeps the app running");
-const after = powershell(`${user32}"$([U.W]::IsWindow([IntPtr]${handle})) $([U.W]::IsWindowVisible([IntPtr]${handle}))"`);
-check(after.trim() === "True False", "the window is hidden, not destroyed");
 // Taskbar automation differs between Windows images, so a missing picture is reported, not failed.
 try {
   trayMenuShot("18-tray-menu");
@@ -390,8 +426,109 @@ app = launch();
 await onServer(page, LAB);
 check(await signedInTo(page, LAB), "reopened signed in to Lab from the credential store");
 await shot(page, "19-reopened-signed-in");
+
+// 17. The Node the app carries (issue #2365), as the Mac app's (#2363): not paired yet.
+const readStatus = () => {
+  try {
+    return JSON.parse(readFileSync(join(NODE_HOME, "app-status.json"), "utf8"));
+  } catch {
+    return null;
+  }
+};
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+async function waitFor(what, probe, timeout = 90_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const found = probe();
+    if (found) {
+      check(true, what);
+      return found;
+    }
+    if (Date.now() > deadline) throw new Error(`failed: ${what}`);
+    await sleep(500);
+  }
+}
+const nodeProcesses = () =>
+  powershell("@(Get-Process -Name hypomnema-node -ErrorAction SilentlyContinue).Count").trim();
+
+check(readStatus() === null, "no Node before pairing");
+trayMenuShot("20-node-not-paired");
+
+// 18. Pair this computer from the tray: no token on screen; the Node connects and is listed as taking only the work
+// that names it.
+trayClick("Pair this computer…");
+let status = await waitFor("the paired Node connects", () => (readStatus()?.connected ? readStatus() : null), 180_000);
+const config = JSON.parse(readFileSync(join(NODE_HOME, "config.json"), "utf8"));
+check(config.app === true && config.url === LAB, "the Node is configured for the app, for Lab");
+const nodes = await page.evaluate(async () => (await (await fetch("/api/v1/nodes")).json()).data);
+console.log(JSON.stringify(nodes.map(({ name, named_only, connected, os }) => ({ name, named_only, connected, os }))));
+check(nodes.length === 1 && nodes[0].named_only === true, "the control plane lists one node, named work only");
+trayMenuShot("21-node-connected");
+await page.evaluate((url) => (location.href = url), `${LAB}/settings/machines`);
+await page.getByText("Named work only").first().waitFor({ timeout: 60_000 });
+await shot(page, "22-machines-named-work-only");
+
+// 19. Closing the window keeps the Node running.
 await browser.close();
-await stopProcess(app);
+await closeMainWindow();
+check(alive(status.pid), "the Node runs with the window closed");
+trayMenuShot("23-node-running-window-closed");
+
+// 20. A Node that ends by itself is started again.
+process.kill(status.pid);
+const killed = status.pid;
+status = await waitFor(
+  "the app starts the killed Node again",
+  () => {
+    const now = readStatus();
+    return now && now.pid !== killed && now.connected ? now : null;
+  },
+  120_000,
+);
+
+// 21. Offline: the control plane cannot be reached; the Node says why and reconnects.
+await stopProcess(lab);
+await waitFor("the Node says it is offline", () => readStatus()?.connected === false && readStatus()?.error);
+trayMenuShot("24-node-reconnecting");
+lab = await startNode("8443", "front.mjs", new URL(LAB).port, new URL(CONTROL_PLANE).port);
+status = await waitFor("the Node reconnects", () => (readStatus()?.connected ? readStatus() : null));
+
+// 22. Stop: the Node ends and stays stopped.
+trayClick("Stop the Node");
+await waitFor("Stop ends the Node", () => !alive(status.pid));
+trayMenuShot("25-node-stopped");
+
+// 23. A Node that cannot run is started again with a growing delay, then left with why: its configuration broken
+// for the test, it ends at once each time (1, 2, 4 and 8 seconds between the first five starts, then it gives up).
+const configPath = join(NODE_HOME, "config.json");
+copyFileSync(configPath, `${configPath}.smoke`);
+writeFileSync(configPath, "{");
+trayClick("Start the Node");
+await sleep(9_000);
+trayMenuShot("26-node-restarting");
+await sleep(30_000);
+trayMenuShot("27-node-error");
+copyFileSync(`${configPath}.smoke`, configPath);
+rmSync(`${configPath}.smoke`);
+const before = readStatus()?.pid;
+trayClick("Start the Node");
+status = await waitFor("Start runs the Node again", () => {
+  const now = readStatus();
+  return now && now.pid !== before && now.connected ? now : null;
+});
+
+// 24. Quit ends the app and its Node.
+trayClick("Quit Hypomnema");
+await waitFor("Quit ends the app", () => app.exitCode !== null, 30_000);
+await waitFor("Quit ends the Node", () => nodeProcesses() === "0", 30_000);
+
 await stopProcess(lab);
 await stopProcess(second);
 await stopProcess(controlPlaneProcess);
