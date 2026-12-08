@@ -8,11 +8,13 @@
 //   node smoke.mjs <app.exe> <server.pfx> <pfx passphrase> <screenshots dir> <playwright-core dir> \
 //     <control plane exe> <web dir>
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpsServer } from "node:https";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [exe, pfx, passphrase, shots, playwrightDir, controlPlane, webDir] = process.argv.slice(2);
+const [exe, pfx, passphrase, shots, playwrightDir, controlPlane, webDir, v2Installer, v2Sig, pubkeyFile] =
+  process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(join(playwrightDir, "node_modules/playwright-core/index.mjs")));
 const here = dirname(fileURLToPath(import.meta.url));
 const port = 9222;
@@ -139,17 +141,11 @@ function collectAppTree(procs, rootPid, prevTree) {
   return tree;
 }
 
-// Stops the app and waits for its entire process tree (WebView2 children and the Node, if running) to exit before
-// touching its profile directory.
-async function stopApp(child, timeout = 30_000) {
-  let tree = collectAppTree(snapshotProcesses(), child.pid, null);
-  if (child.exitCode === null) {
-    child.kill();
-    await new Promise((resolve) => child.once("exit", resolve));
-  }
+async function waitForAppTreeExit(rootPid, initialTree, timeout = 30_000) {
+  let tree = initialTree;
   const deadline = Date.now() + timeout;
   for (;;) {
-    tree = collectAppTree(snapshotProcesses(), child.pid, tree);
+    tree = collectAppTree(snapshotProcesses(), rootPid, tree);
     if (tree.size === 0) {
       console.log("ok: app process tree exited");
       return;
@@ -162,9 +158,75 @@ async function stopApp(child, timeout = 30_000) {
   }
 }
 
+// Stops the app and waits for its entire process tree (WebView2 children and the Node, if running) to exit before
+// touching its profile directory.
+async function stopApp(child, timeout = 30_000) {
+  const initialTree = collectAppTree(snapshotProcesses(), child.pid, null);
+  if (child.exitCode === null) {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+  }
+  await waitForAppTreeExit(child.pid, initialTree, timeout);
+}
+
+let updateServer = null;
+let updaterEnv = {};
+if (v2Installer && v2Sig && pubkeyFile) {
+  const signature = readFileSync(v2Sig, "utf8").trim();
+  const pubkey = readFileSync(pubkeyFile, "utf8").trim();
+  const installerSize = statSync(v2Installer).size;
+  const installerName = "Hypomnema_0.2.0_x64-setup.exe";
+  updateServer = createHttpsServer({ pfx: readFileSync(pfx), passphrase }, (req, res) => {
+    const url = new URL(req.url, "https://localhost");
+    const serverPort = updateServer.address().port;
+    console.log(`[updater] ${req.method} ${url.pathname}`);
+    if (url.pathname === "/latest.json") {
+      const body = JSON.stringify({
+        version: "0.2.0",
+        notes: "Hypomnema 0.2.0 test update",
+        pub_date: "2026-12-08T00:00:00Z",
+        platforms: {
+          "windows-x86_64": {
+            signature,
+            url: `https://localhost:${serverPort}/${installerName}`,
+          },
+        },
+      });
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+      res.end(body);
+      return;
+    }
+    if (url.pathname === `/${installerName}`) {
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": installerSize });
+      // Throttle across ~15 chunks over ~3s so the downloading progress bar is reliably captured.
+      const chunkSize = Math.max(65536, Math.ceil(installerSize / 15));
+      const stream = createReadStream(v2Installer, { highWaterMark: chunkSize });
+      stream.on("data", (chunk) => {
+        stream.pause();
+        res.write(chunk);
+        setTimeout(() => stream.resume(), 200);
+      });
+      stream.on("end", () => res.end());
+      stream.on("error", () => res.destroy());
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => updateServer.listen(0, "127.0.0.1", resolve));
+  updaterEnv = {
+    HYPOMNEMA_UPDATER_ENDPOINT: `https://localhost:${updateServer.address().port}/latest.json`,
+    HYPOMNEMA_UPDATER_PUBKEY: pubkey,
+  };
+  console.log(`ok: local HTTPS updater feed at ${updaterEnv.HYPOMNEMA_UPDATER_ENDPOINT}`);
+}
+
 function launch() {
   // CI opens WebView2's DevTools port with the machine's WebView2 policy key (ci.yml, Windows app).
-  const app = spawn(exe, [], { stdio: "inherit" });
+  const app = spawn(exe, [], {
+    stdio: "inherit",
+    env: { ...process.env, ...updaterEnv },
+  });
   app.on("exit", (code) => console.log(`app exited with ${code}`));
   return app;
 }
@@ -589,12 +651,73 @@ status = await waitFor("Start runs the Node again", () => {
 });
 
 // 24. Quit ends the app and its Node.
+const quitTree = collectAppTree(snapshotProcesses(), app.pid, null);
 trayClick("Quit Hypomnema");
 await waitFor("Quit ends the app", () => app.exitCode !== null, 30_000);
 await waitFor("Quit ends the Node", () => nodeProcesses() === "0", 30_000);
+await waitForAppTreeExit(app.pid, quitTree);
 
+// 25. In-app update (Tauri updater plugin): build N (0.1.0) updates from local latest.json to N+1 (0.2.0) and
+// reopens on 0.2.0 (issue #2366).
+if (updateServer) {
+  app = launch();
+  ({ browser, page } = await attach());
+  await onServer(page, LAB);
+  await connectionWindow(page);
+  await page.click("#tab-about");
+  check((await page.locator("#version").textContent()) === "Version 0.1.0", "before update: Version 0.1.0");
+
+  await page.click("#check-updates");
+  await page.locator('#update-status[data-kind="available"]').waitFor({ timeout: 30_000 });
+  check(
+    (await page.locator("#update-status").textContent()) === "Hypomnema 0.2.0 is available. You have 0.1.0.",
+    "updater reports 0.2.0 available",
+  );
+  await shot(page, "28-win-update-available");
+  try {
+    trayMenuShot("28-win-tray-update-available");
+  } catch (error) {
+    console.log(`warning: no tray menu picture for available: ${error.message}`);
+  }
+
+  await page.click("#install-update");
+  await page.locator('#update-status[data-kind="downloading"]').waitFor({ timeout: 20_000 });
+  await sleep(700);
+  await shot(page, "29-win-update-downloading");
+
+  await page.locator('#update-status[data-kind="ready_to_install"]').waitFor({ timeout: 60_000 });
+  check(
+    (await page.locator("#update-status").textContent()) === "Hypomnema 0.2.0 is ready to install.",
+    "updater finished downloading and verifying signature",
+  );
+  await shot(page, "30-win-update-ready-to-install");
+  try {
+    trayMenuShot("30-win-tray-ready-to-install");
+  } catch (error) {
+    console.log(`warning: no tray menu picture for ready_to_install: ${error.message}`);
+  }
+
+  // Quit, install and reopen on 0.2.0.
+  await page.click("#install-update");
+  await browser.close();
+  if (app.exitCode === null) {
+    await new Promise((resolve) => app.once("exit", resolve));
+  }
+  console.log("ok: build N exited for NSIS install; waiting for 0.2.0 to reopen");
+  await sleep(4000);
+  ({ browser, page } = await attach());
+  // The reopened app opens its saved server first; leave the connection page alone until that has settled.
+  await onServer(page, LAB);
+  await connectionWindow(page);
+  await page.click("#tab-about");
+  check((await page.locator("#version").textContent()) === "Version 0.2.0", "reopened on Version 0.2.0");
+  await shot(page, "31-win-reopened-new-version");
+  await browser.close();
+  powershell("Get-Process -Name hypomnema -ErrorAction SilentlyContinue | Stop-Process -Force");
+}
 await stopProcess(lab);
 await stopProcess(second);
 await stopProcess(controlPlaneProcess);
 await stopProcess(github);
+if (updateServer) updateServer.close();
 console.log("smoke passed");
