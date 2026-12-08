@@ -1284,6 +1284,53 @@ test("the owner sees an Antigravity account's appeal link", async ({ page }) => 
   await shot(page, "models-account-appeal")
 })
 
+// A worker's agy run found its account banned (issue #2401): that one account is off, with agy's own words, and the
+// other keeps serving.
+test("the owner sees an Antigravity account a worker found banned", async ({ page }) => {
+  const words =
+    "agy: agy account disabled or policy violation: This service has been disabled in this account for violation of Terms of Service."
+  await fakeServer(page, [
+    {
+      id: "acc_banned",
+      runtime: "antigravity",
+      label: "banned@gmail.example",
+      status: "disabled",
+      position: 1,
+      created_at: added,
+      plan: "pro",
+      sign_in: "active",
+      off_code: "account_refused",
+      off_reason: words,
+      off_at: iso(now - 20 * 60_000),
+    },
+    {
+      id: "acc_serving",
+      runtime: "antigravity",
+      label: "serving@gmail.example",
+      status: "active",
+      position: 2,
+      created_at: added,
+      plan: "pro",
+      sign_in: "active",
+    },
+  ])
+  await page.goto("/settings/models")
+
+  const google = await card(page, "Antigravity")
+  const row = google.getByLabel("Antigravity account banned@gmail.example")
+  await expect(row.getByTitle(words)).toHaveText("Refused for good")
+  await expect(row.getByTestId("account-off")).toContainText(
+    "disabled in this account for violation of Terms of Service",
+  )
+  await expect(google.getByLabel("Antigravity account serving@gmail.example")).not.toContainText(
+    "Refused for good",
+  )
+
+  expect(await fits(page)).toBe(true)
+  await row.scrollIntoViewIfNeeded()
+  await shot(page, "models-agy-banned")
+})
+
 test("an earlier manual limits read cannot restore a Verify link after sign-in", async ({
   page,
 }) => {

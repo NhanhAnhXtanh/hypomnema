@@ -156,7 +156,7 @@ func (s *Server) claudeDo(
 	}
 
 	s.noteQuota(token, resp.Header, claudeQuotaLeft)
-	s.accounts.NoteAnswer(claudeAccountRuntime, token.AccountID, resp.Header)
+	s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
 
 	return resp, nil
 }
