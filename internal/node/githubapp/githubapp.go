@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,13 +62,10 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 	}
 
 	self := quote(filepath.ToSlash(exe))
-	scripts := map[string]string{
-		"gh":        "#!/bin/sh\nexec " + self + " " + GHSubcommand + " " + quote(bin) + " \"$@\"\n",
-		"hypomnema": "#!/bin/sh\nexec " + self + " " + CLISubcommand + " " + quote(bin) + " \"$@\"\n",
-	}
 
-	for name, body := range scripts {
-		if err := platform.WriteExecutable(filepath.Join(bin, name), body); err != nil {
+	for name, sub := range map[string]string{"gh": GHSubcommand, "hypomnema": CLISubcommand} {
+		file, body := wrapper(bin, name, exe, sub)
+		if err := platform.WriteExecutable(file, body); err != nil {
 			return nil, fmt.Errorf("writing the GitHub App's %s: %w", name, err)
 		}
 	}
@@ -100,8 +98,8 @@ func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
 		return nil, fmt.Errorf("making the worker's hypomnema command: %w", err)
 	}
 
-	body := "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + CLISubcommand + " " + quote(bin) + " \"$@\"\n"
-	if err := platform.WriteExecutable(filepath.Join(bin, "hypomnema"), body); err != nil {
+	file, body := wrapper(bin, "hypomnema", exe, CLISubcommand)
+	if err := platform.WriteExecutable(file, body); err != nil {
 		return nil, fmt.Errorf("writing the worker's hypomnema command: %w", err)
 	}
 
@@ -112,6 +110,19 @@ func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
 	}
 
 	return []string{"PATH=" + path, agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key}, nil
+}
+
+// wrapper is the command name in bin that runs `<exe> <sub> <bin> <args>`: a shell script, and on Windows, which runs
+// no script as a command, a batch file, as agy's nc fallback (internal/node/agy/nc.go).
+func wrapper(bin, name, exe, sub string) (file, body string) {
+	if runtime.GOOS == "windows" {
+		q := func(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+		return filepath.Join(bin, name+".cmd"), "@echo off\r\n" + q(exe) + " " + sub + " " + q(bin) + " %*\r\n"
+	}
+
+	return filepath.Join(bin, name), "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + sub + " " + quote(bin) +
+		" \"$@\"\n"
 }
 
 // quote quotes s for a POSIX shell.

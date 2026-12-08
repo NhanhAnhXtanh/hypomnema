@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,7 +28,15 @@ import (
 // helperEnv makes this test binary run as the node binary's helpers, as the scripts Prepare writes call it.
 const helperEnv = "HYPOMNEMA_TEST_GITHUBAPP_HELPER"
 
+// echoEnv makes this test binary print the arguments it was run with, as the node binary a wrapper runs.
+const echoEnv = "HYPOMNEMA_TEST_GITHUBAPP_ECHO"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(echoEnv) == "1" {
+		fmt.Println(strings.Join(os.Args[1:], "|"))
+		os.Exit(0)
+	}
+
 	if os.Getenv(helperEnv) == "1" {
 		os.Exit(helper(os.Args[1:]))
 	}
@@ -139,6 +148,10 @@ func run(t *testing.T, env []string, stdin string, name string, args ...string) 
 func TestAWorkerUsesTheOwnerTokenOnlyToOpenPullRequests(t *testing.T) {
 	t.Parallel()
 
+	if runtime.GOOS == "windows" {
+		t.Skip("its fake gh is a shell script; TestTheWrappersRunTheNodesHelpers covers the batch files")
+	}
+
 	api, asked := agentAPI(t, "ghs_a_fresh_installation_token")
 	env := worker(t, api.URL, sayToken)
 
@@ -205,6 +218,10 @@ func TestWithoutAnAppTokenTheWorkersGhFailsClosed(t *testing.T) {
 func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	t.Parallel()
 
+	if runtime.GOOS == "windows" {
+		t.Skip("its fake gh is a shell script; TestTheWrappersRunTheNodesHelpers covers the batch files")
+	}
+
 	// The App covers the worker's repository (its gh gets a token) but not the pull request's, which the wait asks of.
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == agenttool.PathGitHubToken {
@@ -245,6 +262,10 @@ func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 // at once, whatever the node forks meanwhile.
 func TestTheScriptsRunAtOnceWhileTheNodeForks(t *testing.T) {
 	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a script written while the node forks is busy on Linux (ETXTBSY); Windows has no true")
+	}
 
 	tru, err := exec.LookPath("true")
 	require.NoError(t, err)
@@ -322,5 +343,32 @@ func TestEveryWorkerReadsAVaultSecretWithItsDispatchKey(t *testing.T) {
 		out = run(t, env, "", "sh", "-c",
 			`hypomnema secret run vmap-llm-nonprod --env VMAP_KEY -- sh -c 'printf "%s|%s" "$VMAP_KEY" "$#"' sh`)
 		assert.Equal(t, fakeKey+"|0", out, "the value is in the command's environment, not its arguments")
+	}
+}
+
+// The commands Prepare puts first on a worker's PATH run the node binary's helper with the worker's arguments: shell
+// scripts, and on Windows batch files (issue #2364).
+func TestTheWrappersRunTheNodesHelpers(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	env, err := githubapp.Prepare(dir, os.Args[0], "http://127.0.0.1:1", "the-dispatch-key", os.Getenv("PATH"))
+	require.NoError(t, err)
+
+	bin := filepath.Join(dir, "github-bin")
+	assert.Contains(t, env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "first on the PATH")
+
+	for name, sub := range map[string]string{"gh": githubapp.GHSubcommand, "hypomnema": githubapp.CLISubcommand} {
+		if runtime.GOOS == "windows" {
+			name += ".cmd"
+		}
+
+		//nolint:gosec // G204: Prepare's command
+		cmd := exec.CommandContext(t.Context(), filepath.Join(bin, name), "pr", "view", "--json", "state")
+		cmd.Env = append(os.Environ(), echoEnv+"=1")
+
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		assert.Equal(t, sub+"|"+bin+"|pr|view|--json|state", strings.TrimSpace(string(out)))
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -79,7 +80,17 @@ type ToolInstaller struct {
 
 // ToolPath is where a tool's command is, installed or not.
 func ToolPath(home, name, version string) string {
-	return filepath.Join(home, "tools", name, version, name)
+	return filepath.Join(home, "tools", name, version, CommandName(name))
+}
+
+// CommandName is the file name of a tool's command: on Windows with .exe, which CreateProcess and Go's exec need to
+// run it (Orca names its Windows commands claude.exe, bin/omp.exe).
+func CommandName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+
+	return name
 }
 
 // Install has the tool on this machine: it does nothing when that version is

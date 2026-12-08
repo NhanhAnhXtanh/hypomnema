@@ -1113,10 +1113,7 @@ func Start(exe, dir string, scope ...string) (int, error) {
 
 	argv := append(append([]string(nil), scope...), exe, "shim", "--dir", dir)
 
-	//nolint:noctx // the shim must outlive every context of the daemon
-	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the node's own binary, in systemd's scope
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, devnull, devnull
-	detach(cmd)
+	stderr := io.Writer(devnull)
 
 	if len(scope) > 0 {
 		if runDir, err := realShimDir(dir); err == nil {
@@ -1124,12 +1121,19 @@ func Start(exe, dir string, scope ...string) (int, error) {
 			//nolint:gosec // the daemon's own run directory
 			if log, err := os.OpenFile(filepath.Join(runDir, StderrFile), flags, 0o600); err == nil {
 				defer log.Close() //nolint:errcheck // the child has its own copy
-				cmd.Stderr = log
+				stderr = log
 			}
 		}
 	}
 
-	if err := cmd.Start(); err != nil {
+	cmd, err := startDetached(func() *exec.Cmd {
+		//nolint:noctx // the shim must outlive every context of the daemon
+		cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the node's own binary, in systemd's scope
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, devnull, stderr
+
+		return cmd
+	})
+	if err != nil {
 		return 0, fmt.Errorf("starting the shim: %w", err)
 	}
 
