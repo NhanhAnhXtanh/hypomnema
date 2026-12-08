@@ -50,13 +50,14 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Lifecycle.** The app runs `run --home H` as its child, restarts it after an end of its own (1 s doubling to 10 s,
   five in a row, counted again after a minute's run), and stops it with SIGTERM, then SIGKILL after 30 s, when the
   owner stops it or the app quits. Workers' shims outlive it as under systemd or launchd.
-- **The Windows app (issue #2365)** pairs the same way (token name `windows-app`, the node named after
-  `COMPUTERNAME`) from its tray, carries `hypomnema-node.exe` as a Tauri `externalBin`, and keeps the home in
-  `%LOCALAPPDATA%\Hypomnema\Node`; pairing again with a node that takes any work makes it named-only (`UpdateNode`). It runs every Node in one Job Object of its own that kills on close and allows no
-  breakaway (`apps/windows/src-tauri/src/job.rs`), so a shim stays in it (`startDetached` falls back): workers outlive
-  a Node that ends or that the owner stops, and the next Node takes them back; Quit, or the app's crash, ends the
-  Node and every worker. Stop ends the Node alone with `TerminateProcess`, as Windows has no SIGTERM for it; the
-  restart policy and the tray's rows are the Mac's.
+- **The Windows app (issue #2365)** pairs the same way (token name `windows-app`, the node named after `COMPUTERNAME`)
+  from its tray, carries `hypomnema-node.exe` as a Tauri `externalBin`, and keeps the home in
+  `%LOCALAPPDATA%\Hypomnema\Node`; pairing again with a node that takes any work makes it named-only (`UpdateNode`). It
+  runs every Node in one Job Object of its own that kills on close and allows no breakaway
+  (`apps/windows/src-tauri/src/job.rs`), so a shim stays in it (`startDetached` falls back): workers outlive a Node that
+  ends or that the owner stops, and the next Node takes them back; Quit, or the app's crash, ends the Node and every
+  worker. Stop ends the Node alone with `TerminateProcess`, as Windows has no SIGTERM for it; the restart policy and the
+  tray's rows are the Mac's.
 - **`app-status.json` is written again at the next turn** when a write fails (said once in the log): Windows refuses
   a rename over a file another process holds for a moment.
 
