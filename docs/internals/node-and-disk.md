@@ -81,6 +81,12 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   them with the end report (`finished`, `exited`, `stopped`) and the Dispatch stores them. The peak includes the shim
   itself. A value that cannot be read (no scope, macOS, Windows, `memory.peak` before Linux 5.19) stays NULL: the
   5.15 nodes record CPU time only.
+- **What the workers use now (issue #2287 part 5).** Each heartbeat with stats adds the workers' slice's non-cache
+  memory (`memory.stat`: `inactive_anon + active_anon + unevictable`, matching Koordinator's `MemoryStatRaw.Usage` and
+  host `Total − Available`) and its `cpu.stat` `usage_usec` since the heartbeat before, as a share of all CPUs
+  (`node.WorkersMeter`, `memlimit.SliceUsage`); both exist on every cgroup v2 kernel, so the 5.15 nodes report them
+  too. A node without the slice (no systemd, macOS, Windows) leaves them out. The control plane places by them
+  ([orchestration](orchestration.md)).
 
 ## Worktrees, private temp, and disk policy (`internal/node/diskguard`)
 
