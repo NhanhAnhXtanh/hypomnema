@@ -66,11 +66,3 @@ func (s *Service) ForgetModel(accountID, model string) {
 // AntigravityClientSecret is the IDE's client secret, so a fake Google can
 // check the token request carries it.
 const AntigravityClientSecret = antigravityClientSecret
-
-// AntigravityClientSecret is the IDE's client secret, so a fake Google can
-// check the token request carries it.
-const AntigravityClientSecret = antigravityClientSecret
-
-// AntigravityClientSecret is the IDE's client secret, so a fake Google can
-// check the token request carries it.
-const AntigravityClientSecret = antigravityClientSecret
