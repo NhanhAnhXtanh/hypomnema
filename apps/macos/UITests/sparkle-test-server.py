@@ -71,6 +71,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         sys.stderr.write("sparkle-test-server: " + format % args + "\n")
+        sys.stderr.flush()
 
 
 ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

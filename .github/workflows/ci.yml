@@ -568,17 +568,19 @@ jobs:
             -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
             -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
             || rc=$?
-          echo "=== Installed version after Sparkle update ==="
+          echo "=== Installed version and Info.plist after Sparkle update ==="
           installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           echo "CFBundleShortVersionString=$installed_ver"
+          echo "SUPublicEDKey=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")"
+          echo "SUFeedURL=$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")"
           echo "=== Quarantine attributes (xattr -lr) ==="
           xattr -lr "$app" || true
           echo "=== Gatekeeper check (spctl -a -vvv) ==="
           spctl -a -vvv "$app" || true
           echo "=== Sparkle server log ==="
           cat "$work/sparkle-server.log" || true
-          echo "=== Sparkle and app unified log (last 5m) ==="
-          log show --last 5m --style compact --predicate 'process == "Hypomnema" OR category == "Sparkle"' | tail -n 100 || true
+          echo "=== Sparkle unified log (last 5m) ==="
+          log show --last 5m --style compact --predicate 'category == "Sparkle" OR eventMessage CONTAINS "Hypomnema Sparkle" OR eventMessage CONTAINS "Sparkle"' | tail -n 100 || true
           echo "=== Crash reports ==="
           ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null || true
           test "$rc" -eq 0

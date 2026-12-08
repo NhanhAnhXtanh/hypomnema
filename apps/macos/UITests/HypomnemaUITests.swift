@@ -163,7 +163,11 @@ final class HypomnemaUITests: XCTestCase {
 
         // 1. Update available: Sparkle's update sheet/window with "Install Update".
         let installButton = app.buttons["Install Update"]
-        XCTAssertTrue(installButton.waitForExistence(timeout: 30), "Sparkle update-available window did not appear")
+        if !installButton.waitForExistence(timeout: 30) {
+            screenshot("99-mac-debug-failure", of: nil)
+            let titles = app.buttons.allElementsBoundByIndex.map(\.title)
+            XCTFail("Sparkle update-available window did not appear; buttons=\(titles)")
+        }
         screenshot("20-mac-update-available", of: nil)
         installButton.click()
 
