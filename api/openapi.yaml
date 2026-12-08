@@ -743,6 +743,26 @@ paths:
         "204":
           description: Removed.
         default: { $ref: "#/components/responses/Error" }
+  /nodes/{node_id}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/NodeID"
+    post:
+      operationId: CreateNodeToken
+      summary: >-
+        One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled
+        pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNodeToken" }
+      responses:
+        "201":
+          description: The token, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedNodeToken" }
+        default: { $ref: "#/components/responses/Error" }
   /nodes/{node_id}/drain:
     parameters:
       - $ref: "#/components/parameters/NodeID"
@@ -8637,7 +8657,19 @@ components:
             node that has not said.
         machine: { $ref: "#/components/schemas/NodeMachine" }
         last_seen_at: { type: string, format: date-time }
-        unavailable_at: { type: string, format: date-time }
+        unavailable_at:
+          type: string
+          format: date-time
+          description: >-
+            When the node was marked unavailable: it takes no new work until it connects again or the owner resumes
+            it. Absent while it is not marked.
+        unavailable_reason:
+          type: string
+          enum: [expired, start_failed]
+          description: >-
+            Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of
+            Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while
+            it is not marked.
         connected: { type: boolean }
         terminal:
           type: boolean
@@ -9875,6 +9907,11 @@ components:
             With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization
             and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain
             machine.
+        named_only:
+          type: boolean
+          description: >-
+            The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair
+            the computer they run on; left out, it takes any work it fits.
     CreatedNode:
       type: object
       required: [node]
@@ -9885,6 +9922,25 @@ components:
           description: >-
             The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left
             out for a provider's machine, which gets its token at first boot.
+    NewNodeToken:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: What the token is for, as `hypomnema nodes token list` shows it.
+    CreatedNodeToken:
+      type: object
+      required: [id, name, token]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        token:
+          type: string
+          description: The token itself. It is shown only here; only its hash is kept.
     MachineProvider:
       type: object
       required: [id, name, kind, region, size, max_machines, machines]
@@ -13661,7 +13717,7 @@ components:
       type: object
       description: What a Bot has that a Profile does not.
       required:
-        [id, name, main, position, memory, memory_limit, connections, workers, scopes, tool_display,
+        [id, name, main, position, memory, memory_limit, connections, workers, bots, scopes, tool_display,
          guaranteed_dispatches, created_at, updated_at]
       properties:
         id:
@@ -13728,6 +13784,11 @@ components:
             claim on room as room frees, not a cap: the Bot may use any free room the others do not need, and
             nothing running is stopped for it.
         owner_accounts: { $ref: "#/components/schemas/OwnerAccounts" }
+        bots:
+          $ref: "#/components/schemas/AllowList"
+          description: >-
+            The Bots this Bot may ask (issue #2250), by id. Limited with no name, the default, is none; not limited,
+            every other Bot. Only the owner changes it.
         repos:
           type: array
           items: { type: string }
@@ -14407,6 +14468,11 @@ components:
         workers:
           $ref: "#/components/schemas/AllowList"
           description: The worker profiles the Bot may give work to; left out, the Bot keeps its list.
+        bots:
+          $ref: "#/components/schemas/AllowList"
+          description: >-
+            The Bots the Bot may ask, by id: not limited, every other Bot; limited, only those named, none when no
+            name is. Only the owner changes it; left out, the Bot keeps its list, none for a new one.
         scopes:
           type: object
           additionalProperties: { $ref: "#/components/schemas/ConnectionScope" }

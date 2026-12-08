@@ -14,7 +14,7 @@ SELECT * FROM nodes WHERE status <> 'deleted' ORDER BY name;
 UPDATE nodes
 SET updated_at = @now, last_seen_at = @now, worktree_root = @worktree_root, runtimes = @runtimes,
     daemon_version = @daemon_version, os = @os, arch = @arch, cpus = @cpus, memory_bytes = @memory_bytes,
-    disk_bytes = @disk_bytes, unavailable_at = NULL, terminal = @terminal,
+    disk_bytes = @disk_bytes, unavailable_at = NULL, unavailable_reason = NULL, terminal = @terminal,
     device = @device, kvm = @kvm, task_branches = @task_branches,
     temp_isolation = sqlc.narg(temp_isolation), temp_isolation_reason = @temp_isolation_reason,
     memory_limit = sqlc.narg(memory_limit), memory_limit_reason = @memory_limit_reason,
@@ -79,13 +79,20 @@ WHERE id = @id AND status <> 'deleted';
 UPDATE nodes SET updated_at = @now, status = @status WHERE id = @id AND status <> 'deleted';
 
 -- name: ResumeNode :execrows
-UPDATE nodes SET updated_at = @now, status = 'active', unavailable_at = NULL WHERE id = @id AND status <> 'deleted';
+UPDATE nodes SET updated_at = @now, status = 'active', unavailable_at = NULL, unavailable_reason = NULL
+WHERE id = @id AND status <> 'deleted';
 
 -- name: DeleteNode :execrows
 UPDATE nodes SET updated_at = @now, status = 'deleted', deleted_at = @now WHERE id = @id AND status <> 'deleted';
 
--- name: MarkNodeUnavailable :exec
-UPDATE nodes SET updated_at = @now, unavailable_at = @now WHERE id = @id AND unavailable_at IS NULL;
+-- name: MarkNodeUnavailable :execrows
+UPDATE nodes SET updated_at = @now, unavailable_at = @now, unavailable_reason = @reason
+WHERE id = @id AND unavailable_at IS NULL;
+
+-- name: ClearNodeStartFailedMark :execrows
+-- A worker started on the node: a mark for failed starts no longer holds (issue #2261).
+UPDATE nodes SET updated_at = @now, unavailable_at = NULL, unavailable_reason = NULL
+WHERE id = @id AND unavailable_reason = 'start_failed';
 
 -- name: InsertNodeToken :exec
 INSERT INTO node_tokens (id, node_id, name, token_hash, created_at) VALUES (@id, @node_id, @name, @token_hash, @now);

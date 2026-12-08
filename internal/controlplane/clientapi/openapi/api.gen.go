@@ -2196,6 +2196,24 @@ func (e NodeStatus) Valid() bool {
 	}
 }
 
+// Defines values for NodeUnavailableReason.
+const (
+	NodeUnavailableReasonExpired     NodeUnavailableReason = "expired"
+	NodeUnavailableReasonStartFailed NodeUnavailableReason = "start_failed"
+)
+
+// Valid indicates whether the value is a known member of the NodeUnavailableReason enum.
+func (e NodeUnavailableReason) Valid() bool {
+	switch e {
+	case NodeUnavailableReasonExpired:
+		return true
+	case NodeUnavailableReasonStartFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NodeMachinePower.
 const (
 	NodeMachinePowerStarting NodeMachinePower = "starting"
@@ -5123,6 +5141,9 @@ type BlockedReason string
 
 // Bot defines model for Bot.
 type Bot struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5230,6 +5251,9 @@ type BotOrder struct {
 
 // BotOwn What a Bot has that a Profile does not.
 type BotOwn struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5293,6 +5317,9 @@ type BotRepos struct {
 
 // BotSettings defines model for BotSettings.
 type BotSettings struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots *AllowList `json:"bots,omitempty"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections *AllowList `json:"connections,omitempty"`
 	Effort      *string    `json:"effort,omitempty"`
@@ -5869,6 +5896,15 @@ type CreatedNode struct {
 
 	// Token The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left out for a provider's machine, which gets its token at first boot.
 	Token *string `json:"token,omitempty"`
+}
+
+// CreatedNodeToken defines model for CreatedNodeToken.
+type CreatedNodeToken struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+
+	// Token The token itself. It is shown only here; only its hash is kept.
+	Token string `json:"token"`
 }
 
 // Credentials defines model for Credentials.
@@ -8571,6 +8607,9 @@ type NewNode struct {
 	MaxDispatches *int   `json:"max_dispatches,omitempty"`
 	Name          string `json:"name"`
 
+	// NamedOnly The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+	NamedOnly *bool `json:"named_only,omitempty"`
+
 	// Provider A machine provider's name. With it a machine is created at the provider; left out, the owner installs the node on a machine of their own.
 	Provider *string `json:"provider,omitempty"`
 
@@ -8583,6 +8622,12 @@ type NewNode struct {
 
 // NewNodeDevice With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
 type NewNodeDevice string
+
+// NewNodeToken defines model for NewNodeToken.
+type NewNodeToken struct {
+	// Name What the token is for, as `hypomnema nodes token list` shows it.
+	Name string `json:"name"`
+}
 
 // NewPushSubscription defines model for NewPushSubscription.
 type NewPushSubscription struct {
@@ -8841,9 +8886,14 @@ type Node struct {
 	Terminal *bool `json:"terminal,omitempty"`
 
 	// Tools What the node has of the tools the control plane told it to have, such as gws for Google. Absent for a node that has not said.
-	Tools         *[]NodeTool `json:"tools,omitempty"`
-	UnavailableAt *time.Time  `json:"unavailable_at,omitempty"`
-	WorktreeRoot  *string     `json:"worktree_root,omitempty"`
+	Tools *[]NodeTool `json:"tools,omitempty"`
+
+	// UnavailableAt When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+	UnavailableAt *time.Time `json:"unavailable_at,omitempty"`
+
+	// UnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+	UnavailableReason *NodeUnavailableReason `json:"unavailable_reason,omitempty"`
+	WorktreeRoot      *string                `json:"worktree_root,omitempty"`
 }
 
 // NodeDevice The device the node said at its last connect that it holds, as its own configuration names it. Left out for a node that holds none.
@@ -8851,6 +8901,9 @@ type NodeDevice string
 
 // NodeStatus defines model for Node.Status.
 type NodeStatus string
+
+// NodeUnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+type NodeUnavailableReason string
 
 // NodeChange What changes of a node; what is left out stays.
 type NodeChange struct {
@@ -13326,6 +13379,9 @@ type UpdateNodeJSONRequestBody = NodeChange
 // OpenNodeTerminalJSONRequestBody defines body for OpenNodeTerminal for application/json ContentType.
 type OpenNodeTerminalJSONRequestBody = NewTerminal
 
+// CreateNodeTokenJSONRequestBody defines body for CreateNodeToken for application/json ContentType.
+type CreateNodeTokenJSONRequestBody = NewNodeToken
+
 // ChangeOwnerMemoryJSONRequestBody defines body for ChangeOwnerMemory for application/json ContentType.
 type ChangeOwnerMemoryJSONRequestBody = MemoryChange
 
@@ -16709,6 +16765,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 	OpenNodeTerminal(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateNodeTokenWithBody One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeToken(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	//
@@ -24717,6 +24787,40 @@ func (c *Client) OpenNodeTerminalWithBody(ctx context.Context, nodeId NodeID, co
 // Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 func (c *Client) OpenNodeTerminal(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOpenNodeTerminalRequest(c.Server, nodeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateNodeTokenWithBody One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *Client) CreateNodeTokenWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateNodeTokenRequestWithBody(c.Server, nodeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *Client) CreateNodeToken(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateNodeTokenRequest(c.Server, nodeId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -40339,6 +40443,53 @@ func NewOpenNodeTerminalRequestWithBody(server string, nodeId NodeID, contentTyp
 	return req, nil
 }
 
+// NewCreateNodeTokenRequest calls the generic CreateNodeToken builder with application/json body
+func NewCreateNodeTokenRequest(server string, nodeId NodeID, body CreateNodeTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateNodeTokenRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewCreateNodeTokenRequestWithBody constructs an http.Request for the CreateNodeToken method, with any body, and a specified content type
+func NewCreateNodeTokenRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "node_id", nodeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/nodes/%s/tokens", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetOwnerMemoryRequest constructs an http.Request for the GetOwnerMemory method
 func NewGetOwnerMemoryRequest(server string) (*http.Request, error) {
 	var err error
@@ -48492,6 +48643,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 	OpenNodeTerminalWithResponse(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenNodeTerminalResponse, error)
+
+	// CreateNodeTokenWithBodyWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error)
+
+	// CreateNodeTokenWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithResponse(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error)
 
 	// GetOwnerMemoryWithResponse The memory about the owner, which every worker and Bot gets
 	//
@@ -62818,6 +62983,54 @@ func (r OpenNodeTerminalResponse) ContentType() string {
 	return ""
 }
 
+type CreateNodeTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedNodeToken
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateNodeTokenResponse) GetJSON201() *CreatedNodeToken {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateNodeTokenResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateNodeTokenResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateNodeTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateNodeTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateNodeTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetOwnerMemoryResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -73786,6 +73999,32 @@ func (c *ClientWithResponses) OpenNodeTerminalWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseOpenNodeTerminalResponse(rsp)
+}
+
+// CreateNodeTokenWithBodyWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *ClientWithResponses) CreateNodeTokenWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error) {
+	rsp, err := c.CreateNodeTokenWithBody(ctx, nodeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateNodeTokenResponse(rsp)
+}
+
+// CreateNodeTokenWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *ClientWithResponses) CreateNodeTokenWithResponse(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error) {
+	rsp, err := c.CreateNodeToken(ctx, nodeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateNodeTokenResponse(rsp)
 }
 
 // GetOwnerMemoryWithResponse The memory about the owner, which every worker and Bot gets
@@ -84896,6 +85135,39 @@ func ParseOpenNodeTerminalResponse(rsp *http.Response) (*OpenNodeTerminalRespons
 	return response, nil
 }
 
+// ParseCreateNodeTokenResponse parses an HTTP response from a CreateNodeTokenWithResponse call
+func ParseCreateNodeTokenResponse(rsp *http.Response) (*CreateNodeTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateNodeTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedNodeToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOwnerMemoryResponse parses an HTTP response from a GetOwnerMemoryWithResponse call
 func ParseGetOwnerMemoryResponse(rsp *http.Response) (*GetOwnerMemoryResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -89375,6 +89647,9 @@ type ServerInterface interface {
 	// OpenNodeTerminal A ticket for a terminal on a node (owner only). The ticket opens the WebSocket `/api/v1/terminals/{ticket}` once, within a short time; there the client sends JSON, `{data}` for what is typed and `{height, width}` for a resize, and receives the shell's bytes in binary frames
 	// (POST /nodes/{node_id}/terminal)
 	OpenNodeTerminal(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	// (POST /nodes/{node_id}/tokens)
+	CreateNodeToken(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	// (GET /owner-memory)
 	GetOwnerMemory(w http.ResponseWriter, r *http.Request)
@@ -98489,6 +98764,32 @@ func (siw *ServerInterfaceWrapper) OpenNodeTerminal(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CreateNodeToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateNodeToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "node_id" -------------
+	var nodeId NodeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node_id", r.PathValue("node_id"), &nodeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNodeToken(w, r, nodeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOwnerMemory operation middleware
 func (siw *ServerInterfaceWrapper) GetOwnerMemory(w http.ResponseWriter, r *http.Request) {
 
@@ -101985,6 +102286,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machine-providers", wrapper.ListMachineProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/nodes/{node_id}", wrapper.RemoveNode)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/nodes/{node_id}", wrapper.UpdateNode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/tokens", wrapper.CreateNodeToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/drain", wrapper.DrainNode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/terminal", wrapper.OpenNodeTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/stop", wrapper.StopNodeMachine)
@@ -113294,6 +113596,46 @@ func (response OpenNodeTerminaldefaultJSONResponse) VisitOpenNodeTerminalRespons
 	return err
 }
 
+type CreateNodeTokenRequestObject struct {
+	NodeId NodeID `json:"node_id"`
+	Body   *CreateNodeTokenJSONRequestBody
+}
+
+type CreateNodeTokenResponseObject interface {
+	VisitCreateNodeTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateNodeToken201JSONResponse CreatedNodeToken
+
+func (response CreateNodeToken201JSONResponse) VisitCreateNodeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeTokendefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateNodeTokendefaultJSONResponse) VisitCreateNodeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOwnerMemoryRequestObject struct {
 }
 
@@ -118624,6 +118966,9 @@ type StrictServerInterface interface {
 	// OpenNodeTerminal A ticket for a terminal on a node (owner only). The ticket opens the WebSocket `/api/v1/terminals/{ticket}` once, within a short time; there the client sends JSON, `{data}` for what is typed and `{height, width}` for a resize, and receives the shell's bytes in binary frames
 	// (POST /nodes/{node_id}/terminal)
 	OpenNodeTerminal(ctx context.Context, request OpenNodeTerminalRequestObject) (OpenNodeTerminalResponseObject, error)
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	// (POST /nodes/{node_id}/tokens)
+	CreateNodeToken(ctx context.Context, request CreateNodeTokenRequestObject) (CreateNodeTokenResponseObject, error)
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	// (GET /owner-memory)
 	GetOwnerMemory(ctx context.Context, request GetOwnerMemoryRequestObject) (GetOwnerMemoryResponseObject, error)
@@ -127037,6 +127382,39 @@ func (sh *strictHandler) OpenNodeTerminal(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(OpenNodeTerminalResponseObject); ok {
 		if err := validResponse.VisitOpenNodeTerminalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNodeToken operation middleware
+func (sh *strictHandler) CreateNodeToken(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+	var request CreateNodeTokenRequestObject
+
+	request.NodeId = nodeId
+
+	var body CreateNodeTokenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateNodeToken(ctx, request.(CreateNodeTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNodeToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNodeTokenResponseObject); ok {
+		if err := validResponse.VisitCreateNodeTokenResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

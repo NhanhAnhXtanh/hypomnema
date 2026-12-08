@@ -23,6 +23,7 @@ BINARIES := hypomnema hypomnema-node
 	migration-create migration-fix goose-version-check \
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
 	web-api-check swift-api-generate swift-api-check swift-format swift-lint web-build web-e2e release-node release-controlplane web-doctor \
+	macos-node \
 	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate
 
 help: ## List the targets
@@ -172,6 +173,19 @@ RELEASE_REPO ?= kl3inIT/hypomnema
 
 release-node: ## Build the node for every platform into dist/, with the manifests the install script reads
 	sh deploy/release/release-node.sh "$(VERSION)" "$(RELEASE_REPO)" "$(LDFLAGS)"
+
+# The node the Mac app carries (issue #2363): darwin-arm64 and darwin-amd64 built as release-node.sh builds them, in one
+# universal binary that the app's build copies into its bundle (apps/macos/project.yml). lipo comes with Xcode.
+MACOS_NODE := apps/macos/build/hypomnema-node
+
+macos-node: ## Build the node the Mac app carries, as one universal binary (on a Mac)
+	@mkdir -p apps/macos/build
+	@for arch in arm64 amd64; do \
+		GOOS=darwin GOARCH=$$arch CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" \
+			-o $(MACOS_NODE)-$$arch ./cmd/hypomnema-node || exit 1; \
+	done
+	lipo -create -output $(MACOS_NODE) $(MACOS_NODE)-arm64 $(MACOS_NODE)-amd64
+	rm -f $(MACOS_NODE)-arm64 $(MACOS_NODE)-amd64
 
 release-controlplane: ## Build the control plane for Linux into dist/, with the manifests `hypomnema update` reads
 	sh deploy/release/release-controlplane.sh "$(VERSION)" "$(RELEASE_REPO)" "$(LDFLAGS)"

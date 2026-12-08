@@ -174,6 +174,10 @@ func withSettings(had orchestration.Bot, in openapi.BotSettings) orchestration.B
 		bot.Workers = fromAllowList(*l)
 	}
 
+	if l := in.Bots; l != nil {
+		bot.Peers = fromPeerList(*l)
+	}
+
 	if sc := in.Scopes; sc != nil {
 		bot.Scopes = fromScopes(*sc)
 	}
@@ -431,6 +435,7 @@ func toBotVersion(v orchestration.BotVersion) openapi.BotVersion {
 			SkillsOff: new(append([]string{}, b.SkillsOff...)), Preset: new(openapi.ToolPreset(b.Preset)),
 			Tools: new(append([]string{}, b.Tools...)), ToolsOff: new(append([]string{}, b.ToolsOff...)),
 			Connections: new(toAllowList(b.Connections)), Workers: new(toAllowList(b.Workers)),
+			Bots:   new(toPeerList(b.Peers)),
 			Scopes: new(toScopes(b.Scopes)), ToolDisplay: new(openapi.ToolDisplay(b.ToolDisplay)),
 			GuaranteedDispatches: new(b.Guarantee()),
 			OwnerAccounts:        new(openapi.OwnerAccounts(cmp.Or(b.OwnerAccounts, orchestration.OwnerAccountsUse))),
@@ -459,7 +464,8 @@ func toBot(b orchestration.Bot) openapi.Bot {
 		Skills:        append([]string{}, b.Skills...), SkillsOff: append([]string{}, b.SkillsOff...),
 		Preset: openapi.ToolPreset(b.Preset), Tools: append([]string{}, b.Tools...),
 		ToolsOff:    append([]string{}, b.ToolsOff...),
-		Connections: toAllowList(b.Connections), Workers: toAllowList(b.Workers), Scopes: toScopes(b.Scopes),
+		Connections: toAllowList(b.Connections), Workers: toAllowList(b.Workers), Bots: toPeerList(b.Peers),
+		Scopes:      toScopes(b.Scopes),
 		ToolDisplay: openapi.ToolDisplay(b.ToolDisplay), GuaranteedDispatches: b.Guarantee(),
 		OwnerAccounts: new(openapi.OwnerAccounts(cmp.Or(b.OwnerAccounts, orchestration.OwnerAccountsUse))),
 		Position:      b.Position, Department: opt(b.Department), MainChat: opt(b.MainChat),
@@ -510,4 +516,22 @@ func fromAllowList(l openapi.AllowList) orchestration.AllowList {
 	}
 
 	return orchestration.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
+}
+
+// toPeerList is the Bots a Bot may ask as the API gives them: not limited is every Bot, as an AllowList reads.
+func toPeerList(l orchestration.PeerList) openapi.AllowList {
+	if l.Every {
+		return openapi.AllowList{Names: []string{}}
+	}
+
+	return openapi.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
+}
+
+// fromPeerList reads the Bots a Bot may ask from an AllowList: not limited is every Bot.
+func fromPeerList(l openapi.AllowList) orchestration.PeerList {
+	if !l.Limited {
+		return orchestration.PeerList{Every: true}
+	}
+
+	return orchestration.PeerList{Names: append([]string{}, l.Names...)}
 }

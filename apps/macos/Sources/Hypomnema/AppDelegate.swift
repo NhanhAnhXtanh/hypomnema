@@ -1,12 +1,14 @@
 import AppKit
 import HypomnemaKit
+import SwiftUI
 
-/// The app: a menu bar item, the Connection window, and the server's web client in a window. Closing the window
-/// keeps the app in the menu bar (OpenClaw `apps/macos/Sources/OpenClaw/MenuBar.swift`,
-/// `applicationShouldTerminateAfterLastWindowClosed`; `docs/platforms/mac/menu-bar.md`).
+/// The app: a menu bar item, the Connection window, the server's web client in a window, and the Node it carries.
+/// Closing the window keeps the app in the menu bar, and the Node running (OpenClaw
+/// `apps/macos/Sources/OpenClaw/MenuBar.swift`, `applicationShouldTerminateAfterLastWindowClosed`;
+/// `docs/platforms/mac/menu-bar.md`); quitting stops the Node.
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let keychain = SessionKeychain()
     private let updates = UpdateChecker()
     private var statusItem: NSStatusItem?
@@ -14,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var model = makeModel()
     private var connection: ConnectionWindowController?
     private var main: WebWindowController?
+    private lazy var node = makeNode()
+    private var nodeHeader: NSHostingView<NodeMenuHeader>?
+    private var nodeItems: [NSMenuItem] = []
+    private var pairing = false
 
     static func main() {
         let app = NSApplication.shared
@@ -32,7 +38,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updates.start()
         NSApp.activate(ignoringOtherApps: true)
 
+        node.startIfWanted()
         openCurrent()
+    }
+
+    /// Quitting stops the Node before the app ends, as OpenClaw's desktop node dies with its app
+    /// (`apps/linux/src-tauri/src/desktop_node_process.rs`).
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        guard case .running = node.phase else { return .terminateNow }
+        Task {
+            await node.shutdown()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     /// Opens the current server's web client when its kept session is still taken, else the Connection window.
@@ -99,6 +117,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func reload(_: Any?) {
         main?.webView.reload()
+    }
+
+    // MARK: The Node
+
+    /// Pairs this Mac as a node of the current server, signed in as the owner: no token is shown or copied
+    /// (the architect's answer 2 on #2266).
+    @objc func pairThisMac(_: Any?) {
+        guard let session = model.currentSession else {
+            showConnection()
+            let alert = NSAlert()
+            alert.messageText = "Sign in to pair this Mac"
+            alert.informativeText = "Sign in as the owner to the server this Mac will work for, then pair it."
+            alert.runModal()
+            return
+        }
+        guard !pairing else { return }
+        pairing = true
+        let name = NodePairing.nodeName(computerName: Host.current().localizedName ?? "")
+        Task {
+            defer { pairing = false }
+            do {
+                let paired = try await NodePairing(session: session).pair(name: name)
+                try await node.pair(server: session.origin, token: paired.token)
+            } catch {
+                NSApp.activate(ignoringOtherApps: true)
+                NSAlert(error: error).runModal()
+            }
+        }
+    }
+
+    @objc func startNode(_: Any?) {
+        node.start()
+    }
+
+    @objc func stopNode(_: Any?) {
+        Task { await node.stop() }
+    }
+
+    /// The web client's Machines page, where the node this Mac was paired as is listed.
+    @objc func openMachines(_: Any?) {
+        guard let main, let server = savedServer else {
+            showConnection()
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        main.showWindow(nil)
+        main.open(NavigationPolicy.machines(on: server))
+    }
+
+    private func makeNode() -> NodeSupervisor {
+        let files = FileManager.default
+        let support =
+            files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return NodeSupervisor(
+            executable: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/hypomnema-node"),
+            home: NodeHome.directory(applicationSupport: support),
+            userHome: files.homeDirectoryForCurrentUser)
     }
 
     // MARK: Windows
@@ -169,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "Hypomnema"
         }
         let menu = NSMenu()
+        menu.delegate = self
+        addNodeItems(to: menu)
         let update = NSMenuItem(title: "", action: #selector(openRelease(_:)), keyEquivalent: "")
         update.target = self
         update.identifier = NSUserInterfaceItemIdentifier("status-update")
@@ -193,6 +271,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         statusItem = item
         updateItem = update
+    }
+
+    /// The Node's rows and its actions, first in the menu (OpenClaw `docs/platforms/mac/menu-bar.md:18`: the first
+    /// status row shows the current state).
+    private func addNodeItems(to menu: NSMenu) {
+        let header = NSHostingView(rootView: NodeMenuHeader(supervisor: node))
+        header.frame.size = header.fittingSize
+        let status = NSMenuItem()
+        status.view = header
+        status.identifier = NSUserInterfaceItemIdentifier("node-status")
+        menu.addItem(status)
+        nodeHeader = header
+        nodeItems = [
+            ("Pair this Mac…", #selector(pairThisMac(_:)), "node-pair"),
+            ("Stop the Node", #selector(stopNode(_:)), "node-stop"),
+            ("Start the Node", #selector(startNode(_:)), "node-start"),
+            ("Machines…", #selector(openMachines(_:)), "node-machines"),
+        ].map { title, action, identifier in
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.identifier = NSUserInterfaceItemIdentifier(identifier)
+            return item
+        }
+        menu.addItem(.separator())
+    }
+
+    func menuNeedsUpdate(_: NSMenu) {
+        node.refresh()
+        if let nodeHeader { nodeHeader.frame.size = nodeHeader.fittingSize }
+        let summary = node.summary
+        let canPair = summary.state == .notPaired || summary.state == .failed
+        let running = summary.state != .notPaired && summary.state != .stopped && summary.state != .failed
+        for item in nodeItems {
+            switch item.identifier?.rawValue {
+            case "node-pair": item.isHidden = !canPair
+            case "node-stop": item.isHidden = !running
+            case "node-start": item.isHidden = summary.state != .stopped && summary.state != .failed
+            case "node-machines": item.isHidden = summary.state == .notPaired
+            default: break
+            }
+        }
     }
 
     private func showAvailableUpdate() {

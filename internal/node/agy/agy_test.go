@@ -87,6 +87,11 @@ func newTestService(t *testing.T, mode string) (*Service, string) {
 	s := NewService(t.TempDir(), func() (string, error) { return bin, nil }, nil)
 	t.Cleanup(s.Close)
 
+	// A system without nc, as Windows, gets the node's wrapper for a tool turn (nc.go); the fake agy never runs it.
+	if _, err := exec.LookPath("nc"); err != nil {
+		s.NodeExe = os.Args[0]
+	}
+
 	return s, log
 }
 
@@ -1739,6 +1744,7 @@ func TestPoolReusesOrReplacesWorkerByToolsAndRequiresNC(t *testing.T) {
 
 	// Without nc on PATH and without a fallback NodeExe, a tool turn fails unavailable (ErrBinary).
 	sNoNC, _ := newTestService(t, "flat-only")
+	sNoNC.NodeExe = ""
 	t.Setenv("PATH", t.TempDir())
 
 	failed := serve(t, sNoNC, t.Context(), turnRequest(toolBody("read")))

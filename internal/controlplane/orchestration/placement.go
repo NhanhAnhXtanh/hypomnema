@@ -462,6 +462,8 @@ func (p *placement) serves(n *nodeLoad, runtime string) error {
 		return fmt.Errorf("%w: node %s is not connected", ErrUnavailable, id)
 	case n.row.MachinePower.Valid:
 		return fmt.Errorf("%w: the machine of node %s is %s", ErrUnavailable, id, n.row.MachinePower.String)
+	case n.row.UnavailableAt.Valid && UnavailableReason(n.row.UnavailableReason.String) == UnavailableStartFailed:
+		return fmt.Errorf("%w: node %s failed the starts of tasks that started elsewhere", ErrUnavailable, id)
 	case n.row.UnavailableAt.Valid:
 		return fmt.Errorf("%w: node %s let its dispatches expire", ErrUnavailable, id)
 	case !n.offers(runtime):
@@ -682,21 +684,43 @@ func (p *placement) accountUsable(runtime, id string) (usable, cooling bool) {
 // (structs.go:2168-2170). The filter is checkNode, the fit by requests among
 // it; a node low on memory is skipped (lowMemory). The highest-ranked node
 // wins (better).
-func (p *placement) pickNode(runtime string, host where, recentExpiries map[string]bool) *nodeLoad {
+//
+// A node where the Task's start failed lately is skipped while another node
+// could run it, even one that is full now, for which the Task then waits
+// (issue #2261): Spark does not retry a task on the executor it failed on
+// (TaskSetManager.scala:370-373). When no other node could, the node is
+// used again, as Nomad falls back to its penalized nodes (select.go:55-57).
+func (p *placement) pickNode(runtime string, host where, avoided map[string]avoid) *nodeLoad {
+	skipFailed := p.anyOtherCould(runtime, host, avoided)
+
 	var best *nodeLoad
 
 	for _, n := range p.order {
 		if !n.chooses(host) || !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid ||
-			n.row.WorktreeRoot.String == "" || p.lowMemory(n) {
+			n.row.WorktreeRoot.String == "" || p.lowMemory(n) || (skipFailed && avoided[n.row.ID].startFailed) {
 			continue
 		}
 
-		if best == nil || p.better(n, best, host.req, recentExpiries) {
+		if best == nil || p.better(n, best, host.req, avoided) {
 			best = n
 		}
 	}
 
 	return best
+}
+
+// anyOtherCould reports whether a node where the Task's start has not failed lately could run it, whatever room it
+// has now, when its start failed on some node.
+func (p *placement) anyOtherCould(runtime string, host where, avoided map[string]avoid) bool {
+	failed := false
+	for _, a := range avoided {
+		failed = failed || a.startFailed
+	}
+
+	return failed && slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
+		return n.chooses(host) && !avoided[n.row.ID].startFailed && n.row.WorktreeRoot.String != "" &&
+			p.could(n, runtime, host) && n.fitsEmpty(host.req)
+	})
 }
 
 // better reports whether node a goes before node b for a Dispatch of the
@@ -714,9 +738,9 @@ func (p *placement) pickNode(runtime string, host where, recentExpiries map[stri
 // as Jenkins Least Load ranks by idle executors (LeastLoadBalancer.java:443-470),
 // then by id, as Orca's relay does (assignment-store.ts:8164), to keep
 // placement reproducible.
-func (p *placement) better(a, b *nodeLoad, r request, recentExpiries map[string]bool) bool {
-	if recentExpiries[a.row.ID] != recentExpiries[b.row.ID] {
-		return !recentExpiries[a.row.ID]
+func (p *placement) better(a, b *nodeLoad, r request, avoided map[string]avoid) bool {
+	if ea, eb := avoided[a.row.ID].expired, avoided[b.row.ID].expired; ea != eb {
+		return !ea
 	}
 
 	// The sum of the three shares orders as their mean does. Each sum is
@@ -984,8 +1008,10 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 			DaemonVersion: n.row.DaemonVersion.String, OS: n.row.Os.String, Arch: n.row.Arch.String,
 			CPUs: int(n.row.Cpus.Int64), MemoryBytes: n.row.MemoryBytes.Int64, DiskBytes: n.row.DiskBytes.Int64,
 		},
-		LastSeenAt:    optionalTime(n.row.LastSeenAt),
-		UnavailableAt: optionalTime(n.row.UnavailableAt), Connected: p.connected(n), Active: n.active,
+		LastSeenAt:        optionalTime(n.row.LastSeenAt),
+		UnavailableAt:     optionalTime(n.row.UnavailableAt),
+		UnavailableReason: UnavailableReason(n.row.UnavailableReason.String),
+		Connected:         p.connected(n), Active: n.active,
 		Terminal: n.row.Terminal == 1, Device: n.row.Device, KVM: n.row.Kvm == 1,
 		TempIsolation: tempIsolationOut(n.row), MemoryLimit: memoryLimitOut(n.row),
 		CreatedAt: millis(n.row.CreatedAt), UpdatedAt: millis(n.row.UpdatedAt),

@@ -59,7 +59,7 @@ func memoryEntries(b openapi.Bot) []string {
 	return strings.Split(b.Memory, "\n")
 }
 
-func printBot(e *env, b *openapi.Bot) {
+func printBot(ctx context.Context, e *env, b *openapi.Bot) {
 	e.printf("%s\t%s\t%s\tmemory %d/%d\n", b.Id, botLabel(*b), botModel(*b), utf8.RuneCountInString(b.Memory),
 		b.MemoryLimit)
 	if len(b.Fallbacks) > 0 {
@@ -85,6 +85,13 @@ func printBot(e *env, b *openapi.Bot) {
 
 	e.printf("connections: %s\n", allowLine(b.Connections, "every one switched on for chats"))
 	e.printf("workers: %s\n", allowLine(b.Workers, "every profile"))
+
+	peers := b.Bots
+	if peers.Limited && len(peers.Names) > 0 {
+		peers = namedPeers(peers, botNames(ctx, e))
+	}
+
+	e.printf("bots: %s\n", allowLine(peers, "every other bot"))
 
 	for _, use := range slices.Sorted(maps.Keys(b.Scopes)) {
 		if repos := val(b.Scopes[use].Repositories); len(repos) > 0 {
@@ -227,6 +234,54 @@ func botNames(ctx context.Context, e *env) map[string]string {
 	return names
 }
 
+// namedPeers is the list of Bots with each id as its Bot's name (issue #2250).
+func namedPeers(l openapi.AllowList, names map[string]string) openapi.AllowList {
+	out := openapi.AllowList{Limited: l.Limited, Names: make([]string, len(l.Names))}
+	for i, id := range l.Names {
+		out.Names[i] = nameOf(names, id)
+	}
+
+	return out
+}
+
+// peerLines names the Bots a Bot may ask, each with its department, and no more: nothing that the Bot was not given
+// (issue #2250). Empty when it may ask none, or when the Bots cannot be read.
+func peerLines(ctx context.Context, e *env, b openapi.Bot) []string {
+	if b.Bots.Limited && len(b.Bots.Names) == 0 {
+		return nil
+	}
+
+	resp, err := e.api.ListBotsWithResponse(ctx)
+	if err != nil || resp.JSON200 == nil {
+		return nil
+	}
+
+	departments := map[string]string{}
+
+	if deps, err := e.api.ListDepartmentsWithResponse(ctx); err == nil && deps.JSON200 != nil {
+		for _, d := range deps.JSON200.Data {
+			departments[d.Id] = d.Name
+		}
+	}
+
+	var out []string
+
+	for _, p := range resp.JSON200.Data {
+		if p.Id == b.Id || (b.Bots.Limited && !slices.Contains(b.Bots.Names, p.Id)) {
+			continue
+		}
+
+		line := p.Name
+		if d := departments[val(p.Department)]; d != "" {
+			line += " (" + d + ")"
+		}
+
+		out = append(out, line)
+	}
+
+	return out
+}
+
 // nameOf is the name of the Bot of an id, or the id.
 func nameOf(names map[string]string, id string) string {
 	if name, ok := names[id]; ok {
@@ -281,7 +336,7 @@ func botsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.print(fs, b, func() {
-		printBot(e, b)
+		printBot(ctx, e, b)
 
 		// Its Look around (issue #1811), when the control plane can say it.
 		if resp, err := e.api.GetBotLookAroundWithResponse(ctx, b.Id); err == nil && resp.JSON200 != nil {
@@ -415,6 +470,8 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	var failed error
 
+	var peerRefs *[]string
+
 	fs.Visit(func(f *flag.Flag) {
 		v := f.Value.String()
 
@@ -452,6 +509,12 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		case "all-workers":
 			if v == "true" {
 				set.Workers = &openapi.AllowList{Names: []string{}}
+			}
+		case "bots":
+			peerRefs = list(v)
+		case "all-bots":
+			if v == "true" {
+				set.Bots = &openapi.AllowList{Names: []string{}}
 			}
 		case "superset-dashboards":
 			scopes, err := supersetScopes(ctx, e, had, set.Scopes, v)
@@ -491,6 +554,22 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	if failed != nil {
 		return failed
+	}
+
+	// The Bots it may ask are named by id or name; the server keeps their ids (issue #2250). Only the owner sets them.
+	if peerRefs != nil {
+		peers := openapi.AllowList{Limited: true, Names: []string{}}
+
+		for _, ref := range *peerRefs {
+			id, err := botIDOf(ctx, e, ref)
+			if err != nil {
+				return err
+			}
+
+			peers.Names = append(peers.Names, id)
+		}
+
+		set.Bots = &peers
 	}
 
 	// A model is named with its provider (issue #1002): --model provider/model names both, as tasks create's does.
@@ -545,7 +624,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.print(fs, out, func() {
-		printBot(e, saved)
+		printBot(ctx, e, saved)
 
 		if looked {
 			e.printf("%s\n", lookAroundLine(look))
@@ -807,7 +886,10 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return apiError("listing the notes of bot "+b.Name, notes.StatusCode(), notes.JSONDefault)
 	}
 
-	e.printf("%s", FormatBotPrompt(botPromptInput(*b, owner, notes.JSON200.Data, tools.JSON200.Data)))
+	in := botPromptInput(*b, owner, notes.JSON200.Data, tools.JSON200.Data)
+	in.Peers = peerLines(ctx, e, *b)
+
+	e.printf("%s", FormatBotPrompt(in))
 
 	return nil
 }
@@ -849,17 +931,19 @@ type BotMemoryNote struct {
 // owner/Bot memory, notes, and worker/admin access rules), shared between `hypomnema bots prompt` and
 // `hypomnema gateway router-bench` (issue #2214).
 type BotPromptInput struct {
-	Tools              []string
-	ID                 string
-	Name               string
-	Main               bool
-	Group              bool
-	Instructions       string
-	Memory             string
-	MemoryEntries      []string
-	MemoryLimit        int
-	WorkersLimited     bool
-	WorkersNames       []string
+	Tools          []string
+	ID             string
+	Name           string
+	Main           bool
+	Group          bool
+	Instructions   string
+	Memory         string
+	MemoryEntries  []string
+	MemoryLimit    int
+	WorkersLimited bool
+	WorkersNames   []string
+	// Peers are the Bots it may ask (issue #2250), each as "name" or "name (department)"; none by default.
+	Peers              []string
 	OwnerMemory        string
 	OwnerMemoryEntries []string
 	OwnerMemoryLimit   int
@@ -1095,6 +1179,12 @@ func formatAccessPrompt(in BotPromptInput) string {
 		}
 	}
 
+	if len(in.Peers) > 0 {
+		fmt.Fprintf(&out, "\n## Bots you may ask\n\n"+
+			"The owner lets you ask these Bots when the `ask_bot` tool is available: %s.\n",
+			strings.Join(in.Peers, ", "))
+	}
+
 	if in.Main {
 		out.WriteString("\n## Bots and profiles\n\n" +
 			"You alone, besides the owner, make, change, rename and remove Bots and worker profiles: `hypomnema " +
@@ -1175,7 +1265,7 @@ func botsRestore(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return apiError("restoring bot "+ref, resp.StatusCode(), resp.JSONDefault)
 	}
 
-	return e.print(fs, resp.JSON200, func() { printBot(e, resp.JSON200) })
+	return e.print(fs, resp.JSON200, func() { printBot(ctx, e, resp.JSON200) })
 }
 
 func botsCommands() []command {
@@ -1209,6 +1299,8 @@ func botsCommands() []command {
 				fs.Bool("all-connections", false, "every connection the owner switched on for chats")
 				fs.String("workers", "", "only these worker profiles, separated by commas; \"\" for none")
 				fs.Bool("all-workers", false, "every worker profile")
+				fs.String("bots", "", "only these bots may be asked, by id or name, separated by commas; \"\" for none")
+				fs.Bool("all-bots", false, "every other bot may be asked")
 				fs.String("superset-dashboards", "", "only these dashboards of a Superset connection, label=number or "+
 					"slug separated by commas, such as prod=8,9; label= for none, label=all for every one")
 				fs.String("github-repos", "", "only these repositories through a github.com connection, with a token of "+

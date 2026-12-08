@@ -36,6 +36,15 @@ func testWorker(mode string) int {
 	case "lasting":
 		time.Sleep(60 * time.Second)
 		return 0
+	case "breakaway-launcher":
+		cmd, err := startDetached(func() *exec.Cmd {
+			return exec.Command(os.Args[0], "shim-test-worker", "lasting") //nolint:noctx,gosec // the test's own
+		})
+		if err != nil {
+			return 1
+		}
+		fmt.Println(cmd.Process.Pid)
+		return 0
 	case "detached":
 		time.Sleep(3 * time.Second)
 		_ = os.WriteFile("survived", nil, 0o600)

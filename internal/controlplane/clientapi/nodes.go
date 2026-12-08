@@ -36,12 +36,26 @@ func (s *Server) CreateNode(ctx context.Context, req openapi.CreateNodeRequestOb
 		return nil, fmt.Errorf("%w: a region, a size or a device needs a provider", orchestration.ErrInvalid)
 	}
 
-	n, token, err := s.svc.AddNode(ctx, req.Body.Name, val(req.Body.MaxDispatches))
+	n, token, err := s.svc.AddNodeWith(ctx, orchestration.NewNode{
+		Name: req.Body.Name, MaxDispatches: val(req.Body.MaxDispatches), NamedOnly: val(req.Body.NamedOnly),
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	return openapi.CreateNode201JSONResponse{Node: toNode(n), Token: &token}, nil
+}
+
+// CreateNodeToken gives a node one more token, shown only here: a desktop app reinstalled on a computer pairs again
+// with the node of its name (issue #2363), as `hypomnema nodes token add` does on the server.
+func (s *Server) CreateNodeToken(ctx context.Context, req openapi.CreateNodeTokenRequestObject,
+) (openapi.CreateNodeTokenResponseObject, error) {
+	t, token, err := s.svc.AddNodeToken(ctx, req.NodeId, req.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.CreateNodeToken201JSONResponse{Id: t.ID, Name: t.Name, Token: token}, nil
 }
 
 // createMachine asks a provider for the node's machine. When the provider

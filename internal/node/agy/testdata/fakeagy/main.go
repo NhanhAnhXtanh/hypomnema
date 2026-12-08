@@ -329,7 +329,7 @@ func main() {
 		case "initialize":
 			if mode == "stall-init" {
 				logLine("initialize")
-				select {}
+				stall()
 			}
 
 			version := fakeVersion(mode)
@@ -383,7 +383,7 @@ func main() {
 
 			logLine(fmt.Sprintf("session/new %s cwd=%s tools=%s mcp=%d", sid, p.Cwd, tools[sid], len(p.MCPServers)))
 			if mode == "stall-session" {
-				select {}
+				stall()
 			}
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":
@@ -394,7 +394,7 @@ func main() {
 			_ = json.Unmarshal(m.Params, &p)
 			logLine("set_model " + p.ModelID)
 			if mode == "stall-model" {
-				select {}
+				stall()
 			}
 
 			if mode == "unknown-model" {
@@ -424,7 +424,7 @@ func main() {
 
 			logLine(m.Method + " " + p.SessionID)
 			if mode == "stall-session" {
-				select {}
+				stall()
 			}
 
 			if errMsg := os.Getenv("FAKE_AGY_RESUME_ERROR"); errMsg != "" {
@@ -584,7 +584,7 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 
 			if resp.Outcome != "selected" && ignoreCancel {
 				logLine("permission cancel ignored")
-				select {}
+				stall()
 			}
 
 			if resp.Outcome == "selected" {
@@ -605,7 +605,7 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 
 			if ignoreCancel {
 				logLine("permission cancel ignored")
-				select {}
+				stall()
 			}
 
 			end(id, "cancelled")
@@ -1252,5 +1252,13 @@ func promptWorkerAsk(id, sid, text string, n int, toolsDir string, srv mcpServer
 	case <-cancelled:
 		closeMCP()
 		end(id, "cancelled")
+	}
+}
+
+// stall blocks until the process is killed. A sleep, not an empty select: with every goroutine blocked on channels
+// Go may end the program as deadlocked, as it did on the Windows runner (issue #2364).
+func stall() {
+	for {
+		time.Sleep(time.Hour)
 	}
 }

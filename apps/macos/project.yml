@@ -31,9 +31,11 @@ schemes:
     build:
       targets:
         Hypomnema: all
+        HypomnemaTests: [test]
         HypomnemaUITests: [test]
     test:
       targets:
+        - HypomnemaTests
         - HypomnemaUITests
 targets:
   Hypomnema:
@@ -44,12 +46,49 @@ targets:
     dependencies:
       - package: HypomnemaKit
       - package: Sparkle
+    # The Node the app carries (issue #2363): `make macos-node` builds it as one universal binary, which goes into
+    # Contents/MacOS beside the app, signed as the app is, before Xcode seals the bundle (OpenClaw bundles its runtime
+    # the same way, docs/platforms/mac/bundled-gateway.md, NodeMode/BundledRuntime.swift).
+    postBuildScripts:
+      - name: Bundle the Node
+        inputFiles:
+          - $(SRCROOT)/build/hypomnema-node
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/hypomnema-node
+        script: |
+          set -eu
+          source="$SRCROOT/build/hypomnema-node"
+          if [ ! -f "$source" ]; then
+            echo "error: $source is missing: run make macos-node first" >&2
+            exit 1
+          fi
+          target="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/hypomnema-node"
+          cp -f "$source" "$target"
+          chmod 755 "$target"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$target"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.kl3init.hypomnema
         PRODUCT_NAME: Hypomnema
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/Hypomnema/Info.plist
+        # The Node's script reads build/ and signs what it copies.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+  # The supervisor with a real child process, and the Node's menu rows drawn in each state for the pull request's
+  # screenshots.
+  HypomnemaTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Hypomnema
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.kl3init.hypomnema.tests
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Hypomnema.app/Contents/MacOS/Hypomnema
   HypomnemaUITests:
     type: bundle.ui-testing
     platform: macOS

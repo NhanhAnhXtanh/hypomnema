@@ -757,7 +757,14 @@ export type Node = {
   tools?: Array<NodeTool>;
   machine?: NodeMachine;
   last_seen_at?: string;
+  /**
+   * When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+   */
   unavailable_at?: string;
+  /**
+   * Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+   */
+  unavailable_reason?: 'expired' | 'start_failed';
   connected: boolean;
   /**
    * The node said at its last connect that it opens a terminal when asked. Left out for a node whose version has none or whose own configuration turned it off.
@@ -1984,6 +1991,10 @@ export type NewNode = {
    * With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
    */
   device?: 'android';
+  /**
+   * The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+   */
+  named_only?: boolean;
 };
 
 export type CreatedNode = {
@@ -1992,6 +2003,22 @@ export type CreatedNode = {
    * The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left out for a provider's machine, which gets its token at first boot.
    */
   token?: string;
+};
+
+export type NewNodeToken = {
+  /**
+   * What the token is for, as `hypomnema nodes token list` shows it.
+   */
+  name: string;
+};
+
+export type CreatedNodeToken = {
+  id: string;
+  name: string;
+  /**
+   * The token itself. It is shown only here; only its hash is kept.
+   */
+  token: string;
 };
 
 export type MachineProvider = {
@@ -5501,6 +5528,7 @@ export type BotOwn = {
    */
   guaranteed_dispatches: number;
   owner_accounts?: OwnerAccounts;
+  bots: AllowList;
   /**
    * The repositories whose work the Bot owns (issue #1334), owner/name on github.com and an https URL on another host: a Run created on one goes to the Bot's chat. A repository has at most one owning Bot; the main Bot owns none. Set with PUT /bots/{bot_id}/repos.
    */
@@ -6167,6 +6195,7 @@ export type BotSettings = {
   tools_off?: Array<string>;
   connections?: AllowList;
   workers?: AllowList;
+  bots?: AllowList;
   /**
    * What the Bot may reach of each Connection, as a whole: a Connection left out of the map is reached whole. Left out, the Bot keeps its scopes.
    */
@@ -9621,6 +9650,33 @@ export type UpdateNodeResponses = {
 };
 
 export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
+
+export type CreateNodeTokenData = {
+  body: NewNodeToken;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/nodes/{node_id}/tokens';
+};
+
+export type CreateNodeTokenErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateNodeTokenError = CreateNodeTokenErrors[keyof CreateNodeTokenErrors];
+
+export type CreateNodeTokenResponses = {
+  /**
+   * The token, with its secret.
+   */
+  201: CreatedNodeToken;
+};
+
+export type CreateNodeTokenResponse = CreateNodeTokenResponses[keyof CreateNodeTokenResponses];
 
 export type DrainNodeData = {
   body?: never;

@@ -59,6 +59,14 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(policy.navigation(to: NavigationPolicy.gitHubAppSetup(on: server)), .allow)
     }
 
+    func testTheMachinesPageIsOnTheServerAndStaysInTheWindow() {
+        XCTAssertEqual(
+            NavigationPolicy.machines(on: url("http://127.0.0.1:4180/")).absoluteString,
+            "http://127.0.0.1:4180/settings/machines")
+        var policy = NavigationPolicy(server: server)
+        XCTAssertEqual(policy.navigation(to: NavigationPolicy.machines(on: server)), .allow)
+    }
+
     func testGitHubAppRegistrationStartsAReturningFlow() {
         for raw in [
             "https://github.com/settings/apps/new?state=abc",
