@@ -1589,6 +1589,11 @@ type SecretVersion struct {
 	CreatedAt            int64
 }
 
+type SeededDefaultProfile struct {
+	Name     string
+	SeededAt int64
+}
+
 type SetupChange struct {
 	ID        string
 	ChatID    string

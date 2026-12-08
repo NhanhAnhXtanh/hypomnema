@@ -129,3 +129,9 @@ DELETE FROM free_providers WHERE provider = @provider;
 
 -- name: ListFreeProviders :many
 SELECT provider FROM free_providers ORDER BY provider;
+
+-- name: HasSeededDefaultProfile :one
+SELECT EXISTS(SELECT 1 FROM seeded_default_profiles WHERE name = @name) AS seeded;
+
+-- name: RecordSeededDefaultProfile :exec
+INSERT INTO seeded_default_profiles (name, seeded_at) VALUES (@name, @now) ON CONFLICT DO NOTHING;
