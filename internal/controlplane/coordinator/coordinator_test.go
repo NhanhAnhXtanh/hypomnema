@@ -586,7 +586,10 @@ func TestPromptIsMarkedDeliveredBeforeTurnEvents(t *testing.T) {
 	checked := false
 	pi.afterResponse = func() {
 		p.handle(ctx, []byte(`{"type":"agent_start"}`))
-		p.handle(ctx, []byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}`))
+		p.handle(ctx, []byte(
+			`{"type":"message_end","message":{"role":"assistant","stopReason":"stop",`+
+				`"content":[{"type":"text","text":"done"}]}}`,
+		))
 		p.handle(ctx, []byte(`{"type":"agent_settled","aborted":false}`))
 
 		undelivered, err := svc.Undelivered(ctx, chat.ID)
