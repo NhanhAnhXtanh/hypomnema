@@ -92,8 +92,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func checkForUpdates(_: Any?) {
         updates.check(force: true) { outcome in
             let alert = NSAlert()
-            alert.messageText = outcome
-            alert.runModal()
+            alert.messageText = outcome.message
+            if case .updateAvailable(_, let release) = outcome {
+                alert.addButton(withTitle: "Open Release Page")
+                alert.addButton(withTitle: "Later")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+            } else {
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+            }
         }
     }
 
@@ -175,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let update = NSMenuItem(title: "", action: #selector(openRelease(_:)), keyEquivalent: "")
         update.target = self
+        update.identifier = NSUserInterfaceItemIdentifier("status-update")
         update.isHidden = true
         menu.addItem(update)
         // Identifiers tell these apart from the main menu's own Quit in UI tests.

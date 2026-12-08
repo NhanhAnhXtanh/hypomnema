@@ -20,6 +20,7 @@ final class HypomnemaUITests: XCTestCase {
         let otherServer = server.replacingOccurrences(of: "127.0.0.1", with: "localhost")
 
         let app = XCUIApplication()
+        app.launchEnvironment["HYPOMNEMA_RELEASES_URL"] = "\(server)/test/releases"
         app.launch()
 
         // Connection: empty, unreachable, then filled and tested.
@@ -136,6 +137,45 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(connection.staticTexts["Session expired"].waitForExistence(timeout: 20), "no expired status")
         screenshot("11-connection-session-expired", of: connection)
 
+        // Notify-only update check across paginated releases: up to date, update available (+ menu), error.
+        try setReleasesMode("up_to_date", server: server)
+        triggerCheckForUpdates(app)
+        let alert = app.dialogs.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 20), "up-to-date alert did not appear")
+        XCTAssertTrue(
+            alert.staticTexts["Hypomnema 0.1.0 is the latest version."].waitForExistence(timeout: 10),
+            "missing up-to-date text")
+        screenshot("12-update-up-to-date", of: alert)
+        alert.buttons["OK"].click()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+
+        try setReleasesMode("available", server: server)
+        triggerCheckForUpdates(app)
+        XCTAssertTrue(alert.waitForExistence(timeout: 20), "update-available alert did not appear")
+        XCTAssertTrue(
+            alert.staticTexts["Hypomnema 0.2.0 is available. You have 0.1.0."].waitForExistence(timeout: 10),
+            "missing update-available text")
+        XCTAssertTrue(alert.buttons["Open Release Page"].exists, "missing Open Release Page button")
+        screenshot("13-update-available", of: alert)
+        alert.buttons["Later"].click()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+
+        statusItem(of: app).click()
+        let statusUpdate = app.menuItems["status-update"]
+        XCTAssertTrue(statusUpdate.waitForExistence(timeout: 10), "no update item in the menu bar item's menu")
+        screenshot("14-update-available-menu", of: nil)
+        app.menuItems["status-connection"].click()
+
+        try setReleasesMode("error", server: server)
+        triggerCheckForUpdates(app)
+        XCTAssertTrue(alert.waitForExistence(timeout: 20), "error alert did not appear")
+        XCTAssertTrue(
+            alert.staticTexts["Couldn't check for updates: HTTP 500"].waitForExistence(timeout: 10),
+            "missing update error text")
+        screenshot("15-update-error", of: alert)
+        alert.buttons["OK"].click()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+
         // Quit from the menu bar item ends the app.
         statusItem(of: app).click()
         XCTAssertTrue(app.menuItems["status-quit"].waitForExistence(timeout: 10))
@@ -150,6 +190,19 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 10), "no Connection item in the menu bar item's menu")
         item.click()
         XCTAssertTrue(app.windows["connection-window"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func triggerCheckForUpdates(_ app: XCUIApplication) {
+        app.menuBars.menuBarItems["Hypomnema"].click()
+        let item = app.menuItems["Check for Updates…"]
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "no Check for Updates item in the main menu")
+        item.click()
+    }
+
+    private func setReleasesMode(_ mode: String, server: String) throws {
+        let url = try XCTUnwrap(URL(string: "\(server)/test/releases-mode?mode=\(mode)"))
+        _ = try Data(contentsOf: url)
     }
 
     @MainActor

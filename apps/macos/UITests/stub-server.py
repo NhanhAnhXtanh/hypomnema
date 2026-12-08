@@ -16,6 +16,7 @@ PORT, USERNAME, PASSWORD = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 SECRET = "stub-session-secret"
 COOKIE = "hypomnema_session"
 expired = False
+releases_mode = "up_to_date"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,8 +52,63 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, headers=[("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")])
 
     def do_GET(self):
-        global expired
+        global expired, releases_mode
         url = urlparse(self.path)
+        if url.path == "/test/releases-mode":
+            releases_mode = parse_qs(url.query).get("mode", ["up_to_date"])[0]
+            return self.send(204)
+        if url.path == "/test/releases":
+            if releases_mode == "error":
+                return self.error(500, "unavailable", "simulated error")
+            page = parse_qs(url.query).get("page", ["1"])[0]
+            if page != "2":
+                body = [
+                    {
+                        "tag_name": "v0.9.183",
+                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/v0.9.183",
+                        "draft": False,
+                        "prerelease": False,
+                    },
+                    {
+                        "tag_name": "windows-v0.9.0",
+                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.9.0",
+                        "draft": False,
+                        "prerelease": False,
+                    },
+                ]
+                link = f'<http://127.0.0.1:{PORT}/test/releases?page=2>; rel="next"'
+                return self.send(200, json.dumps(body).encode(), headers=[("Link", link)])
+            if releases_mode == "available":
+                body = [
+                    {
+                        "tag_name": "mac-v0.2.0",
+                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/mac-v0.2.0",
+                        "draft": False,
+                        "prerelease": False,
+                    },
+                    {
+                        "tag_name": "mac-v0.99.0",
+                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/mac-v0.99.0",
+                        "draft": False,
+                        "prerelease": True,
+                    },
+                ]
+            else:
+                body = [
+                    {
+                        "tag_name": "mac-v0.1.0",
+                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/mac-v0.1.0",
+                        "draft": False,
+                        "prerelease": False,
+                    },
+                    {
+                        "tag_name": "mac-v0.99.0",
+                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/mac-v0.99.0",
+                        "draft": False,
+                        "prerelease": True,
+                    },
+                ]
+            return self.send(200, json.dumps(body).encode())
         if url.path == "/test/expire":
             expired = True
             return self.send(303, headers=[("Location", "/")])

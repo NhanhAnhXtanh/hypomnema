@@ -12,36 +12,44 @@ final class UpdateChecker {
     var onChange: (() -> Void)?
     private var checking = false
 
-    /// Checks unless one ran in the last 12 hours; force checks now and reports the outcome in words.
-    func check(force: Bool, outcome: ((String) -> Void)? = nil) {
+    /// Checks unless one ran in the last 12 hours; force checks now and reports the outcome.
+    func check(force: Bool, outcome: ((ReleaseCheck.Outcome) -> Void)? = nil) {
         guard !checking else { return }
         let defaults = UserDefaults.standard
         let last = defaults.double(forKey: Self.lastCheckKey)
         if !force, last > 0, Date().timeIntervalSince1970 - last < Self.interval { return }
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let releasesURL =
+            ProcessInfo.processInfo.environment["HYPOMNEMA_RELEASES_URL"].flatMap(URL.init(string:))
+            ?? ReleaseCheck.releasesURL
         checking = true
         Task {
             defer { checking = false }
-            var request = URLRequest(url: ReleaseCheck.releasesURL)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.timeoutInterval = 15
-            do {
+            let result = await ReleaseCheck.check(current: current, firstURL: releasesURL) { url in
+                var request = URLRequest(url: url)
+                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                request.timeoutInterval = 15
                 let (data, response) = try await URLSession.shared.data(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                    outcome?("Couldn't check for updates.")
-                    return
-                }
-                defaults.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
-                available = try ReleaseCheck.newer(than: current, json: data)
-                onChange?()
-                if let available {
-                    outcome?("Hypomnema \(available.version) is available. You have \(current).")
-                } else {
-                    outcome?("Hypomnema \(current) is the latest version.")
-                }
-            } catch {
-                outcome?("Couldn't check for updates: \(error.localizedDescription)")
+                let http = response as? HTTPURLResponse
+                return ReleaseCheck.Page(
+                    statusCode: http?.statusCode ?? 0,
+                    body: data,
+                    linkHeader: http?.value(forHTTPHeaderField: "Link")
+                )
             }
+            switch result {
+            case .updateAvailable(_, let release):
+                defaults.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+                available = release
+                onChange?()
+            case .upToDate:
+                defaults.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+                available = nil
+                onChange?()
+            case .error:
+                break
+            }
+            outcome?(result)
         }
     }
 }

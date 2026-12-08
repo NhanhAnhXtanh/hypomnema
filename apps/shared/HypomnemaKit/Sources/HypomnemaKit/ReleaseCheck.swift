@@ -73,27 +73,52 @@ public enum ReleaseCheck {
         try newer(than: current, in: JSONDecoder().decode([Release].self, from: json))
     }
 
-    /// Checks GitHub Releases starting at `firstURL` for a newer stable `mac-v*` release.
+    /// Checks GitHub Releases starting at `firstURL`, following `Link` `rel="next"` headers across pages.
     public static func check(
         current: String,
         firstURL: URL = releasesURL,
         maxPages: Int = 20,
         fetch: @Sendable (URL) async throws -> Page
     ) async -> Outcome {
-        _ = maxPages
+        var nextURL: URL? = firstURL
+        var pages = 0
+        var all: [Release] = []
         do {
-            let page = try await fetch(firstURL)
-            guard page.statusCode == 200 else {
-                return .error("HTTP \(page.statusCode)")
+            while let url = nextURL, pages < maxPages {
+                pages += 1
+                let page = try await fetch(url)
+                guard page.statusCode == 200 else {
+                    return .error("HTTP \(page.statusCode)")
+                }
+                let releases = try JSONDecoder().decode([Release].self, from: page.body)
+                all.append(contentsOf: releases)
+                nextURL = nextPageURL(from: page.linkHeader, sameOriginAs: url)
             }
-            let releases = try JSONDecoder().decode([Release].self, from: page.body)
-            if let release = newer(than: current, in: releases) {
+            if let release = newer(than: current, in: all) {
                 return .updateAvailable(current: current, release: release)
             }
             return .upToDate(current: current)
         } catch {
             return .error(error.localizedDescription)
         }
+    }
+
+    /// The `rel="next"` target from a GitHub Releases `Link` header, kept to the same origin.
+    public static func nextPageURL(from linkHeader: String?, sameOriginAs origin: URL) -> URL? {
+        guard let linkHeader else { return nil }
+        for entry in linkHeader.split(separator: ",") {
+            let parts = entry.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let target = parts.first, target.hasPrefix("<"), target.hasSuffix(">") else { continue }
+            let isNext = parts.dropFirst().contains { param in
+                let lower = param.lowercased()
+                return lower == "rel=\"next\"" || lower == "rel=next"
+            }
+            guard isNext else { continue }
+            let raw = String(target.dropFirst().dropLast())
+            guard let url = URL(string: raw), ServerAddress.sameOrigin(url, origin) else { return nil }
+            return url
+        }
+        return nil
     }
 
     /// Numeric dotted-version comparison, "1.10.0" > "1.9.0"; missing or non-numeric parts count as 0 (look

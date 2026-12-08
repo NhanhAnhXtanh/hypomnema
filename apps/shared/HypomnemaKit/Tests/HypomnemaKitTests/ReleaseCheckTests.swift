@@ -119,4 +119,55 @@ final class ReleaseCheckTests: XCTestCase {
             XCTFail("expected error for invalid JSON, got \(badJSON)")
         }
     }
+
+    func testNextPageURLIgnoresCrossOriginAndNonNextLinks() {
+        let origin = URL(string: "https://api.github.com/repos/kl3inIT/hypomnema/releases?per_page=100")!
+        XCTAssertNil(ReleaseCheck.nextPageURL(from: nil, sameOriginAs: origin))
+        XCTAssertNil(
+            ReleaseCheck.nextPageURL(
+                from: "<https://api.github.com/repos/kl3inIT/hypomnema/releases?page=1>; rel=\"prev\"",
+                sameOriginAs: origin
+            )
+        )
+        XCTAssertNil(
+            ReleaseCheck.nextPageURL(
+                from: "<https://evil.example/releases?page=2>; rel=\"next\"",
+                sameOriginAs: origin
+            )
+        )
+        XCTAssertEqual(
+            ReleaseCheck.nextPageURL(
+                from:
+                    "<https://api.github.com/repos/kl3inIT/hypomnema/releases?page=1>; rel=\"prev\", "
+                    + "<https://api.github.com/repos/kl3inIT/hypomnema/releases?page=2>; rel=\"next\"",
+                sameOriginAs: origin
+            ),
+            URL(string: "https://api.github.com/repos/kl3inIT/hypomnema/releases?page=2")
+        )
+    }
+
+    func testCheckStopsAtMaxPagesAndPropagatesSecondPageError() async {
+        let page1 = URL(string: "https://api.github.com/repos/kl3inIT/hypomnema/releases?page=1")!
+        let page2 = URL(string: "https://api.github.com/repos/kl3inIT/hypomnema/releases?page=2")!
+        let secondPageError = await ReleaseCheck.check(current: "0.1.0", firstURL: page1) { url in
+            if url == page1 {
+                return ReleaseCheck.Page(
+                    statusCode: 200,
+                    body: Data("[]".utf8),
+                    linkHeader: "<\(page2.absoluteString)>; rel=\"next\""
+                )
+            }
+            return ReleaseCheck.Page(statusCode: 500, body: Data())
+        }
+        XCTAssertEqual(secondPageError, .error("HTTP 500"))
+
+        let capped = await ReleaseCheck.check(current: "0.1.0", firstURL: page1, maxPages: 1) { _ in
+            ReleaseCheck.Page(
+                statusCode: 200,
+                body: Data("[]".utf8),
+                linkHeader: "<\(page2.absoluteString)>; rel=\"next\""
+            )
+        }
+        XCTAssertEqual(capped, .upToDate(current: "0.1.0"))
+    }
 }
