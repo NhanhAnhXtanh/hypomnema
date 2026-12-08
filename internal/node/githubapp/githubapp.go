@@ -64,8 +64,7 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 	self := quote(filepath.ToSlash(exe))
 
 	for name, sub := range map[string]string{"gh": GHSubcommand, "hypomnema": CLISubcommand} {
-		file, body := wrapper(bin, name, exe, sub)
-		if err := platform.WriteExecutable(file, body); err != nil {
+		if err := writeWrappers(bin, name, exe, sub); err != nil {
 			return nil, fmt.Errorf("writing the GitHub App's %s: %w", name, err)
 		}
 	}
@@ -98,8 +97,7 @@ func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
 		return nil, fmt.Errorf("making the worker's hypomnema command: %w", err)
 	}
 
-	file, body := wrapper(bin, "hypomnema", exe, CLISubcommand)
-	if err := platform.WriteExecutable(file, body); err != nil {
+	if err := writeWrappers(bin, "hypomnema", exe, CLISubcommand); err != nil {
 		return nil, fmt.Errorf("writing the worker's hypomnema command: %w", err)
 	}
 
@@ -112,17 +110,24 @@ func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
 	return []string{"PATH=" + path, agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key}, nil
 }
 
-// wrapper is the command name in bin that runs `<exe> <sub> <bin> <args>`: a shell script, and on Windows, which runs
-// no script as a command, a batch file, as agy's nc fallback (internal/node/agy/nc.go).
-func wrapper(bin, name, exe, sub string) (file, body string) {
-	if runtime.GOOS == "windows" {
-		q := func(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
-
-		return filepath.Join(bin, name+".cmd"), "@echo off\r\n" + q(exe) + " " + sub + " " + q(bin) + " %*\r\n"
+// writeWrappers writes the command name into bin, which runs `<exe> <sub> <bin> <args>`: a shell script, and on
+// Windows a batch file beside it as well, which cmd.exe, PowerShell and a program's own spawn find, as agy's nc
+// fallback (internal/node/agy/nc.go); Git for Windows' bash, the shell Claude Code runs commands in there, finds the
+// script by its name.
+func writeWrappers(bin, name, exe, sub string) error {
+	script := "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + sub + " " + quote(bin) + " \"$@\"\n"
+	if err := platform.WriteExecutable(filepath.Join(bin, name), script); err != nil {
+		return err
 	}
 
-	return filepath.Join(bin, name), "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + sub + " " + quote(bin) +
-		" \"$@\"\n"
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+
+	q := func(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+	return platform.WriteExecutable(filepath.Join(bin, name+".cmd"),
+		"@echo off\r\n"+q(exe)+" "+sub+" "+q(bin)+" %*\r\n")
 }
 
 // quote quotes s for a POSIX shell.

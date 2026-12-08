@@ -83,6 +83,43 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
 
+## What a Windows node cannot do
+
+The node is released for Windows (`hypomnema-node-windows-amd64.exe` and `-arm64.exe`, with `windows-amd64.txt` and
+`windows-arm64.txt`, `deploy/release/release-node.sh`) so that the Windows app can carry it (#2364), and its Go tests run
+on `windows-latest` (the `Node on Windows` job, [CI](../ci.md)). The fleet's agent CLIs have Windows builds in the
+managed set: Claude Code `claude.exe`, Codex's MSVC package with `bin/codex.exe` and its Windows helpers, omp
+`omp-windows-*.exe`, opencode `cli-windows-*`, and agy's `cli_windows_*.exe`
+(`internal/controlplane/agentclis/lookup.go`, `internal/shared/agenttool/runtimes.go`); a single-file CLI is installed
+as `<name>.exe` (`agenttool.CommandName`). What a Windows node does not do, each where it is decided:
+
+- **No self-update.** The node updates itself only under systemd or launchd (`internal/node/service_launchd.go`,
+  `managedByService`); on Windows the app that carries it brings the new binary. Its updater would also rename over a
+  running `.exe`, which Windows refuses (`internal/node/update.go`).
+- **No service.** `hypomnema-node install` sets up no Scheduled Task and prints the command that runs the node
+  (`internal/node/install.go`, `startServiceWithEnv`); the app starts it as its child.
+- **No memory ceiling.** Workers run without a systemd slice and report no cgroup measures
+  (`internal/node/memlimit/probe_other.go`).
+- **No private `/tmp`.** Workers get `TMPDIR` only, as on macOS (`internal/node/tempns/probe_other.go`).
+- **No disk cleanup of worktrees, run folders or caches.** Every protected deletion needs a mount identity and the mount
+  table, which the node reads on Linux and macOS only (`internal/node/diskguard/volume_other.go`); on Windows the
+  cleanup refuses each path, so worktrees stay until removed by hand.
+- **No terminal.** `Supported` is false and `StartShell` answers `ErrUnsupported`
+  (`internal/node/terminal/shell_windows.go`).
+- **No phone.** The Android emulator runs on Linux x86_64 only (`internal/node/device/system_other.go`).
+- **Setup scripts need Git for Windows' bash or sh on the PATH** (`internal/node/worktree/setup.go`, `setupShell`), and
+  repositories need `git` itself; long paths work for the node's own git commands, which set `core.longpaths`
+  (`internal/node/worktree/gitconfig.go`), not for git a worker runs.
+- **`gh`, `hypomnema` and agy's `nc` are batch files** (`internal/node/githubapp/githubapp.go`, `wrapper`;
+  `internal/node/agy/nc.go`): `cmd.exe` passes their arguments on, so an argument with `%`, `^`, `&` or `|` may not reach
+  the node as written.
+- **Workers end with a Job Object that allows no breakaway.** The shim leaves the node's Job when that Job allows it
+  (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`), as `Setsid` takes it out of the node's session on Unix; otherwise it stays in it,
+  and an app that closes a kill-on-close Job ends every worker with the node (`internal/node/shim/proc_windows.go`,
+  `startDetached`).
+- **No process tree or group checks.** The shim alone is its tree and `GroupGone` is never true
+  (`internal/node/shim/proc_windows.go`); the worker's Job Object ends its processes instead.
+
 ## Repairing a node whose home or binary was lost
 
 When a node's home (`~/.hypomnema-node`) or binary (`<nodeHome>/bin/hypomnema-node`) is deleted, repair it in place
