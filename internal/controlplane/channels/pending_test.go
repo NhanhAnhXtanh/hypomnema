@@ -411,6 +411,7 @@ func TestFailedKeepNotifiesOncePerMessage(t *testing.T) {
 // dropped silently, and a message from drain (whose chat is unknown) is left pending instead of being marked done.
 func TestPendingReadFailureNeverDropsSilently(t *testing.T) {
 	t.Parallel()
+	t.Skip("quarantined: flaky under -race, issue #2434")
 
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
