@@ -24,8 +24,9 @@ const LAB_PASSWORD = "browser tests";
 const GITHUB_PORT = 8445;
 const GITHUB_PROXY = "http://127.0.0.1:8446";
 const CONNECTION_PAGE = "http://tauri.localhost/index.html#connection";
-// Where the app keeps its Node (apps/windows/src-tauri/src/node.rs, home).
+// Where the app keeps its Node (apps/windows/src-tauri/src/node.rs, home) and WebView2 profile.
 const NODE_HOME = join(process.env.LOCALAPPDATA, "Hypomnema", "Node");
+const WEBVIEW_DATA = join(process.env.LOCALAPPDATA, "dev.hypomnema.windows", "EBWebView");
 mkdirSync(shots, { recursive: true });
 
 function check(ok, what) {
@@ -89,6 +90,76 @@ async function stopProcess(child) {
     await new Promise((resolve) => child.once("exit", resolve));
   }
   await sleep(1000);
+}
+
+function snapshotProcesses() {
+  const dir = WEBVIEW_DATA.replaceAll("'", "''");
+  const raw = powershell(
+    `$dir = '${dir}'; ` +
+      "@(Get-CimInstance Win32_Process | ForEach-Object { " +
+      "[PSCustomObject]@{ " +
+      "pid = [int]$_.ProcessId; " +
+      "ppid = [int]$_.ParentProcessId; " +
+      "name = [string]$_.Name; " +
+      "profile = ($null -ne $_.CommandLine -and $_.CommandLine.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0); " +
+      "created = if ($_.CreationDate) { $_.CreationDate.Ticks.ToString() } else { '' } " +
+      "} }) | ConvertTo-Json -Compress",
+  ).trim();
+  if (!raw) return [];
+  const parsed = JSON.parse(raw);
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+function collectAppTree(procs, rootPid, prevTree) {
+  const tree = new Map();
+  for (const proc of procs) {
+    const known = prevTree?.get(proc.pid);
+    if (
+      (prevTree === null && proc.pid === rootPid) ||
+      (known && known.created === proc.created) ||
+      proc.profile ||
+      proc.name.toLowerCase() === "hypomnema-node.exe"
+    ) {
+      tree.set(proc.pid, proc);
+    }
+  }
+  // Keep walking descendants of both currently-tracked and previously-tracked processes so a grandchild whose parent
+  // exited between polls stays tracked until it exits too.
+  let added = true;
+  while (added) {
+    added = false;
+    for (const proc of procs) {
+      if (tree.has(proc.pid)) continue;
+      if (tree.has(proc.ppid) || prevTree?.has(proc.ppid)) {
+        tree.set(proc.pid, proc);
+        added = true;
+      }
+    }
+  }
+  return tree;
+}
+
+// Stops the app and waits for its entire process tree (WebView2 children and the Node, if running) to exit before
+// touching its profile directory.
+async function stopApp(child, timeout = 30_000) {
+  let tree = collectAppTree(snapshotProcesses(), child.pid, null);
+  if (child.exitCode === null) {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+  }
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    tree = collectAppTree(snapshotProcesses(), child.pid, tree);
+    if (tree.size === 0) {
+      console.log("ok: app process tree exited");
+      return;
+    }
+    if (Date.now() > deadline) {
+      const remaining = [...tree.values()].map((p) => `${p.name} (pid ${p.pid}, ppid ${p.ppid})`).join(", ");
+      throw new Error(`failed: app process tree did not exit within ${timeout}ms: ${remaining}`);
+    }
+    await sleep(250);
+  }
 }
 
 function launch() {
@@ -410,8 +481,10 @@ try {
 }
 
 // 16. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
-await stopProcess(app);
-rmSync(join(process.env.LOCALAPPDATA, "dev.hypomnema.windows", "EBWebView"), { recursive: true, force: true });
+await stopApp(app);
+// Retry briefly only for transient locks outside our process tree (e.g. Windows Defender scanning closed profile
+// files); our own WebView2 and Node processes have already exited above.
+rmSync(WEBVIEW_DATA, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 app = launch();
 ({ browser, page } = await attach());
 await onServer(page, LAB);
