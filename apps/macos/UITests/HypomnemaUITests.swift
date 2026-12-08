@@ -171,7 +171,7 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(updateItem.exists, "the menu bar item never announced the update")
         screenshot("19-mac-update-announced", of: nil)
         updateItem.click()
-        let installButton = app.buttons["Install Update"]
+        let installButton = app.buttons["Install Update"].firstMatch
         if !installButton.waitForExistence(timeout: 30) {
             screenshot("99-mac-debug-failure", of: nil)
             XCTFail("Sparkle update-available window did not appear")
@@ -185,7 +185,7 @@ final class HypomnemaUITests: XCTestCase {
         screenshot("21-mac-update-downloading", of: nil)
 
         // 3. Ready to install: Sparkle's "Install and Relaunch" button.
-        let relaunchButton = app.buttons["Install and Relaunch"]
+        let relaunchButton = app.buttons["Install and Relaunch"].firstMatch
         XCTAssertTrue(relaunchButton.waitForExistence(timeout: 45), "Sparkle ready-to-install button did not appear")
         screenshot("22-mac-update-ready-to-install", of: nil)
         relaunchButton.click()
