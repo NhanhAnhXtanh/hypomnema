@@ -148,6 +148,9 @@ func newGitLabWorld(t *testing.T) *gitLabWorld {
 	require.NoError(t, err)
 	_, err = w.s.SetConnection(t.Context(), elsewhereHost, DefaultConnection, workerLogin, "conn-"+elsewhereHost, nil)
 	require.NoError(t, err)
+	w.s.WithRepoAccess(repoAccessFunc(func(_ context.Context, _ githost.Kind, conn Connection, _ string) (bool, error) {
+		return conn.Integration == elsewhereHost, nil
+	}))
 
 	w.run, err = w.s.CreateRun(t.Context(), NewRun{
 		Objective: "Ship the BI design", CreatedBy: "pi", ChatID: w.chat, Repo: "https://" + elsewhereHost + "/" + cdpRepo,
