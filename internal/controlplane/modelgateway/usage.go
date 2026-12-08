@@ -199,7 +199,11 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 		s.limiter.recordTokens(u.KeyID, s.clock.Now(), u.Tokens.Prompt+u.Tokens.Completion)
 	}
 
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	ended := false
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		ended = false
+
 		if err := q.InsertGatewayUsage(ctx, store.InsertGatewayUsageParams{
 			ID: s.newID("gwu"), KeyID: u.KeyID, Model: u.Model, Provider: u.Provider, UpstreamModel: u.UpstreamModel,
 			Stream: flag(u.Stream), Attempts: int64(u.Attempts), Outcome: string(u.Outcome), Status: int64(u.Status),
@@ -223,15 +227,23 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 		// An answer ends the word that every account of its model rests, as CLIProxyAPI clears an auth's cooldown on
 		// its first success (sdk/cliproxy/auth/conductor_cooldown.go, clearAuthStateOnSuccess; issue #2401).
 		if u.Outcome == OutcomeOK && u.Model != "" {
-			if err := q.EndModelCooling(ctx, store.EndModelCoolingParams{
+			n, err := q.EndModelCooling(ctx, store.EndModelCoolingParams{
 				Model: u.Model, Started: now - u.Duration.Milliseconds(),
-			}); err != nil {
+			})
+			if err != nil {
 				return fmt.Errorf("ending the wait of model %s: %w", u.Model, err)
 			}
+
+			ended = n > 0
 		}
 
 		return nil
 	})
+	if err == nil && ended && u.AccountID != "" && s.modelServed != nil {
+		s.modelServed(ctx, u.AccountID)
+	}
+
+	return err
 }
 
 // clipMovedOnReason compacts a request's moved-on reasons to fit within limit runes: identical reasons are counted in

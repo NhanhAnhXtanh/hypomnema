@@ -36,6 +36,18 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 	}
 }
 
+// gatewayModelServed tells orchestration which account served a model whose model-wide wait an answer ended, so the
+// Tasks that wait held go on too (issue #2401). A failure is logged: the answer stands.
+func gatewayModelServed(svc *orchestration.Service, logger *slog.Logger) func(context.Context, string) {
+	return func(ctx context.Context, accountID string) {
+		if err := svc.AccountServed(ctx, accountID); err != nil {
+			logger.WarnContext(ctx, "the tasks a model's wait held were not let go after its answer",
+				slog.String("event", "gateway.model_served_failed"), slog.String("account_id", accountID),
+				slog.String("error", err.Error()))
+		}
+	}
+}
+
 // gatewayLimitReadings adapts modelgateway's stored limit readings into subscription.LimitReadingLoader so
 // subscription.Service.LoadLimitHistory can restore windows at startup without coupling the two packages (issue #1826).
 func gatewayLimitReadings(gateway *modelgateway.Service) subscription.LimitReadingLoader {

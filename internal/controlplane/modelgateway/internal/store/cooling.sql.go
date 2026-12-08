@@ -9,7 +9,7 @@ import (
 	"context"
 )
 
-const endModelCooling = `-- name: EndModelCooling :exec
+const endModelCooling = `-- name: EndModelCooling :execrows
 DELETE FROM gateway_model_cooling WHERE model = ?1 AND observed_at < ?2
 `
 
@@ -20,9 +20,12 @@ type EndModelCoolingParams struct {
 
 // A model answered a request begun at @started: an account serves it, so no wait found before then stands for it on
 // any route (issue #2401).
-func (q *Queries) EndModelCooling(ctx context.Context, arg EndModelCoolingParams) error {
-	_, err := q.db.ExecContext(ctx, endModelCooling, arg.Model, arg.Started)
-	return err
+func (q *Queries) EndModelCooling(ctx context.Context, arg EndModelCoolingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endModelCooling, arg.Model, arg.Started)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const recordModelCooling = `-- name: RecordModelCooling :exec

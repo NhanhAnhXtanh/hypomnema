@@ -39,8 +39,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   It ends early when a request on the model is answered (`recordUsage`, `EndModelCooling`, as CLIProxyAPI's
   `clearAuthStateOnSuccess`), or when an account serving it becomes usable again: its usage-limit rest ended by the
   owner, a reset or a fresh limits reading (`orchestration.EndUsageCooldown`), or a fresh reading with every window
-  below 100 % while it rests for nothing (`orchestration.AccountUsableAgain`). A wrong release costs one refused
-  request, which writes the wait again.
+  below 100 % while it rests for nothing (`orchestration.AccountUsableAgain`). The Tasks the wait held through their
+  own Dispatch's reset go on too: the answering account (`WithModelServed`, `orchestration.AccountServed`), or the
+  usable one while a Task is still held, is marked freed, which makes their wait stale (`placement.freedSince`). A
+  wrong release costs one refused request, which writes the wait again.
 - **One store for an account's rest** (issue #2401). A limits reading, an answer's rate-limit headers (`NoteAnswer`)
   or the history read back at startup (`LoadLimitHistory`) with the 5-hour or weekly window used up writes a
   `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window

@@ -232,6 +232,9 @@ type Service struct {
 	// antigravityMode is how an Antigravity provider's turns are served, AntigravityAgy or AntigravityDirect; nil
 	// reports no model as served through agy (issue #2277).
 	antigravityMode func(ctx context.Context, provider string) (string, error)
+	// modelServed is told the account that served a model whose wait an answer ended (WithModelServed); nil tells no
+	// one.
+	modelServed func(ctx context.Context, accountID string)
 	// ownerKeyMu serializes first-time creation of owner-scoped gateway keys (issue #1728).
 	ownerKeyMu sync.Mutex
 	// limiter tracks in-memory 1-minute sliding windows for per-key RPM and TPM limits.
@@ -570,6 +573,14 @@ func (s *Service) WithServedName(name func(ctx context.Context, kind, upstream s
 // the window agy keeps whole (issue #2277).
 func (s *Service) WithAntigravityMode(mode func(ctx context.Context, provider string) (string, error)) *Service {
 	s.antigravityMode = mode
+
+	return s
+}
+
+// WithModelServed tells the scheduler which subscription account served a model the gateway had written as resting
+// on every account, when its answer ends that wait, so the work the same wait held goes on too (issue #2401).
+func (s *Service) WithModelServed(served func(ctx context.Context, accountID string)) *Service {
+	s.modelServed = served
 
 	return s
 }

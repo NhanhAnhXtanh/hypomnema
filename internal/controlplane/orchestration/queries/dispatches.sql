@@ -375,3 +375,15 @@ UPDATE dispatches
 SET memory_peak_bytes = @memory_peak_bytes, cpu_usec = @cpu_usec, cpu_user_usec = @cpu_user_usec,
     cpu_system_usec = @cpu_system_usec
 WHERE id = @id;
+
+-- name: ListGatewayTasksHeld :many
+-- Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit settled before @before that still
+-- holds them after @now (resolve's gatewayUntil, afterSettle's not_before).
+SELECT t.id AS task_id, d.model
+FROM tasks t
+JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+                             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
+JOIN conversations c ON c.id = d.conversation_id
+WHERE t.status = 'ready' AND c.account_ref = @account_ref AND d.failure_class = 'rate_limited'
+  AND d.settled_at < @before AND (d.resets_at > @now OR t.not_before > @now)
+ORDER BY t.id;

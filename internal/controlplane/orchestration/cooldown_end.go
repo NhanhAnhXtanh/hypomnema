@@ -188,7 +188,13 @@ func (s *Service) AccountUsableAgain(ctx context.Context, runtime, id string, re
 			return err
 		}
 
-		if len(ended.Models) == 0 {
+		// A wait ended before, by the model's answer or its time, leaves the Tasks it held waiting for their own
+		// times: the account's freed time lets them go too (placement.freedSince).
+		if ended.Tasks, err = tasksHeldOn(ctx, q, now, readAt.UnixMilli(), served); err != nil {
+			return err
+		}
+
+		if len(ended.Models) == 0 && len(ended.Tasks) == 0 {
 			return nil
 		}
 
@@ -202,6 +208,58 @@ func (s *Service) AccountUsableAgain(ctx context.Context, runtime, id string, re
 	})
 
 	return ended, err
+}
+
+// tasksHeldOn is the ready Tasks a rate limit of the gateway, met before a moment, still holds on a model served
+// serves.
+func tasksHeldOn(ctx context.Context, q *store.Queries, now, before int64, served modelsServed) ([]string, error) {
+	held, err := q.ListGatewayTasksHeld(ctx, store.ListGatewayTasksHeldParams{
+		AccountRef: profilestore.GatewayAccountRef, Before: sql.NullInt64{Int64: before, Valid: true},
+		Now: sql.NullInt64{Int64: now, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the tasks the gateway's limits hold: %w", err)
+	}
+
+	var tasks []string
+
+	for _, h := range held {
+		ok, err := served.by(ctx, h.Model.String)
+		if err != nil {
+			return nil, err
+		}
+
+		if ok {
+			tasks = append(tasks, h.TaskID)
+		}
+	}
+
+	return tasks, nil
+}
+
+// AccountServed records that an account served a model the gateway had written as resting on every account, whose
+// answer ended that wait (modelgateway.WithModelServed): the account is able to serve again from now, so the Tasks the
+// same wait held see it stale (placement.freedSince), as CLIProxyAPI clears an auth's cooldown on its first success
+// (sdk/cliproxy/auth/conductor_cooldown.go, clearAuthStateOnSuccess; issue #2401). An account not in use is left.
+func (s *Service) AccountServed(ctx context.Context, id string) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		acct, err := q.GetAccount(ctx, id)
+		if err != nil {
+			return notFound(err, "account", id)
+		}
+
+		if AccountStatus(acct.Status) != AccountActive {
+			return nil
+		}
+
+		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
+			Now: sql.NullInt64{Int64: now, Valid: true}, ID: id,
+		}); err != nil {
+			return fmt.Errorf("recording that account %s serves again: %w", id, err)
+		}
+
+		return nil
+	})
 }
 
 // endModelWaits ends the waits still to come that were found before a moment, for the models served serves, and
