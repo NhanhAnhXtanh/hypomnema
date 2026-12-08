@@ -21,17 +21,15 @@ import (
 // Scenario (issue #2364, the Codex review's P1-3 on nested Jobs): the node runs in a Job Object that kills its
 // processes when it closes, as an app that carries the node makes. A shim the node starts leaves that Job when the
 // Job allows it, as Setsid takes it out of the node's session on Unix, and lives on when the Job closes; a Job that
-// allows no breakaway keeps the shim, which ends with it.
+// allows no breakaway keeps the shim, which ends with it. The node's Job is nested in the Job this test runs in, if
+// any: a child breaks away from its immediate Job up to the first that does not permit it ("Nested Jobs", Win32
+// documentation), so the shim leaving the node's Job does not need the runner's to allow it.
 func TestTheShimLeavesTheNodesJobWhenItMay(t *testing.T) {
 	for _, c := range []struct {
 		name      string
 		breakaway bool
 	}{{"the job allows breakaway", true}, {"the job refuses it", false}} {
 		t.Run(c.name, func(t *testing.T) {
-			if c.breakaway && !ownJobAllowsBreakaway(t) {
-				t.Skip("this test runs in a Job that allows no breakaway")
-			}
-
 			job, err := windows.CreateJobObject(nil, nil)
 			require.NoError(t, err)
 
@@ -83,30 +81,4 @@ func TestTheShimLeavesTheNodesJobWhenItMay(t *testing.T) {
 			}
 		})
 	}
-}
-
-var isProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
-
-// ownJobAllowsBreakaway says whether this test process's own Job, if it has one, lets its children leave it.
-func ownJobAllowsBreakaway(t *testing.T) bool {
-	t.Helper()
-
-	var in int32
-
-	r, _, err := isProcessInJob.Call(uintptr(windows.CurrentProcess()), 0, uintptr(unsafe.Pointer(&in)))
-	require.NotZero(t, r, "IsProcessInJob: %v", err)
-
-	if in == 0 {
-		return true
-	}
-
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
-		return false
-	}
-
-	flags := limits.BasicLimitInformation.LimitFlags
-
-	return flags&(windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK|windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) != 0
 }
