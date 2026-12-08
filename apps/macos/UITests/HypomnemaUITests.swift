@@ -176,18 +176,18 @@ final class HypomnemaUITests: XCTestCase {
             screenshot("99-mac-debug-failure", of: nil)
             XCTFail("Sparkle update-available window did not appear")
         }
-        screenshot("20-mac-update-available", of: nil)
+        screenshot("20-mac-update-available", of: updateWindow(app, button: "Install Update"))
         installButton.click()
 
         // 2. Downloading: Sparkle's progress window while the local server streams the zip.
         let progress = app.progressIndicators.firstMatch
         XCTAssertTrue(progress.waitForExistence(timeout: 15), "Sparkle download progress did not appear")
-        screenshot("21-mac-update-downloading", of: nil)
+        screenshot("21-mac-update-downloading", of: updateWindow(app, button: nil))
 
         // 3. Ready to install: Sparkle's "Install and Relaunch" button.
         let relaunchButton = app.buttons["Install and Relaunch"].firstMatch
         XCTAssertTrue(relaunchButton.waitForExistence(timeout: 45), "Sparkle ready-to-install button did not appear")
-        screenshot("22-mac-update-ready-to-install", of: nil)
+        screenshot("22-mac-update-ready-to-install", of: updateWindow(app, button: "Install and Relaunch"))
         relaunchButton.click()
 
         // 4. Reopened on build N+1 (0.2.0, build 2): wait for Sparkle to quit, replace and relaunch.
@@ -219,6 +219,16 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 10), "no Connection item in the menu bar item's menu")
         item.click()
         XCTAssertTrue(app.windows["connection-window"].waitForExistence(timeout: 10))
+    }
+
+    /// Sparkle's own window, so a system prompt over the screen does not hide it in the picture.
+    @MainActor
+    private func updateWindow(_ app: XCUIApplication, button label: String?) -> XCUIElement? {
+        let windows =
+            label.map { app.windows.containing(NSPredicate(format: "label == %@", $0)) }
+            ?? app.windows.containing(.progressIndicator, identifier: nil)
+        let window = windows.firstMatch
+        return window.exists ? window : nil
     }
 
     @MainActor
