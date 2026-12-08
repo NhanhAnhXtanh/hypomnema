@@ -379,6 +379,43 @@ func TestAWorkChatIsLeftOutOfSearch(t *testing.T) {
 	assert.False(t, asking.Routine, "an answer's line is no Routine's prompt")
 }
 
+// Scenario (issue #2250, design note 4): <bot_question and <bot_answer lines are kind='wake', event_seq IS NULL,
+// to_coordinator=1, just like a Routine's prompt, so even when the question or answer starts with "Routine ",
+// GetChatMarks' m.text LIKE 'Routine %' must not mark either chat as a Routine.
+func TestBotQuestionAndAnswerDoNotTripRoutineMark(t *testing.T) {
+	t.Parallel()
+
+	s, _, asked, chat := asks(t)
+	ctx := t.Context()
+
+	ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Routine status check?")
+	require.NoError(t, err)
+
+	workMarks, err := s.read().GetChatMarks(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.Zero(t, workMarks.Routine, "<bot_question line must not trip GetChatMarks' Routine mark")
+	assert.NotZero(t, workMarks.Work)
+
+	_, _, err = s.SettleBotAsk(ctx, ask.ID, AskAnswered, "Routine completed cleanly")
+	require.NoError(t, err)
+
+	askingMarks, err := s.read().GetChatMarks(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.Zero(t, askingMarks.Routine, "<bot_answer line must not trip GetChatMarks' Routine mark")
+
+	workChat, err := s.GetChat(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.False(t, workChat.Routine)
+
+	askingChat, err := s.GetChat(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.False(t, askingChat.Routine)
+
+	mayAsk, err := s.ChatMayAsk(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.True(t, mayAsk)
+}
+
 // Scenario (review of PR #2252): a message queued in a work chat before its next ask is not moved in while the ask is
 // open, by the supervisor or by Send now; it goes in once the ask settled.
 func TestAQueuedMessageWaitsForAnOpenAsk(t *testing.T) {
