@@ -5,8 +5,9 @@ Learned from OpenClaw `apps/macos/AGENTS.md`. Read [`../shared/AGENTS.md`](../sh
 - Native owns only what the server cannot: the Connection window (tabs Connection, Servers and About: the server's
   address and optional name, sign-in, sign-out, Test and the connection's status; saved servers; the icon and
   version), the session in
-  the Keychain and its cookie in the WKWebView, the navigation policy, the menu bar item, the main menu, and the
-  notify-only update check. The server's web client owns every product screen and setting: never add product UI or
+  the Keychain and its cookie in the WKWebView, the navigation policy, the menu bar item, the main menu, the
+  notify-only update check, and the Node it carries (pairing this Mac, its process and its state in the menu; issue
+  #2363, `docs/internals/node-and-disk.md`). The server's web client owns every product screen and setting: never add product UI or
   Client API data views in Swift.
 - The app reaches the control plane only through the Client API (`api/openapi.yaml`), through `HypomnemaKit`.
 - A Mac release is tagged `mac-v<version>` and never marked latest: the node installer reads `releases/latest`.
@@ -21,11 +22,15 @@ Learned from OpenClaw `apps/macos/AGENTS.md`. Read [`../shared/AGENTS.md`](../sh
   (pull request #2306, `apps/windows/src-tauri/icons/icon.png`).
 - The project is generated: `xcodegen generate --spec apps/macos/project.yml` (XcodeGen 2.46.0; the
   `.xcodeproj` is not committed). Edit `project.yml`, never the project.
-- Build: `xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS`.
-- Test: the shared package's `swift test` (see `../shared/AGENTS.md`) and the UI test,
+- Build: `make macos-node` first (the universal `hypomnema-node` the build copies into `Contents/MacOS`), then
+  `xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS`.
+- Test: the shared package's `swift test` (see `../shared/AGENTS.md`), then the unit tests (`Tests/`: the Node's
+  supervisor with a real child, the Node's menu rows drawn in each state) and the UI test, both by
   `xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS`, with
   `TEST_RUNNER_HYPOMNEMA_SERVER`, `TEST_RUNNER_HYPOMNEMA_USERNAME` and `TEST_RUNNER_HYPOMNEMA_PASSWORD` naming the
-  server `UITests/stub-server.py` serves (`python3 apps/macos/UITests/stub-server.py 8765 owner stub-password`).
+  server `UITests/stub-server.py` serves (`python3 apps/macos/UITests/stub-server.py 8765 owner stub-password`), and
+  `TEST_RUNNER_HYPOMNEMA_NODE_SERVER`, `…_NODE_USERNAME` and `…_NODE_PASSWORD` naming a control plane the Node pairs
+  with (CI: `web/tests/server` at `http://127.0.0.1:4180`, owner `owner`, password `browser tests`).
 - Format and lint: `make swift-format`, then `make swift-lint` (swift-format, bundled with the Swift toolchain;
   config `apps/.swift-format`). CI runs `make swift-lint`.
 - Workers have no Mac: the `Mac app` job of `.github/workflows/ci.yml` is where the app is built and tested. Push,

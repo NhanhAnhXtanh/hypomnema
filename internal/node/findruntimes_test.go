@@ -85,3 +85,33 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 		assert.NotEqual(t, "claude", r.Runtime, "no claude: the PATH's is not the node's own")
 	}
 }
+
+// Scenario (issue #2363): the node the desktop app runs never uses an agent CLI installed on the computer, however
+// it is found: with an older Claude Code on the PATH it says no claude until its own copy is whole, then that one.
+func TestTheDesktopAppsNodeRunsOnlyItsOwnCopies(t *testing.T) {
+	home := t.TempDir()
+
+	bin := t.TempDir()
+	//nolint:gosec // a command
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), fakeClaude("2.1.300"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	assert.Empty(t, FindOwnRuntimes(t.Context(), home), "the PATH's claude is not the node's own")
+
+	body := fakeClaude("2.1.332")
+	sum := sha256.Sum256(body)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+
+	m := &agentcli.Manager{Home: home, Client: srv.Client()}
+	state := m.Install(t.Context(), nodeproto.Tool{
+		Name: "claude", Version: "2.1.332", URL: srv.URL + "/claude", Binary: "claude",
+		SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)),
+	})
+	require.Equal(t, nodeproto.ToolState{Name: "claude", Version: "2.1.332"}, state)
+
+	assert.Equal(t, []nodeproto.RuntimeInfo{{
+		Runtime: "claude", Path: filepath.Join(home, "tools", "claude", "2.1.332", "claude"),
+		Version: "2.1.332 (Claude Code)", Managed: true,
+	}}, FindOwnRuntimes(t.Context(), home))
+}

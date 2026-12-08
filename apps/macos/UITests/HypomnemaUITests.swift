@@ -2,7 +2,8 @@ import XCTest
 
 /// Opens the built app against the stand-in server the CI job starts (stub-server.py) and takes the screenshots the
 /// pull request shows: each tab and status of the Connection window, the saved servers, About, the signed-in web
-/// view, the GitHub App's page after an install's return, the menu bar item, and a reopen (issue #2316). The server,
+/// view, the GitHub App's page after an install's return, the menu bar item, and a reopen (issue #2316); then the Node
+/// the app carries, paired with a real control plane (issue #2363). The server,
 /// user name and password come from the job: TEST_RUNNER_HYPOMNEMA_* in xcodebuild's environment reach the runner
 /// without the prefix.
 final class HypomnemaUITests: XCTestCase {
@@ -141,6 +142,90 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["status-quit"].waitForExistence(timeout: 10))
         app.menuItems["status-quit"].click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "Quit did not end the app")
+    }
+
+    /// Pairs this Mac with a control plane the job started for the test (`web/tests/server`, with the web client) and
+    /// runs the Node the app carries (issue #2363): not paired, paired and connected, its node on the Machines page as
+    /// taking only named work, still running with the window closed, stopped and started from the menu, and ended by
+    /// Quit, which the job checks after the test: no node process is left.
+    @MainActor
+    func testPairThisMacAndRunTheNode() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["HYPOMNEMA_NODE_SERVER"] else {
+            throw XCTSkip("HYPOMNEMA_NODE_SERVER names no control plane to pair with")
+        }
+        let username = try XCTUnwrap(environment["HYPOMNEMA_NODE_USERNAME"])
+        let password = try XCTUnwrap(environment["HYPOMNEMA_NODE_PASSWORD"])
+
+        let app = XCUIApplication()
+        app.launch()
+
+        let connection = app.windows["connection-window"]
+        if !connection.waitForExistence(timeout: 10) { openConnection(app) }
+        replaceText(of: connection.textFields["server"], with: server)
+        replaceText(of: connection.textFields["server-name"], with: "Control plane")
+        replaceText(of: connection.textFields["username"], with: username)
+        replaceText(of: connection.secureTextFields["password"], with: password)
+        connection.buttons["sign-in"].click()
+        let main = app.windows["main-window"]
+        XCTAssertTrue(main.waitForExistence(timeout: 30), "the main window did not open after signing in")
+
+        XCTAssertTrue(waitForNodeState("Not paired", in: app), "the Mac is paired before pairing")
+        screenshot("12-node-not-paired", of: nil)
+        app.menuItems["node-pair"].click()
+        let refused = app.dialogs.firstMatch
+        if refused.waitForExistence(timeout: 5) {
+            XCTFail("pairing failed: \(refused.staticTexts.allElementsBoundByIndex.map(\.label))")
+        }
+
+        XCTAssertTrue(waitForNodeState("Connected", in: app, timeout: 180), "the paired node did not connect")
+        screenshot("13-node-connected", of: nil)
+
+        app.menuItems["node-machines"].click()
+        XCTAssertTrue(
+            main.webViews.staticTexts["Named work only"].waitForExistence(timeout: 60),
+            "the Machines page does not show the node as taking only named work")
+        screenshot("14-machines-named-work-only", of: main)
+
+        // Closing the window leaves the Node running.
+        main.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(main.waitForNonExistence(timeout: 10), "the main window did not close")
+        XCTAssertTrue(waitForNodeState("Connected", in: app), "the node stopped with the window")
+        screenshot("15-node-running-window-closed", of: nil)
+
+        app.menuItems["node-stop"].click()
+        XCTAssertTrue(waitForNodeState("Stopped", in: app, timeout: 60), "Stop did not stop the node")
+        screenshot("16-node-stopped", of: nil)
+        app.menuItems["node-start"].click()
+        XCTAssertTrue(waitForNodeState("Connected", in: app, timeout: 120), "Start did not start the node")
+
+        app.menuItems["status-quit"].click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 60), "Quit did not end the app")
+    }
+
+    /// Opens the menu bar item's menu until the Node's row says the state, and leaves it open then. The menu is
+    /// opened again for each look, since its rows are drawn when it opens.
+    @MainActor
+    private func waitForNodeState(_ expected: String, in app: XCUIApplication, timeout: TimeInterval = 30) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var seen = ""
+        repeat {
+            statusItem(of: app).click()
+            let state = app.staticTexts["node-state"].firstMatch
+            if state.waitForExistence(timeout: 5) {
+                seen = state.label.isEmpty ? (state.value as? String ?? "") : state.label
+                if seen == expected { return true }
+            }
+            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            Thread.sleep(forTimeInterval: 2)
+        } while Date() < deadline
+        statusItem(of: app).click()
+        let tree = XCTAttachment(string: app.menus.firstMatch.debugDescription)
+        tree.name = "node-menu-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        XCTFail("the node's state stayed \"\(seen)\", not \"\(expected)\"")
+        return false
     }
 
     @MainActor
