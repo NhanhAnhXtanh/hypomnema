@@ -2,7 +2,6 @@ package controlplane
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"log/slog"
@@ -55,7 +54,7 @@ func (v *readingCodex) set(account string, windows ...subscription.Window) {
 type codexWaitWorld struct {
 	t *testing.T
 	// waits is the gateway's stored model-wide waits, by model, as the scheduler reads them.
-	waits   func() map[string]int64
+	waits func() map[string]int64
 	// freedAt is when an account was last marked able to serve again, 0 if never.
 	freedAt func(name string) int64
 	exec    func(query string, args ...any)
@@ -99,9 +98,10 @@ func newCodexWaitWorld(t *testing.T, names ...string) *codexWaitWorld {
 		return out
 	}
 	w.freedAt = func(name string) int64 {
-		var at sql.NullInt64
-		require.NoError(t, db.QueryRowContext(ctx, "SELECT freed_at FROM accounts WHERE id = ?", w.ids[name]).Scan(&at))
-		return at.Int64
+		var at int64
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT coalesce(freed_at, 0) FROM accounts WHERE id = ?",
+			w.ids[name]).Scan(&at))
+		return at
 	}
 	logger := slog.New(slog.DiscardHandler)
 	var nextID atomic.Int64
