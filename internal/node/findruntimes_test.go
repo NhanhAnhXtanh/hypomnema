@@ -90,10 +90,11 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 // it is found: with an older Claude Code on the PATH it says no claude until its own copy is whole, then that one.
 func TestTheDesktopAppsNodeRunsOnlyItsOwnCopies(t *testing.T) {
 	home := t.TempDir()
+	claude := agenttool.CommandName("claude")
 
 	bin := t.TempDir()
 	//nolint:gosec // a command
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), fakeClaude(t, "2.1.300"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, claude), fakeClaude(t, "2.1.300"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	assert.Empty(t, FindOwnRuntimes(t.Context(), home), "the PATH's claude is not the node's own")
@@ -111,7 +112,7 @@ func TestTheDesktopAppsNodeRunsOnlyItsOwnCopies(t *testing.T) {
 	require.Equal(t, nodeproto.ToolState{Name: "claude", Version: "2.1.332"}, state)
 
 	assert.Equal(t, []nodeproto.RuntimeInfo{{
-		Runtime: "claude", Path: filepath.Join(home, "tools", "claude", "2.1.332", "claude"),
+		Runtime: "claude", Path: filepath.Join(home, "tools", "claude", "2.1.332", claude),
 		Version: "2.1.332 (Claude Code)", Managed: true,
 	}}, FindOwnRuntimes(t.Context(), home))
 }
