@@ -262,6 +262,12 @@ type SystemStats struct {
 	Load1 float64 `json:"load1"`
 	// GPUs are the machine's GPUs, by index; none for a machine without one.
 	GPUs []GPUStats `json:"gpus,omitempty"`
+	// WorkersCPUPercent and WorkersMemoryBytes are what the node's workers use together, read from WorkerSlice's
+	// cgroup (issue #2287 part 5): its cpu.stat usage_usec since the heartbeat before as a share of all CPUs, 0 to
+	// 100, and its non-cache memory (inactive_anon + active_anon + unevictable from memory.stat). Left out by a node
+	// whose workers do not run in the slice, and the CPU at the first heartbeat, which has nothing to compare with.
+	WorkersCPUPercent  *float64 `json:"workers_cpu_percent,omitempty"`
+	WorkersMemoryBytes *int64   `json:"workers_memory_bytes,omitempty"`
 }
 
 // GPUStats is what one GPU measured, after Beszel's GPUData.
@@ -1006,8 +1012,8 @@ type Offer struct {
 	RepoSSHURL string `json:"repo_ssh_url,omitempty"`
 	// ModelKey is the model gateway's key for this Dispatch, when AccountRef
 	// is "gateway": the worker's CLI calls <control plane URL>/v1 with it (a
-	// Claude Code worker its /v1/messages), for the offer's Model only. It is made as the offer is sent and revoked when
-	// the Dispatch settles; the node keeps it with the offer until then.
+	// Claude Code worker its /v1/messages), reaching every gateway model (issue #2400). It is made as the offer is sent
+	// and revoked when the Dispatch settles; the node keeps it with the offer until then.
 	ModelKey string `json:"model_key,omitempty"`
 	// ModelAPI is the wire a worker that can choose one speaks to the gateway for the model: "anthropic-messages"
 	// for a Claude subscription's, "openai-responses" for a Codex subscription's, empty for chat (issue #549).

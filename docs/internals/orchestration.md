@@ -70,6 +70,13 @@ worker itself.
   limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
   and model take when the routing is applied and lowered to the nearest level they take when it runs
   (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **Placement by measured load (`load.go`, issue #2287 part 5).** Beside the declared-request fit and the 1 GiB
+  memory floor, a new Conversation goes to a node only while its measured load stays under 65% CPU and 95% memory of
+  its allocatable (Koordinator's LoadAware defaults): the average of its heartbeats of the last 60 s
+  (`nodes.recent_stats`), plus each unsettled Dispatch made within 60 s before its last stats at request × 0.85 CPU /
+  0.70 memory, plus the new one's estimate. Stats 180 s old refuse the node; a node that never measured is placed by
+  requests alone. A Conversation that continues keeps its node, as with the memory floor. The wait reason is
+  `nodes_busy`, which resolves by itself.
 - **A failed start moves the retry; proven ones mark the node** (issue #2261). A first Dispatch that ended
   `start_failed` with nothing in its Conversation closes it `never_started`, and for an hour the Task's retry skips
   that node while another node could run it, waiting `nodes_full` for one that is full (`pickNode`). The failure counts
@@ -94,6 +101,15 @@ worker itself.
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
   their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
+- **Who owns a followed pull request's next step.** After a Task succeeds, its pull request is followed each minute
+  (`pullrequests.go`). With auto-merge on, `settling` sends the author a follow-up on a conflict or a failed required
+  check. With auto-merge off, a green head without a conflict gets its review (`reviewstart.go`), a verdict gets its
+  fix round or auto-merge follow-up (`reviewrounds.go`), and a conflicting or red head with no incorrect verdict gets
+  one Task continuing the author's (`ci_fix`, issue #2370), on the pull request's real head branch and fork. Its spec
+  uses `settling`'s wording, and a canceled check (`RequestState.Canceled`) is run again once before it counts as
+  failed. Each step is taken once per head and action (`review_rounds`) and wakes the coordinator with a
+  `review_round` escalation. At the review round limit, `ci_fix` makes no Task and tells the coordinator that the owner
+  decides. No step turns auto-merge on.
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
   and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
   rules.
