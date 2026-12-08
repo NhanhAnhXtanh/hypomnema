@@ -527,6 +527,7 @@ func toPeerList(l orchestration.PeerList) openapi.AllowList {
 	return openapi.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
 }
 
+// fromPeerList reads the Bots a Bot may ask from an AllowList: not limited is every Bot.
 func fromPeerList(l openapi.AllowList) orchestration.PeerList {
 	if !l.Limited {
 		return orchestration.PeerList{Every: true}
