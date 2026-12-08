@@ -208,3 +208,41 @@ func TestAModelWideWaitEndsWhenARequestOnTheModelSucceeds(t *testing.T) {
 	assert.Equal(t, []string{"serving"}, bearers)
 	assert.Empty(t, w.waits(), "the model answered: no account-wide wait stands for it on any route")
 }
+
+// Scenario (issue #2401, row 4): a reading shows a Codex account's weekly window used up until its reset. The rest is
+// the store's, not only the page's: the scheduler's view of the accounts and `accounts list`, which read the store, show
+// it until that reset, with the window it comes from. Its quota back, the rest ends there too.
+func TestARestReadFromTheLimitsIsTheStoresRest(t *testing.T) {
+	t.Parallel()
+
+	w := newCodexWaitWorld(t, "weekly")
+	ctx := t.Context()
+	resets := w.clock.Now().Add(100 * time.Hour).Truncate(time.Second)
+	w.vendor.set("weekly", fiveHours(10, w.clock.Now().Add(5*time.Hour)), week(100, resets))
+	w.read("weekly")
+
+	rest, cooling, err := w.orch.AccountCooldown(ctx, "codex", w.ids["weekly"])
+	require.NoError(t, err)
+	require.True(t, cooling, "the scheduler and the CLI read the rest from the store")
+	assert.Equal(t, resets, rest.Until.UTC())
+	assert.Equal(t, "usage_limit", rest.Code)
+	assert.Equal(t, "The weekly usage window is used up.", rest.Reason, "which window it comes from")
+
+	listed, err := w.orch.ListAccounts(ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.NotNil(t, listed[0].CoolingUntil)
+	assert.Equal(t, resets, listed[0].CoolingUntil.UTC())
+
+	page, err := w.subs.Get(ctx, w.ids["weekly"])
+	require.NoError(t, err)
+	require.NotNil(t, page.CoolingUntil)
+	assert.Equal(t, *listed[0].CoolingUntil, *page.CoolingUntil, "the page and the store say the same rest")
+	assert.Equal(t, rest.Reason, page.CoolingReason)
+
+	w.vendor.set("weekly", fiveHours(10, w.clock.Now().Add(5*time.Hour)), week(0, w.clock.Now().Add(170*time.Hour)))
+	w.read("weekly")
+	_, cooling, err = w.orch.AccountCooldown(ctx, "codex", w.ids["weekly"])
+	require.NoError(t, err)
+	assert.False(t, cooling, "the quota is back")
+}
