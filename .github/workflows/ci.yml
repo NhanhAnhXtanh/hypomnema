@@ -325,7 +325,7 @@ jobs:
   web-build:
     name: Web build
     needs: changes
-    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true' || needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true' || needs.changes.outputs.windows == 'true' || needs.changes.outputs.macos == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -467,10 +467,12 @@ jobs:
 
   # The Mac app (issue #2316): the shared Swift package's generated-client check and unit tests, a UI test of the
   # built app against a stand-in server with its screenshots, and the unsigned app as a zip the owner installs by
-  # hand, as look's ci.yml macos-build job builds and its reusable-release-macos.yml zips its app.
+  # hand, as look's ci.yml macos-build job builds and its reusable-release-macos.yml zips its app. The app carries
+  # the Node (issue #2363): the job builds it, and the UI test pairs it with a control plane with the web client
+  # (web/tests/server, with Web build's dist), as the Windows job's smoke test runs one.
   macos:
     name: Mac app
-    needs: changes
+    needs: [changes, web-build]
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -498,6 +500,18 @@ jobs:
         run: make swift-lint
       - name: Unit tests
         run: swift test --package-path apps/shared/HypomnemaKit
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build the Node the app carries
+        run: make macos-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-web-dist
+          path: web/dist
+      - name: Build the control plane with the web client
+        run: go build -o "$RUNNER_TEMP/controlplane" ./web/tests/server
       # XcodeGen at a pinned version and checksum, as OpenClaw's scripts/install-xcodegen.sh installs it.
       - name: Generate the Xcode project
         run: |
@@ -508,17 +522,37 @@ jobs:
           echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $work/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$work/xcodegen.zip" -d "$work"
           "$work/xcodegen/bin/xcodegen" generate --spec apps/macos/project.yml
-      - name: UI test with screenshots
+      # The unit tests (the Node's supervisor with a real child, the Node's menu rows drawn in each state) and the UI
+      # test. The control plane is web/tests/server's, its owner and password are the ones it adds.
+      - name: Unit and UI tests with screenshots
         env:
           TEST_RUNNER_HYPOMNEMA_SERVER: http://127.0.0.1:8765
           TEST_RUNNER_HYPOMNEMA_USERNAME: owner
           TEST_RUNNER_HYPOMNEMA_PASSWORD: stub-password
+          TEST_RUNNER_HYPOMNEMA_NODE_SERVER: http://127.0.0.1:4180
+          TEST_RUNNER_HYPOMNEMA_NODE_USERNAME: owner
+          TEST_RUNNER_HYPOMNEMA_NODE_PASSWORD: browser tests
         run: |
           python3 apps/macos/UITests/stub-server.py 8765 owner stub-password 2> "$RUNNER_TEMP/stub-server.log" &
           stub=$!
-          trap 'kill "$stub"' EXIT
+          # From web/, whose relative paths it seeds its pages from.
+          (cd web && exec env HYPOMNEMA_PUBLIC_URL=http://127.0.0.1:4180 "$RUNNER_TEMP/controlplane") \
+            > "$RUNNER_TEMP/controlplane.log" 2>&1 &
+          controlplane=$!
+          trap 'kill "$stub" "$controlplane"' EXIT
+          for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:4180/readyz && break; sleep 1; done
           xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
             -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult"
+          # Quit stopped the Node; the control plane lists it as taking only the work that names it.
+          if pgrep -fl 'Contents/MacOS/hypomnema-node run'; then
+            echo "a node process outlived the app" >&2
+            exit 1
+          fi
+          jar="$RUNNER_TEMP/cookies"
+          curl -fsS -c "$jar" -H 'Content-Type: application/json' \
+            -d '{"username":"owner","password":"browser tests"}' http://127.0.0.1:4180/api/v1/session
+          curl -fsS -b "$jar" http://127.0.0.1:4180/api/v1/nodes | tee "$RUNNER_TEMP/nodes.json" \
+            | jq -e '.data | length == 1 and .[0].named_only == true'
       # The sandboxed UI test runner may not write to the runner's temp directory, so the screenshots are the test's
       # attachments, exported from its result bundle and named as the test named them.
       - name: Export the screenshots
@@ -536,6 +570,8 @@ jobs:
           ls "$out"/*.png > /dev/null 2>&1 || cp "$raw"/*.png "$out"/ || true
           ls -la "$out"
           cat "$RUNNER_TEMP/stub-server.log" || true
+          tail -n 100 "$RUNNER_TEMP/controlplane.log" || true
+          tail -n 100 "$HOME/Library/Application Support/Hypomnema/Node/node.log" || true
       - name: Build the unsigned app
         run: |
           xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \

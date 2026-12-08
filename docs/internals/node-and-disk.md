@@ -37,6 +37,20 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   the node verifies boot ID, recorded group, and session (`shim.identity`) before signaling; on macOS or without
   `shim.identity`, it does not signal an orphaned group.
 
+## The node a desktop app runs (`config.json` `app`)
+
+- **Paired from the app (issue #2363).** The Mac app, signed in as the owner, calls `CreateNode` with `named_only`, or
+  `CreateNodeToken` for the node of the computer's name after a reinstall (`hypomnema nodes token new` over the Client
+  API), then runs `hypomnema-node init --url URL --home H --app` with the token in `HYPOMNEMA_NODE_TOKEN`: no token is
+  shown or written anywhere but the node's own `config.json`. Its home is `~/Library/Application Support/Hypomnema/Node`,
+  given as `~/.hypomnema-mac-node` when that path is too long for a worker's socket.
+- **What `app` changes.** The node never updates itself (the app's release carries it); `FindOwnRuntimes` replaces
+  the PATH probe, so only the agent CLIs it keeps itself are said, once whole; and it writes `app-status.json` (its
+  pid, whether it is connected and why not, its workers, each CLI installing, ready or failed) for the app's menu.
+- **Lifecycle.** The app runs `run --home H` as its child, restarts it after an end of its own (1 s doubling to 10 s,
+  five in a row, counted again after a minute's run), and stops it with SIGTERM, then SIGKILL after 30 s, when the
+  owner stops it or the app quits. Workers' shims outlive it as under systemd or launchd.
+
 ## Workers' memory ceiling (`internal/node/memlimit`)
 
 - **One cgroup v2 slice covers all workers.** On Linux with user systemd + cgroup v2 memory controller, each worker
