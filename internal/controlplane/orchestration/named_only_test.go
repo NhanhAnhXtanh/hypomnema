@@ -381,7 +381,7 @@ func TestRoleBackupContinuesPastPerEntryWaitWhenLeavingNamedOnlyNode(t *testing.
 			WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
 			Runtimes: []RuntimeInfo{{Runtime: "omp", Path: "/bin/omp", Version: "1.0.0"}},
 		}))
-		require.NoError(t, w.s.NodeStats(t.Context(), server.ID, SystemStats{CPUPercent: 80, MemoryUsedBytes: 8 * gib}))
+		require.NoError(t, w.s.NodeStats(t.Context(), server.ID, SystemStats{CPUPercent: 50, MemoryUsedBytes: 8 * gib}))
 		require.NoError(t, w.s.NodeHello(t.Context(), laptop.ID, Hello{
 			WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
 			Runtimes: []RuntimeInfo{
