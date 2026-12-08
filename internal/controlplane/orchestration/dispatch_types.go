@@ -322,7 +322,8 @@ const (
 	EscalationStalled EscalationKind = "stalled"
 	// EscalationOverrun: a Dispatch has run for MaxDuration.
 	EscalationOverrun EscalationKind = "overrun"
-	// EscalationNodeUnavailable: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow.
+	// EscalationNodeUnavailable: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow, or
+	// the starts of StartFailuresBeforeUnavailable Tasks in a row failed there; Reason is its UnavailableReason.
 	EscalationNodeUnavailable EscalationKind = "node_unavailable"
 	// EscalationQuestionReminder: a question to the owner is still open (after ReminderFirst, then every ReminderEvery),
 	// or one to the coordinator has been open CoordinatorQuestionWait, once (reason unanswered_by_coordinator, issue #2091).
