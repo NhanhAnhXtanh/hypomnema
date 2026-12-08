@@ -18,11 +18,11 @@ const banWords = "agy: agy account disabled or policy violation: This service ha
 // newAgyOpusWorld is newAgyChainWorld whose narrow chain goes agy, then Opus, then Sonnet, so that a test sees which
 // entry after agy a Task takes. Its agy node runs Claude Code too, as a node that runs agy for reviews does, so a Task
 // can hand off in its worktree.
-func newAgyOpusWorld(t *testing.T, accounts int) (*world, []Account) {
+func newAgyOpusWorld(t *testing.T, accounts int) (*world, []Account, Node) {
 	t.Helper()
 
 	w, out, _ := newAgyChainWorld(t, accounts)
-	w.addNode("node_agy", 12, "agy", "claude")
+	agy := w.addNode("node_agy", 12, "agy", "claude")
 	narrow := "  narrow:\n" +
 		"    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n" +
 		"    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}\n"
@@ -32,7 +32,7 @@ func newAgyOpusWorld(t *testing.T, accounts int) (*world, []Account) {
 			"    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}\n"+
 			"    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}\n", 1)))
 
-	return w, out
+	return w, out, agy
 }
 
 // banned ends a Dispatch as agy ends one whose account Google disabled: rate_limited, cooling code auth, no reset.
@@ -64,7 +64,7 @@ func (w *world) account(id string) Account {
 func TestABannedAccountIsTurnedOffAndTheTaskMovesToTheNextAccount(t *testing.T) {
 	t.Parallel()
 
-	w, accounts := newAgyOpusWorld(t, 2)
+	w, accounts, _ := newAgyOpusWorld(t, 2)
 	task := w.tasks(NewTask{Ref: "review", Kind: "narrow", Spec: "work"})[0]
 
 	created := w.schedule().Created
@@ -92,7 +92,7 @@ func TestABannedAccountIsTurnedOffAndTheTaskMovesToTheNextAccount(t *testing.T) 
 func TestABannedAccountWithNoOtherFreeMovesToTheNextEntry(t *testing.T) {
 	t.Parallel()
 
-	w, accounts := newAgyOpusWorld(t, 2)
+	w, accounts, _ := newAgyOpusWorld(t, 2)
 	quota := w.tasks(NewTask{Ref: "quota", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "q"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
@@ -125,7 +125,7 @@ func TestABanIsNotARateLimit(t *testing.T) {
 	t.Run("two bans in a row", func(t *testing.T) {
 		t.Parallel()
 
-		w, accounts := newAgyOpusWorld(t, 3)
+		w, accounts, _ := newAgyOpusWorld(t, 3)
 		task := w.tasks(NewTask{Ref: "review", Kind: "narrow", Spec: "work"})[0]
 		for i := range 2 {
 			created := w.schedule().Created
@@ -145,7 +145,7 @@ func TestABanIsNotARateLimit(t *testing.T) {
 	t.Run("pinned to agy", func(t *testing.T) {
 		t.Parallel()
 
-		w, accounts := newAgyOpusWorld(t, 2)
+		w, accounts, _ := newAgyOpusWorld(t, 2)
 		task := w.tasks(NewTask{Ref: "pinned", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "p"})[0]
 		created := w.schedule().Created
 		require.Len(t, created, 1)
@@ -161,5 +161,82 @@ func TestABanIsNotARateLimit(t *testing.T) {
 		next := w.schedule().Created
 		require.Len(t, next, 1, "wait: %s", w.task(task.ID).WaitingReason)
 		assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(next[0]).ConversationID).AccountRef)
+	})
+}
+
+// fillAgy places pinned agy Tasks in every slot the world's n Antigravity accounts have left beside the one Task
+// already running.
+func fillAgy(t *testing.T, w *world, n int) {
+	t.Helper()
+	made := make([]NewTask, n*agyWorkersPerAccount-1)
+	for i := range made {
+		made[i] = NewTask{Ref: "fill" + string(rune('a'+i)), Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "f"}
+	}
+	w.tasks(made...)
+	require.Len(t, w.schedule().Created, len(made))
+}
+
+// Scenario (issue #2401, row 3 and "a busy account is not a rest", the setup of zm on 2026-12-08): three Antigravity
+// accounts, the Task's on the first, which Google bans while the other two run three workers each. The Task waits for
+// a slot on its entry as a Task bound to no account does, saying the entry is busy, and does not go down its chain at
+// once: busy accounts are not missing ones.
+func TestABannedAccountsTaskWaitsForABusySiblingAsAnUnboundTaskDoes(t *testing.T) {
+	t.Parallel()
+
+	w, accounts, _ := newAgyOpusWorld(t, 3)
+	task := w.tasks(NewTask{Ref: "review", Kind: "narrow", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+	fillAgy(t, w, 3)
+	banned(t, w, created[0])
+
+	next := w.schedule()
+	assert.Empty(t, next.Created, "no slot free on the entry, and not yet EntryFullWait")
+	assert.Empty(t, next.Escalations, "no fallback at once")
+	assert.Equal(t, "ag/gemini-4-neon-high: 3 of 3 busy on each account", w.task(task.ID).WaitingReason)
+}
+
+// Scenario (issue #2401, row 3): a Task pinned to agy loses its account to a ban while the other accounts are busy, or
+// cool on a rate limit. It waits as a pinned Task bound to no account does, for what ends by itself, and is not
+// escalated as having no account.
+func TestABannedAccountsPinnedTaskWaitsForItsSiblings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("busy", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts, agy := newAgyOpusWorld(t, 3)
+		task := w.tasks(NewTask{Ref: "pinned", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "p"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+		fillAgy(t, w, 3)
+		banned(t, w, created[0])
+
+		assert.Empty(t, w.schedule().Created)
+		assert.NotEqual(t, ReasonNoAccount, w.task(task.ID).WaitingReason)
+
+		w.advance(UnplaceableAfter)
+		w.aliveAll(agy)
+		for _, e := range w.schedule().Escalations {
+			assert.NotEqual(t, EscalationUnplaceable, e.Kind, "busy accounts end by themselves: %+v", e)
+		}
+	})
+
+	t.Run("cooling on a rate limit", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts, _ := newAgyOpusWorld(t, 2)
+		task := w.tasks(NewTask{Ref: "pinned", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "p"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+		require.NoError(t, w.s.CoolAccount(t.Context(), "antigravity", accounts[1].ID, t0.Add(time.Hour),
+			CoolingRateLimit, "agy: rate limited"))
+		banned(t, w, created[0])
+
+		assert.Empty(t, w.schedule().Created)
+		assert.Equal(t, ReasonAccountsCooling, strings.SplitN(w.task(task.ID).WaitingReason, "\n", 2)[0])
 	})
 }
