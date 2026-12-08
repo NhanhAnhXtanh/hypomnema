@@ -5,8 +5,8 @@ Learned from OpenClaw `apps/macos/AGENTS.md`. Read [`../shared/AGENTS.md`](../sh
 - Native owns only what the server cannot: the Connection window (tabs Connection, Servers and About: the server's
   address and optional name, sign-in, sign-out, Test and the connection's status; saved servers; the icon and
   version), the session in
-  the Keychain and its cookie in the WKWebView, the navigation policy, the menu bar item, the main menu, and the
-  notify-only update check. The server's web client owns every product screen and setting: never add product UI or
+  the Keychain and its cookie in the WKWebView, the navigation policy, the menu bar item, the main menu, and Sparkle 2
+  in-app updates. The server's web client owns every product screen and setting: never add product UI or
   Client API data views in Swift.
 - The app reaches the control plane only through the Client API (`api/openapi.yaml`), through `HypomnemaKit`.
 - A Mac release is tagged `mac-v<version>` and never marked latest: the node installer reads `releases/latest`.
@@ -37,4 +37,5 @@ Learned from OpenClaw `apps/macos/AGENTS.md`. Read [`../shared/AGENTS.md`](../sh
   pictures under `docs/ui-checks/<issue>/` and shows them in its body (owner, 2026-12-08).
 - Never run the app's tests, or the app under test, against the production control plane or the owner's account:
   use the stub server, or a control plane you started for the test.
-- Unsigned: ad-hoc signature only, no Developer ID, notarization or Sparkle until the owner decides.
+- Unsigned: ad-hoc signature only, no Developer ID or notarization until the owner decides. In-app updates use
+  Sparkle 2 with EdDSA-signed archives (`SUPublicEDKey` in `Info.plist`, `mac-stable` appcast feed).

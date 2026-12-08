@@ -22,6 +22,9 @@ settings:
 packages:
   HypomnemaKit:
     path: ../shared/HypomnemaKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 schemes:
   Hypomnema:
     shared: true
@@ -40,6 +43,7 @@ targets:
       - path: Sources/Hypomnema
     dependencies:
       - package: HypomnemaKit
+      - package: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.kl3init.hypomnema

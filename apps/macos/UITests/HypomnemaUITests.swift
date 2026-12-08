@@ -20,7 +20,6 @@ final class HypomnemaUITests: XCTestCase {
         let otherServer = server.replacingOccurrences(of: "127.0.0.1", with: "localhost")
 
         let app = XCUIApplication()
-        app.launchEnvironment["HYPOMNEMA_RELEASES_URL"] = "\(server)/test/releases"
         app.launch()
 
         // Connection: empty, unreachable, then filled and tested.
@@ -137,50 +136,70 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(connection.staticTexts["Session expired"].waitForExistence(timeout: 20), "no expired status")
         screenshot("11-connection-session-expired", of: connection)
 
-        // Notify-only update check across paginated releases: up to date, update available (+ menu), error.
-        try setReleasesMode("up_to_date", server: server)
-        triggerCheckForUpdates(app)
-        let alert = app.dialogs.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 20), "up-to-date alert did not appear")
-        XCTAssertTrue(
-            alert.staticTexts["Hypomnema 0.1.0 is the latest version."].waitForExistence(timeout: 10),
-            "missing up-to-date text")
-        screenshot("12-update-up-to-date", of: alert)
-        alert.buttons["OK"].click()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
-
-        try setReleasesMode("available", server: server)
-        triggerCheckForUpdates(app)
-        XCTAssertTrue(alert.waitForExistence(timeout: 20), "update-available alert did not appear")
-        XCTAssertTrue(
-            alert.staticTexts["Hypomnema 0.2.0 is available. You have 0.1.0."].waitForExistence(timeout: 10),
-            "missing update-available text")
-        XCTAssertTrue(alert.buttons["Open Release Page"].exists, "missing Open Release Page button")
-        screenshot("13-update-available", of: alert)
-        alert.buttons["Later"].click()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
-
-        statusItem(of: app).click()
-        let statusUpdate = app.menuItems["status-update"]
-        XCTAssertTrue(statusUpdate.waitForExistence(timeout: 10), "no update item in the menu bar item's menu")
-        screenshot("14-update-available-menu", of: nil)
-        app.menuItems["status-connection"].click()
-
-        try setReleasesMode("error", server: server)
-        triggerCheckForUpdates(app)
-        XCTAssertTrue(alert.waitForExistence(timeout: 20), "error alert did not appear")
-        XCTAssertTrue(
-            alert.staticTexts["Couldn't check for updates: HTTP 500"].waitForExistence(timeout: 10),
-            "missing update error text")
-        screenshot("15-update-error", of: alert)
-        alert.buttons["OK"].click()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
-
         // Quit from the menu bar item ends the app.
         statusItem(of: app).click()
         XCTAssertTrue(app.menuItems["status-quit"].waitForExistence(timeout: 10))
         app.menuItems["status-quit"].click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "Quit did not end the app")
+    }
+
+    /// Drives an unsigned (ad-hoc) build N through a real Sparkle 2 update to N+1 from a local appcast with a
+    /// throwaway EdDSA key, capturing available, downloading, ready-to-install and reopened-on-N+1 screenshots.
+    @MainActor
+    func testSparkleInAppUpdate() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let appPath = environment["HYPOMNEMA_SPARKLE_APP_PATH"],
+            let appcastURL = environment["HYPOMNEMA_APPCAST_URL"]
+        else {
+            throw XCTSkip("HYPOMNEMA_SPARKLE_APP_PATH and HYPOMNEMA_APPCAST_URL are set only by the Sparkle CI step")
+        }
+
+        let app = XCUIApplication(url: URL(fileURLWithPath: appPath))
+        app.launchEnvironment["HYPOMNEMA_APPCAST_URL"] = appcastURL
+        app.launch()
+
+        let connection = app.windows["connection-window"]
+        XCTAssertTrue(connection.waitForExistence(timeout: 20), "build N did not open")
+
+        triggerCheckForUpdates(app)
+
+        // 1. Update available: Sparkle's update sheet/window with "Install Update".
+        let installButton = app.buttons["Install Update"]
+        XCTAssertTrue(installButton.waitForExistence(timeout: 30), "Sparkle update-available window did not appear")
+        screenshot("20-mac-update-available", of: nil)
+        installButton.click()
+
+        // 2. Downloading: Sparkle's progress window while the local server streams the zip.
+        let progress = app.progressIndicators.firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 15), "Sparkle download progress did not appear")
+        screenshot("21-mac-update-downloading", of: nil)
+
+        // 3. Ready to install: Sparkle's "Install and Relaunch" button.
+        let relaunchButton = app.buttons["Install and Relaunch"]
+        XCTAssertTrue(relaunchButton.waitForExistence(timeout: 45), "Sparkle ready-to-install button did not appear")
+        screenshot("22-mac-update-ready-to-install", of: nil)
+        relaunchButton.click()
+
+        // 4. Reopened on build N+1 (0.2.0, build 2): wait for Sparkle to quit, replace and relaunch.
+        let relaunched = XCUIApplication(bundleIdentifier: "io.github.kl3init.hypomnema")
+        let deadline = Date().addingTimeInterval(60)
+        var verified = false
+        while Date() < deadline {
+            if relaunched.state == .runningForeground || relaunched.state == .runningBackground {
+                let win = relaunched.windows["connection-window"]
+                if win.waitForExistence(timeout: 5) {
+                    pane("About", of: win).click()
+                    if win.staticTexts["Version 0.2.0 (2)"].waitForExistence(timeout: 5) {
+                        screenshot("23-mac-reopened-new-version", of: win)
+                        verified = true
+                        break
+                    }
+                }
+            }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(verified, "reopened app did not report Version 0.2.0 (2)")
+        relaunched.terminate()
     }
 
     @MainActor
@@ -198,11 +217,6 @@ final class HypomnemaUITests: XCTestCase {
         let item = app.menuItems["Check for Updates…"]
         XCTAssertTrue(item.waitForExistence(timeout: 10), "no Check for Updates item in the main menu")
         item.click()
-    }
-
-    private func setReleasesMode(_ mode: String, server: String) throws {
-        let url = try XCTUnwrap(URL(string: "\(server)/test/releases-mode?mode=\(mode)"))
-        _ = try Data(contentsOf: url)
     }
 
     @MainActor

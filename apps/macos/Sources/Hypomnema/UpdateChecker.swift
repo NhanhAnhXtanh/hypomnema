@@ -1,55 +1,93 @@
+import AppKit
 import Foundation
-import HypomnemaKit
+import Sparkle
 
-/// Says when a newer Mac release exists on GitHub Releases, and nothing else: no download, no install (look
-/// `apps/macos/look-app/Support/UpdateChecker.swift`: notify-only, at most once per 12 hours unless asked).
+/// In-app updates through Sparkle 2: checks on launch and every 12 hours, or when asked from the menu, verifies
+/// EdDSA-signed update archives from the fixed `mac-stable` appcast feed, then quits, installs and relaunches
+/// (OpenClaw `apps/macos/Package.swift:21`; without OpenClaw's Developer ID gate so ad-hoc signed builds update too,
+/// issue #2366).
 @MainActor
-final class UpdateChecker {
-    private static let lastCheckKey = "update.lastCheck"
-    private static let interval: TimeInterval = 12 * 60 * 60
+final class UpdateChecker: NSObject, SPUUpdaterDelegate {
+    enum State: Equatable {
+        case idle
+        case available(version: String)
+        case readyToInstall(version: String)
+    }
 
-    private(set) var available: ReleaseCheck.Release?
+    private static let checkInterval: TimeInterval = 12 * 60 * 60
+
+    private let configured: Bool
+    private var controller: SPUStandardUpdaterController?
+    private(set) var state: State = .idle
     var onChange: (() -> Void)?
-    private var checking = false
 
-    /// Checks unless one ran in the last 12 hours; force checks now and reports the outcome.
-    func check(force: Bool, outcome: ((ReleaseCheck.Outcome) -> Void)? = nil) {
-        guard !checking else { return }
-        let defaults = UserDefaults.standard
-        let last = defaults.double(forKey: Self.lastCheckKey)
-        if !force, last > 0, Date().timeIntervalSince1970 - last < Self.interval { return }
-        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        let releasesURL =
-            ProcessInfo.processInfo.environment["HYPOMNEMA_RELEASES_URL"].flatMap(URL.init(string:))
-            ?? ReleaseCheck.releasesURL
-        checking = true
-        Task {
-            defer { checking = false }
-            let result = await ReleaseCheck.check(current: current, firstURL: releasesURL) { url in
-                var request = URLRequest(url: url)
-                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-                request.timeoutInterval = 15
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let http = response as? HTTPURLResponse
-                return ReleaseCheck.Page(
-                    statusCode: http?.statusCode ?? 0,
-                    body: data,
-                    linkHeader: http?.value(forHTTPHeaderField: "Link")
-                )
-            }
-            switch result {
-            case .updateAvailable(_, let release):
-                defaults.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
-                available = release
-                onChange?()
-            case .upToDate:
-                defaults.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
-                available = nil
-                onChange?()
-            case .error:
-                break
-            }
-            outcome?(result)
+    override init() {
+        configured = Self.hasValidPublicKey()
+        super.init()
+        let updaterController = SPUStandardUpdaterController(
+            startingUpdater: configured,
+            updaterDelegate: self,
+            userDriverDelegate: nil
+        )
+        if configured {
+            updaterController.updater.automaticallyChecksForUpdates = true
+            updaterController.updater.updateCheckInterval = Self.checkInterval
+        }
+        controller = updaterController
+    }
+
+    static func hasValidPublicKey(in bundle: Bundle = .main) -> Bool {
+        guard let raw = bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String else {
+            return false
+        }
+        return Data(base64Encoded: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.count == 32
+    }
+
+    func checkForUpdates(_ sender: Any? = nil) {
+        guard configured, let controller else {
+            let alert = NSAlert()
+            alert.messageText = "Updates are not configured yet."
+            alert.informativeText = "Set SUPublicEDKey in Info.plist to enable Sparkle updates."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        controller.checkForUpdates(sender)
+    }
+
+    // MARK: SPUUpdaterDelegate
+
+    func feedURLString(for _: SPUUpdater) -> String? {
+        guard let override = ProcessInfo.processInfo.environment["HYPOMNEMA_APPCAST_URL"], !override.isEmpty else {
+            return nil
+        }
+        return override
+    }
+
+    func updater(_: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        state = .available(version: item.displayVersionString)
+        onChange?()
+    }
+
+    func updater(_: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
+        state = .readyToInstall(version: item.displayVersionString)
+        onChange?()
+    }
+
+    func updater(_: SPUUpdater, failedToDownloadUpdate _: SUAppcastItem, error _: any Error) {
+        state = .idle
+        onChange?()
+    }
+
+    func updaterDidNotFindUpdate(_: SPUUpdater, error _: any Error) {
+        state = .idle
+        onChange?()
+    }
+
+    func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) {
+        if error != nil {
+            state = .idle
+            onChange?()
         }
     }
 }

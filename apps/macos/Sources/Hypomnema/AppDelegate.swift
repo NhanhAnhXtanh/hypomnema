@@ -29,7 +29,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make(target: self)
         installStatusItem()
         updates.onChange = { [weak self] in self?.showAvailableUpdate() }
-        updates.check(force: false)
         NSApp.activate(ignoringOtherApps: true)
 
         openCurrent()
@@ -89,25 +88,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showConnection(.about)
     }
 
-    @objc func checkForUpdates(_: Any?) {
-        updates.check(force: true) { outcome in
-            let alert = NSAlert()
-            alert.messageText = outcome.message
-            if case .updateAvailable(_, let release) = outcome {
-                alert.addButton(withTitle: "Open Release Page")
-                alert.addButton(withTitle: "Later")
-                if alert.runModal() == .alertFirstButtonReturn {
-                    NSWorkspace.shared.open(release.htmlURL)
-                }
-            } else {
-                alert.addButton(withTitle: "OK")
-                alert.runModal()
-            }
-        }
+    @objc func checkForUpdates(_ sender: Any?) {
+        updates.checkForUpdates(sender)
     }
 
-    @objc func openRelease(_: Any?) {
-        if let release = updates.available { NSWorkspace.shared.open(release.htmlURL) }
+    @objc func openRelease(_ sender: Any?) {
+        updates.checkForUpdates(sender)
     }
 
     @objc func reload(_: Any?) {
@@ -209,11 +195,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showAvailableUpdate() {
-        guard let release = updates.available else {
+        switch updates.state {
+        case .idle:
             updateItem?.isHidden = true
-            return
+        case .available(let version):
+            updateItem?.title = "Update to Hypomnema \(version)…"
+            updateItem?.isHidden = false
+        case .readyToInstall(let version):
+            updateItem?.title = "Install and Relaunch Hypomnema \(version)…"
+            updateItem?.isHidden = false
         }
-        updateItem?.title = "Hypomnema \(release.version) is available…"
-        updateItem?.isHidden = false
     }
 }
