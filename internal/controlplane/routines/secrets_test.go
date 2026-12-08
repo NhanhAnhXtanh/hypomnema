@@ -143,3 +143,25 @@ func TestAControlPlaneWithoutTheVaultFailsAGrantedRun(t *testing.T) {
 	require.NoError(t, err)
 	w.ended(sync.ID, 2, routinestore.RunSucceeded)
 }
+
+// An output the launcher kept whole has no value cut at its start: its first bytes are the script's own even when
+// they are the last bytes of a granted value ("n" ends ya29.token, "M" a key), so a MEDIA line stays one.
+func TestAWholeOutputIsNotMaskedAtItsStart(t *testing.T) {
+	t.Parallel()
+
+	w := secretsWorld(t)
+	w.vault.(vault).values["key-m"] = map[string]string{"value": "sk-shop-key-M"}
+	chat := w.chat()
+	sync := w.grant(w.hourly("sync", chat), "shop-admin,google,key-m")
+
+	w.script.then(exits("new orders: 5\n", 0))
+	w.script.then(exits("MEDIA:/out/report.pdf\nDaily summary\n", 0))
+
+	_, err := w.runner.RunNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "new orders: 5\n", w.ended(sync.ID, 1, routinestore.RunSucceeded).Output)
+
+	_, err = w.runner.RunNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "MEDIA:/out/report.pdf\nDaily summary\n", w.ended(sync.ID, 2, routinestore.RunSucceeded).Output)
+}
