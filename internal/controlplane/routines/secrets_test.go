@@ -48,6 +48,15 @@ func secretsWorld(t *testing.T) *world {
 	return w
 }
 
+// holds puts a secret in the world's vault.
+func (w *world) holds(name string, values map[string]string) {
+	w.t.Helper()
+
+	v, ok := w.vault.(vault)
+	require.True(w.t, ok)
+	v.values[name] = values
+}
+
 func (w *world) grant(r routinestore.Routine, names ...string) routinestore.Routine {
 	w.t.Helper()
 
@@ -150,7 +159,7 @@ func TestAWholeOutputIsNotMaskedAtItsStart(t *testing.T) {
 	t.Parallel()
 
 	w := secretsWorld(t)
-	w.vault.(vault).values["key-m"] = map[string]string{"value": "sk-shop-key-M"}
+	w.holds("key-m", map[string]string{"value": "sk-shop-key-M"})
 	chat := w.chat()
 	sync := w.grant(w.hourly("sync", chat), "shop-admin,google,key-m")
 
@@ -189,7 +198,7 @@ func TestATokenSetsScopeIsNotMasked(t *testing.T) {
 	t.Parallel()
 
 	w := secretsWorld(t)
-	w.vault.(vault).values["mail"] = map[string]string{"access_token": "ya29.mail", "scope": "email"}
+	w.holds("mail", map[string]string{"access_token": "ya29.mail", "scope": "email"})
 	sync := w.grant(w.hourly("sync", w.chat()), "mail")
 
 	w.script.then(exits("sent email report with ya29.mail\n", 0))
