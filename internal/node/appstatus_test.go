@@ -32,7 +32,7 @@ func TestTheDesktopAppsNodeSaysHowItIs(t *testing.T) {
 
 			require.NoError(t, status.write())
 
-			raw, err := os.ReadFile(filepath.Join(home, AppStatusFile))
+			raw, err := os.ReadFile(filepath.Join(home, AppStatusFile)) //nolint:gosec // a file this test's node wrote
 			require.NoError(t, err)
 
 			var out AppStatus

@@ -31,6 +31,8 @@ final class NodeSupervisor {
     @ObservationIgnored private var policy: NodeRestartPolicy
     @ObservationIgnored private var process: Process?
     @ObservationIgnored private var startedAt = ContinuousClock.now
+    /// Where the running Node's lines begin in its log.
+    @ObservationIgnored private var logStart: UInt64 = 0
     /// Set while the app ends the Node on purpose, so that its end is not taken for a crash.
     @ObservationIgnored private var stopping = false
     @ObservationIgnored private var restart: Task<Void, Never>?
@@ -104,6 +106,7 @@ final class NodeSupervisor {
         do {
             try prepareHome()
             let log = try openLog()
+            logStart = try log.offset()
             let child = Process()
             child.executableURL = executable
             child.arguments = ["run", "--home", nodeHome.path]
@@ -187,15 +190,15 @@ final class NodeSupervisor {
 
     /// Why the Node ended: the line it said last on its way out (`hypomnema-node: …`), else its exit.
     private func reason(code: Int32, signaled: Bool) -> String {
-        if let line = Self.lastError(in: logFile) { return line }
+        if let line = Self.lastError(in: logFile, after: logStart) { return line }
         return signaled ? "The node was killed (signal \(code))." : "The node ended with code \(code)."
     }
 
-    static func lastError(in log: URL) -> String? {
+    static func lastError(in log: URL, after start: UInt64) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: log) else { return nil }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        try? handle.seek(toOffset: size > 16_384 ? size - 16_384 : 0)
+        try? handle.seek(toOffset: max(start, size > 16_384 ? size - 16_384 : 0))
         guard let data = try? handle.readToEnd(), let text = String(data: data, encoding: .utf8) else { return nil }
         let prefix = "hypomnema-node: "
         return text.split(separator: "\n").last { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
