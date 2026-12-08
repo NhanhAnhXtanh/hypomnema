@@ -48,9 +48,12 @@ type RequestState struct {
 	ReviewDecision ReviewDecision
 	Head           string
 	Branch         string
-	AutoMerge      bool
-	Conflict       bool
-	Failed         []string
+	// HeadRepo is the repository that holds Branch when the pull request comes from a fork (owner/name on GitHub);
+	// empty when unknown (issue #2278).
+	HeadRepo  string
+	AutoMerge bool
+	Conflict  bool
+	Failed    []string
 	// Checks counts the checks of the head a wait for its CI judges (issue #1262): on GitHub, the required ones, or
 	// every one when none is required; on GitLab, the merge request's head_pipeline when one exists (issue #1820).
 	// Failing names those that failed, each by its newest run. Pending names every check of the head still running,
@@ -351,6 +354,7 @@ const githubRequestGraphQL = `query(
       mergeable
       headRefOid
       headRefName
+      headRepository { nameWithOwner }
       baseRefName
       createdAt
       author { login }
@@ -468,9 +472,12 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 					Mergeable      string `json:"mergeable"`
 					HeadRefOid     string `json:"headRefOid"`
 					HeadRefName    string `json:"headRefName"`
-					BaseRefName    string `json:"baseRefName"`
-					CreatedAt      string `json:"createdAt"`
-					Author         *struct {
+					HeadRepository *struct {
+						NameWithOwner string `json:"nameWithOwner"`
+					} `json:"headRepository"`
+					BaseRefName string `json:"baseRefName"`
+					CreatedAt   string `json:"createdAt"`
+					Author      *struct {
 						Login string `json:"login"`
 					} `json:"author"`
 					MergeCommit *struct {
@@ -532,6 +539,9 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 	}
 	if pr.Author != nil {
 		state.Author = pr.Author.Login
+	}
+	if pr.HeadRepository != nil {
+		state.HeadRepo = pr.HeadRepository.NameWithOwner
 	}
 
 	switch pr.ReviewDecision {

@@ -265,7 +265,7 @@ func (github) OpenCommand(base, branch string) string {
 	return "gh pr create --base " + shellWord(base) + " --head " + shellWord(branch)
 }
 
-var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./:-]+$`)
 
 func shellWord(value string) string {
 	if plainShellWord.MatchString(value) {
