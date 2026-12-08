@@ -35,7 +35,7 @@ type outsideReview struct {
 	stale bool
 	// known are the reviewer Tasks of the pull request that had not ended before its current head was read: those
 	// review older heads, which this one supersedes. A Task made since then may review a newer head (a later
-	// delivery that finished first) and is never canceled on this delivery's word; nil when the head was not read.
+	// delivery that finished first) and is never canceled on this delivery's word; nil only when Current is nil.
 	known map[string]bool
 }
 
@@ -63,32 +63,43 @@ func liveReviewsOf(ctx context.Context, q *store.Queries, pr string) ([]store.Ta
 }
 
 // checkHead reads which reviews of pr have not ended, then pr's head now, into o: stale when the head moved past
-// head. A head that cannot be read is reviewed as delivered: a review too many, never none.
-func (s *Service) checkHead(ctx context.Context, pr, head string, h ReviewHead, o *outsideReview) error {
-	o.stale, o.known = false, nil
+// head. When h.Current is set, o.known starts empty and is widened only after h.Current confirms head is still
+// current: a failed read never clears o.known and never lets this delivery supersede an existing review (fail closed,
+// as ClawSweeper stops when it cannot read the current revision, src/clawsweeper-command-operations.ts:306). A head
+// that cannot be read when no other review is live is still reviewed as delivered.
+func (s *Service) checkHead(ctx context.Context, pr, head string, h ReviewHead, o *outsideReview) (bool, error) {
+	o.stale = false
 	if h.Current == nil {
-		return nil
+		o.known = nil
+
+		return true, nil
+	}
+
+	if o.known == nil {
+		o.known = map[string]bool{}
 	}
 
 	live, err := liveReviewsOf(ctx, s.read(), pr)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if current, err := h.Current(ctx); err == nil && fullSHA.MatchString(strings.ToLower(current)) {
 		if !sameCommit(current, head) {
 			o.stale = true
 
-			return nil
+			return true, nil
 		}
 
 		o.known = make(map[string]bool, len(live))
 		for _, t := range live {
 			o.known[t.ID] = true
 		}
+
+		return true, nil
 	}
 
-	return nil
+	return false, nil
 }
 
 // outsideReviewOf reads what the review of a head no worker is associated with needs: nil for a worker's head. The
@@ -106,7 +117,7 @@ func (s *Service) outsideReviewOf(ctx context.Context, r githost.Request, pr, he
 
 	o := &outsideReview{}
 
-	if err := s.checkHead(ctx, pr, head, h, o); err != nil || o.stale {
+	if _, err := s.checkHead(ctx, pr, head, h, o); err != nil || o.stale {
 		return o, err
 	}
 

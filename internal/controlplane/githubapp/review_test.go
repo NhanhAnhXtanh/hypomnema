@@ -104,6 +104,7 @@ func TestGitHubPullRequestDeliveryQueuesTheStatusForItsHead(t *testing.T) {
 			"pull_request":{"number":%d,"state":"open","head":{"sha":%q,"ref":%q,
 			"repo":{"full_name":"kl3inIT/hypomnema"}},"base":{"ref":"main"}}}`,
 			event.action, event.number, event.head, event.branch)
+		w.gh.Push(event.head)
 		heads[event.number] = githost.RequestState{Status: githost.RequestOpen, Branch: event.branch, Head: event.head}
 		require.Equal(t, http.StatusAccepted, w.deliver("pull_request", event.head, []byte(body)))
 		require.NoError(t, w.svc.PostReviewStatuses(t.Context(), host))

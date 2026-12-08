@@ -114,18 +114,25 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 	err = queue(outside)
 
 	// A review of another head was started since this delivery read the head: read it again, and supersede that
-	// review only if this head is still the pull request's.
+	// review only if this head is still the pull request's. A failed reread fails closed and supersedes nothing.
 	for range maxHeadRechecks {
 		if !errors.Is(err, errNewerReview) {
 			break
 		}
 
-		if err = s.checkHead(ctx, pr, head, h, outside); err != nil {
+		confirmed, checkErr := s.checkHead(ctx, pr, head, h, outside)
+		if checkErr != nil {
+			err = checkErr
+
 			break
 		}
 
 		if outside.stale {
 			return nil // the delivery of the current head reviews it
+		}
+
+		if !confirmed {
+			break
 		}
 
 		err = queue(outside)
