@@ -38,6 +38,11 @@ func (v *readingCodex) Limits(_ context.Context, token subscription.Token) ([]su
 	return v.readings[token.AccessToken], nil
 }
 
+// LimitsInHeaders reads an answer's headers as Codex's vendor does.
+func (*readingCodex) LimitsInHeaders(h http.Header) []subscription.Window {
+	return (&subscription.Codex{}).LimitsInHeaders(h)
+}
+
 func (v *readingCodex) set(account string, windows ...subscription.Window) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -60,6 +65,8 @@ type codexWaitWorld struct {
 	ids     map[string]string
 	mu      sync.Mutex
 	bearers []string
+	// answered is the headers the backend sets on its answers.
+	answered http.Header
 }
 
 func newCodexWaitWorld(t *testing.T, names ...string) *codexWaitWorld {
@@ -111,6 +118,9 @@ func newCodexWaitWorld(t *testing.T, names ...string) *codexWaitWorld {
 	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		w.bearers = append(w.bearers, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		for k, v := range w.answered {
+			rw.Header()[k] = v
+		}
 		w.mu.Unlock()
 		rw.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(rw, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"ok\"}}\n\n")
@@ -247,4 +257,68 @@ func TestARestReadFromTheLimitsIsTheStoresRest(t *testing.T) {
 	_, cooling, err = w.orch.AccountCooldown(ctx, "codex", w.ids["weekly"])
 	require.NoError(t, err)
 	assert.False(t, cooling, "the quota is back")
+}
+
+// Scenario (issue #2401, row 4, anhpham on zm): no one reads the limits; an answer the gateway serves under a Codex
+// account says in its headers that the weekly window is used up. That is the account's rest in the store, as a limits
+// reading's is: the scheduler and `accounts list` see it, with its window, as the gateway refuses the next request.
+func TestARestHeardOnAnAnswerIsTheStoresRest(t *testing.T) {
+	t.Parallel()
+
+	w := newCodexWaitWorld(t, "anhpham")
+	ctx := t.Context()
+	resets := w.clock.Now().Add(100 * time.Hour).Truncate(time.Second).UTC()
+	w.mu.Lock()
+	w.answered = http.Header{
+		"X-Codex-Secondary-Used-Percent":   {"100"},
+		"X-Codex-Secondary-Window-Minutes": {"10080"},
+		"X-Codex-Secondary-Reset-At":       {fmt.Sprint(resets.Unix())},
+	}
+	w.mu.Unlock()
+
+	rec, bearers := w.ask()
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, []string{"anhpham"}, bearers)
+
+	rest, cooling, err := w.orch.AccountCooldown(ctx, "codex", w.ids["anhpham"])
+	require.NoError(t, err)
+	require.True(t, cooling, "the scheduler and the CLI read the rest from the store")
+	assert.Equal(t, resets, rest.Until.UTC())
+	assert.Equal(t, "usage_limit", rest.Code)
+	assert.Equal(t, "The weekly usage window is used up.", rest.Reason)
+
+	listed, err := w.orch.ListAccounts(ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.NotNil(t, listed[0].CoolingUntil)
+	assert.Equal(t, resets, listed[0].CoolingUntil.UTC())
+
+	rec, bearers = w.ask()
+	require.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
+	assert.Empty(t, bearers)
+}
+
+// Scenario (issue #2401, row 4): the control plane restarts with a Codex account's weekly window stored at 100 % until
+// its reset. The rest it restores is the store's too, so the scheduler and `accounts list` do not take the account as
+// usable while the gateway refuses it.
+func TestARestRestoredAtStartIsTheStoresRest(t *testing.T) {
+	t.Parallel()
+
+	w := newCodexWaitWorld(t, "anhpham")
+	ctx := t.Context()
+	resets := w.clock.Now().Add(100 * time.Hour).Truncate(time.Second).UTC()
+	w.subs.LoadLimitHistory(ctx, func(context.Context) ([]subscription.LimitReading, error) {
+		return []subscription.LimitReading{
+			{AccountID: w.ids["anhpham"], WindowName: subscription.WindowFiveHours, UsedPercent: 20,
+				ResetsAt: w.clock.Now().Add(time.Hour), ReadAt: w.clock.Now().Add(-time.Minute)},
+			{AccountID: w.ids["anhpham"], WindowName: subscription.WindowWeek, UsedPercent: 100,
+				ResetsAt: resets, ReadAt: w.clock.Now().Add(-time.Minute)},
+		}, nil
+	})
+
+	rest, cooling, err := w.orch.AccountCooldown(ctx, "codex", w.ids["anhpham"])
+	require.NoError(t, err)
+	require.True(t, cooling, "the scheduler and the CLI read the rest from the store")
+	assert.Equal(t, resets, rest.Until.UTC())
+	assert.Equal(t, "The weekly usage window is used up.", rest.Reason)
 }
