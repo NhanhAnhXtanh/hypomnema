@@ -74,21 +74,24 @@ func TestACommandIsStoppedByClosingItsInput(t *testing.T) {
 		t.Skip("no sh on this machine")
 	}
 
-	out, code, err := run(t.Context(), []string{sh, "-c", "echo 3 rows written; echo warned >&2; exit 3"}, "")
+	out, code, err := run(t.Context(), []string{sh, "-c", "echo 3 rows written; echo warned >&2; exit 3"}, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, code)
 	assert.Contains(t, out, "3 rows written")
 	assert.Contains(t, out, "warned", "what it printed as errors is kept with the rest")
 
-	out, _, err = run(t.Context(), []string{sh, "-c", "IFS= read -r token; echo \"token=$token\""}, "hyp_bot_v1_run")
+	out, _, err = run(t.Context(), []string{sh, "-c", "IFS= read -r token; IFS= read -r s; IFS= read -r e; " +
+		"printf 'token=%s\\n%s\\n[%s]\\n' \"$token\" \"$s\" \"$e\""}, "hyp_bot_v1_run",
+		[]EnvSecret{{Name: "HYPOMNEMA_SECRET_SHOP", Value: "k\ney"}})
 	require.NoError(t, err)
-	assert.Equal(t, "token=hyp_bot_v1_run\n", out)
+	assert.Equal(t, "token=hyp_bot_v1_run\nHYPOMNEMA_SECRET_SHOP awpleQ==\n[]\n", out,
+		"each granted secret on a line after the token, in base64, and an empty line after them")
 
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan int, 1)
 
 	go func() {
-		_, code, _ := run(ctx, []string{sh, "-c", "cat > /dev/null; exit 7"}, "")
+		_, code, _ := run(ctx, []string{sh, "-c", "cat > /dev/null; exit 7"}, "", nil)
 		done <- code
 	}()
 
@@ -107,6 +110,6 @@ func TestACommandIsStoppedByClosingItsInput(t *testing.T) {
 		require.Fail(t, "closing its input did not end the command")
 	}
 
-	_, _, err = run(t.Context(), []string{"/no/such/launcher"}, "hyp_bot_v1_run")
+	_, _, err = run(t.Context(), []string{"/no/such/launcher"}, "hyp_bot_v1_run", nil)
 	require.Error(t, err, "a command that cannot be started is an error, not an exit code")
 }
