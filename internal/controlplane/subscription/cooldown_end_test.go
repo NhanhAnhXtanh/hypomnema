@@ -179,7 +179,8 @@ func TestALimitMetDuringTheResetStays(t *testing.T) {
 }
 
 // Scenario: the account's quota came back at the vendor, with a reset used on its site (issue #1438, step 2). The
-// owner puts it back in use: its limits are read again first, and no reset is used.
+// owner puts it back in use: its limits are read again first, and no reset is used. A reading that shows the quota
+// back puts it back in use by itself (issue #2401), so the owner's action then finds nothing to end.
 func TestTheOwnerPutsAnAccountWhoseQuotaCameBackInUse(t *testing.T) {
 	c := newUsedUpClaude(t)
 	c.afterReset(func() { t.Error("no reset is used") })
@@ -193,12 +194,6 @@ func TestTheOwnerPutsAnAccountWhoseQuotaCameBackInUse(t *testing.T) {
 
 	c.answer(0, 40)
 
-	_, err = c.w.subs.Limits(t.Context(), c.id, true)
-	require.NoError(t, err)
-
-	resting, _ := c.resting(t)
-	require.True(t, resting, "an ordinary reading ends no cooldown")
-
 	a, err := c.w.subs.EndUsageLimit(t.Context(), c.id)
 	require.NoError(t, err)
 	assert.Nil(t, a.CoolingUntil)
@@ -207,17 +202,53 @@ func TestTheOwnerPutsAnAccountWhoseQuotaCameBackInUse(t *testing.T) {
 	require.ErrorIs(t, err, subscription.ErrNotResting)
 }
 
+// Scenario (issue #2401, row 2): a Claude account rests on its used-up 5 hours. A fresh reading that still shows a
+// window used up keeps it resting; the next, with every window below 100 %, ends the rest by itself, as the owner's
+// "Use again now" would (issue #1438), and says so in the log. A rest for another cause stays whatever the reading.
+func TestAFreshReadingWithTheQuotaBackEndsAUsageLimitByItself(t *testing.T) {
+	t.Run("usage limit", func(t *testing.T) {
+		c := newUsedUpClaude(t)
+
+		_, err := c.w.subs.Limits(t.Context(), c.id, true)
+		require.NoError(t, err)
+		resting, _ := c.resting(t)
+		require.True(t, resting, "the 5 hours are still used up")
+
+		c.answer(0, 40)
+		_, err = c.w.subs.Limits(t.Context(), c.id, true)
+		require.NoError(t, err)
+
+		resting, until := c.resting(t)
+		assert.False(t, resting, "the account rests until %s though its quota is back", until)
+		_, cooling, err := c.w.orch.AccountCooldown(t.Context(), "claude", c.id)
+		require.NoError(t, err)
+		assert.False(t, cooling)
+		ended := c.w.logs.events("subscription.cooldown_ended")
+		require.Len(t, ended, 1)
+		assert.Equal(t, "reading", ended[0]["by"])
+	})
+
+	t.Run("another cause", func(t *testing.T) {
+		c := newUsedUpClaude(t)
+		require.NoError(t, c.w.orch.CoolAccount(t.Context(), "claude", c.id, c.until, "auth", "refused"))
+		c.answer(0, 40)
+
+		_, err := c.w.subs.Limits(t.Context(), c.id, true)
+		require.NoError(t, err)
+
+		resting, _ := c.resting(t)
+		assert.True(t, resting)
+	})
+}
+
 // Scenario: the owner's action ends nothing without a reading made now that shows the quota back, nor a cooldown for
 // another reason, nor one a 429 wrote during its reading (issue #1438, steps 2 and 3).
 func TestTheOwnersActionNeedsAFreshReadingAndTheSameCooldown(t *testing.T) {
-	t.Run("an earlier reading", func(t *testing.T) {
+	t.Run("no reading now", func(t *testing.T) {
 		c := newUsedUpClaude(t)
-		c.answer(0, 40)
-		_, err := c.w.subs.Limits(t.Context(), c.id, true)
-		require.NoError(t, err)
 		c.onUsage(func(rw http.ResponseWriter) { rw.WriteHeader(http.StatusInternalServerError) })
 
-		_, err = c.w.subs.EndUsageLimit(t.Context(), c.id)
+		_, err := c.w.subs.EndUsageLimit(t.Context(), c.id)
 		require.ErrorIs(t, err, subscription.ErrQuotaNotBack)
 
 		resting, _ := c.resting(t)
