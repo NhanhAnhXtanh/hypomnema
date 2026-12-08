@@ -539,30 +539,33 @@ jobs:
           SWIFT
           pubkey="$(cat "$work/test.pub")"
           arch="$(uname -m)"
-          # Patch the built test app (build N: 0.1.0, build 1) with the throwaway key, and build N+1 (0.2.0, build 2).
-          app="$RUNNER_TEMP/test-build/Build/Products/Debug/Hypomnema.app"
+          plist="apps/macos/Sources/Hypomnema/Info.plist"
+          cleanup() {
+            kill "${server_pid:-}" 2>/dev/null || true
+            git checkout -- "$plist" || true
+          }
+          trap cleanup EXIT
+          /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $pubkey" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://127.0.0.1:8766/appcast.xml" "$plist"
+          # Build N+1 (0.2.0, build 2), zip & sign it, then delete its .app so LaunchServices never picks it for N.
           xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
             -destination "platform=macOS,arch=$arch" -derivedDataPath "$work/build-v2" \
             MARKETING_VERSION=0.2.0 CURRENT_PROJECT_VERSION=2
-          mkdir -p "$work/v2-stage"
-          cp -R "$work/build-v2/Build/Products/Release/Hypomnema.app" "$work/v2-stage/Hypomnema.app"
-          for bundle in "$app" "$work/v2-stage/Hypomnema.app"; do
-            /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $pubkey" "$bundle/Contents/Info.plist"
-            /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://127.0.0.1:8766/appcast.xml" "$bundle/Contents/Info.plist"
-            codesign --force --sign - --preserve-metadata=entitlements "$bundle"
-          done
-          ditto -c -k --sequesterRsrc --keepParent "$work/v2-stage/Hypomnema.app" "$work/Hypomnema-0.2.0.zip"
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$work/build-v2/Build/Products/Release/Hypomnema.app" "$work/Hypomnema-0.2.0.zip"
+          rm -rf "${work:?}/build-v2"
           sig="$("$tools/bin/sign_update" --ed-key-file "$work/test.key" -p "$work/Hypomnema-0.2.0.zip")"
           python3 apps/macos/UITests/sparkle-test-server.py 8766 "$work/Hypomnema-0.2.0.zip" 0.2.0 2 "$sig" \
             2> "$work/sparkle-server.log" &
           server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          # Build and test N (0.1.0, build 1) natively with Xcode so accessibility & entitlements are untouched.
+          app="$work/test-v1/Build/Products/Debug/Hypomnema.app"
           rc=0
           TEST_RUNNER_HYPOMNEMA_APPCAST_URL="http://127.0.0.1:8766/appcast.xml" \
-          xcodebuild test-without-building -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
+          xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
             -destination platform=macOS \
             -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
-            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
+            -derivedDataPath "$work/test-v1" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
             || rc=$?
           echo "=== Installed version after Sparkle update ==="
           installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
