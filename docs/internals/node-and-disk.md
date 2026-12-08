@@ -148,7 +148,7 @@ new runner record rather than keeping the old one.
    ```
 
 - **What is kept:** the node keeps its ID, name, status, capacity and reserve settings (`--max`, `--reserve-cpu`,
-  `--reserve-memory`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
+  `--reserve-memory`, `--named-only`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
 - **What is lost:** depends on which directory was deleted:
   - **Only the binary (`<nodeHome>/bin/hypomnema-node`):** local state, worktrees, mirrors, run directories, private
     temp, caches, and synced CLIs/skills are kept; `install` replaces the binary and rewrites `config.json` with the new

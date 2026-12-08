@@ -77,6 +77,17 @@ worker itself.
   0.70 memory, plus the new one's estimate. Stats 180 s old refuse the node; a node that never measured is placed by
   requests alone. A Conversation that continues keeps its node, as with the memory floor. The wait reason is
   `nodes_busy`, which resolves by itself.
+- **Named-only nodes and Tasks that name a node.** A Task may name a node (`tasks.node_id`, `tasks create --node`, by
+  id or name, checked at create); a node may be `named_only` (`hypomnema nodes set <node> --named-only on|off`, the
+  API's `named_only`, the Machines page menu). `nodeLoad.chooses` (`placement.go`) filters every new Conversation:
+  a Task that names a node goes only there, one that names none never goes to a `named_only` node, and the waiting
+  reasons (`anyReaches`, `anyHas`, `anyAtLimit`, ...) count only those nodes. Retries and recovery after a lost node
+  start new Conversations through `pickNode`; a hand-off to another chain entry or after a failed resume
+  (`placeHandoff`) stays in its worktree only on a node the Task may choose, else starts through `placeNew`; and a
+  direct `CreateDispatch` of a new Conversation is refused elsewhere (`conversationFor`). A Conversation that goes on
+  stays on its node, as a Kubernetes cordon leaves running pods. While the named node is offline or its machine is
+  off, the Task waits with `named_node_offline:<name>`, which is not escalated and which a busy account does not
+  hide (issue #2297).
 - **Per-repository review commit status.** `repos.review_status` (`reviewstatus.go`, `reviewgate.go`, issue #2265)
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record

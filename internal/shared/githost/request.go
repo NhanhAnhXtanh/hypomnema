@@ -69,6 +69,10 @@ type RequestState struct {
 	// the merge. Read on GitHub only, whose App alone tells when that CI ends.
 	Base        string
 	MergeCommit string
+	// Author is the login (GitHub) or username (GitLab) that opened the pull request, and CreatedAt is when it was
+	// opened, RFC 3339 in UTC; "" when unknown (issue #2278).
+	Author    string
+	CreatedAt string
 }
 
 // ErrNoRequest says a branch has no open pull request (yet).
@@ -81,12 +85,15 @@ var ErrRequestGone = errors.New("the pull request or its repository is gone")
 
 // FindRequest finds and reads the pull request of branch in repo, as Coder's gitsync refreshes a chat's: a known
 // request, the hint, is read first and kept unless its head branch is another one; else, or then, the branch's
-// open pull request is resolved at the host and read (coderd/x/gitsync/gitsync.go:282-343). It returns
-// ErrNoRequest when the branch has none open.
+// open pull request is resolved at the host and read (coderd/x/gitsync/gitsync.go:282-343). When the branch has
+// none open, the hint is kept: a worker that pushed a branch it named itself names its pull request (issue #2278);
+// without a hint it returns ErrNoRequest.
 // An empty branch with a hint reads that exact request.
 func FindRequest(ctx context.Context, client *http.Client, kind Kind, repo Repo, branch string, hint *Request,
 	token string,
 ) (Request, RequestState, error) {
+	var hinted RequestState
+
 	if hint != nil {
 		st, err := ReadRequest(ctx, client, kind, *hint, token)
 		if err != nil {
@@ -96,9 +103,15 @@ func FindRequest(ctx context.Context, client *http.Client, kind Kind, repo Repo,
 		if branch == "" || st.Branch == "" || st.Branch == branch {
 			return *hint, st, nil
 		}
+
+		hinted = st
 	}
 
 	r, err := branchRequest(ctx, client, kind, repo, branch, token)
+	if errors.Is(err, ErrNoRequest) && hint != nil {
+		return *hint, hinted, nil
+	}
+
 	if err != nil {
 		return Request{}, RequestState{}, err
 	}
@@ -339,6 +352,8 @@ const githubRequestGraphQL = `query(
       headRefOid
       headRefName
       baseRefName
+      createdAt
+      author { login }
       mergeCommit { oid }
       autoMergeRequest { enabledAt }
       commits(last: 1) {
@@ -454,7 +469,11 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 					HeadRefOid     string `json:"headRefOid"`
 					HeadRefName    string `json:"headRefName"`
 					BaseRefName    string `json:"baseRefName"`
-					MergeCommit    *struct {
+					CreatedAt      string `json:"createdAt"`
+					Author         *struct {
+						Login string `json:"login"`
+					} `json:"author"`
+					MergeCommit *struct {
 						OID string `json:"oid"`
 					} `json:"mergeCommit"`
 					AutoMergeRequest *struct{} `json:"autoMergeRequest"`
@@ -509,7 +528,10 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 
 	state := RequestState{
 		Draft: pr.IsDraft, Head: pr.HeadRefOid, Branch: pr.HeadRefName, Conflict: pr.Mergeable == "CONFLICTING",
-		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName,
+		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName, CreatedAt: pr.CreatedAt,
+	}
+	if pr.Author != nil {
+		state.Author = pr.Author.Login
 	}
 
 	switch pr.ReviewDecision {
@@ -763,7 +785,11 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		SHA            string `json:"sha"`
 		SourceBranch   string `json:"source_branch"`
 		AutoMerge      bool   `json:"merge_when_pipeline_succeeds"`
-		HeadPipeline   *struct {
+		CreatedAt      string `json:"created_at"`
+		Author         *struct {
+			Username string `json:"username"`
+		} `json:"author"`
+		HeadPipeline *struct {
 			Status     string `json:"status"`
 			FinishedAt string `json:"finished_at"`
 			UpdatedAt  string `json:"updated_at"`
@@ -776,7 +802,10 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 
 	state := RequestState{
 		Draft: mr.Draft || mr.WorkInProgress, Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge,
-		Conflict: mr.HasConflicts,
+		Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt,
+	}
+	if mr.Author != nil {
+		state.Author = mr.Author.Username
 	}
 
 	switch mr.State {

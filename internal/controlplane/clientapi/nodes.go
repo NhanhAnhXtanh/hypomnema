@@ -133,15 +133,17 @@ func (s *Server) ListMachineProviders(ctx context.Context, _ openapi.ListMachine
 	return openapi.ListMachineProviders200JSONResponse{Data: out}, nil
 }
 
-// UpdateNode renames a node, or changes its cap or its reserve (issue #731).
+// UpdateNode renames a node, or changes its cap, its reserve (issue #731) or whether it takes only Tasks that name it
+// (issue #2297).
 func (s *Server) UpdateNode(ctx context.Context, req openapi.UpdateNodeRequestObject,
 ) (openapi.UpdateNodeResponseObject, error) {
-	if req.Body.Name == nil && req.Body.MaxDispatches == nil && req.Body.Reserved == nil {
-		return nil, fmt.Errorf("%w: name a node's new name, cap or reserve", orchestration.ErrInvalid)
+	if req.Body.Name == nil && req.Body.MaxDispatches == nil && req.Body.Reserved == nil && req.Body.NamedOnly == nil {
+		return nil, fmt.Errorf("%w: name a node's new name, cap, reserve or named_only", orchestration.ErrInvalid)
 	}
 
 	// One change, checked whole before anything is written (PR #759).
-	change := orchestration.NodeChange{Name: req.Body.Name, MaxDispatches: req.Body.MaxDispatches}
+	change := orchestration.NodeChange{Name: req.Body.Name, MaxDispatches: req.Body.MaxDispatches,
+		NamedOnly: req.Body.NamedOnly}
 	if r := req.Body.Reserved; r != nil {
 		change.ReservedCPUMillis, change.ReservedMemoryBytes = &r.CpuMillis, &r.MemoryBytes
 	}

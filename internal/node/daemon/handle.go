@@ -234,6 +234,14 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		d.mu.Unlock()
 
 		again, err := d.db.Accept(ctx, r.DispatchID, a, moveAsks)
+		if errors.Is(err, statedb.ErrNotFound) {
+			d.logger.InfoContext(ctx, "accept or reattach ack arrived for a Dispatch no longer held",
+				slog.String("event", "node.accept_not_held"), slog.String("dispatch_id", r.DispatchID),
+				slog.String("kind", r.Kind))
+
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}
@@ -245,6 +253,10 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		}
 
 		h, err := d.db.Get(ctx, r.DispatchID)
+		if errors.Is(err, statedb.ErrNotFound) {
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}
@@ -351,15 +363,17 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 		return nil
 	}
 	err := d.runner.Start(ctx, h, d.worker(h.ID))
+	if err == nil && d.wasReleased(h.ID) {
+		// The control plane took the Dispatch back while it started: its worker is released, never stopped, so
+		// no stop retries the kill of its scope (N4; review round 1 of PR #1709). Release even if daemon shutdown
+		// arrived meanwhile so a late reader registered by Start is not left running (issue #1716).
+		d.runner.Release(h.ID)
+		return nil
+	}
 	if ctx.Err() != nil && d.base.Err() == nil {
-		switch {
-		case err != nil:
+		if err != nil {
 			_ = d.worker(h.ID).stoppedBare(d.base) //nolint:contextcheck // report with the uncanceled daemon context
-		case d.wasReleased(h.ID):
-			// The control plane took the Dispatch back while it started: its worker is released, never stopped, so
-			// no stop retries the kill of its scope (N4; review round 1 of PR #1709).
-			d.runner.Release(h.ID)
-		default:
+		} else {
 			d.runner.Stop(h.ID)
 		}
 		return nil

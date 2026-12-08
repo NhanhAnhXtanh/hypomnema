@@ -611,6 +611,25 @@ const accountsCoolingMessage = "no account of this provider can be used for now"
 // 270).
 const codexWaitsUpTo = time.Minute
 
+// codexWorkerWaitsUpTo is the shorter wait threshold for a worker Dispatch's
+// /v1/responses request (issue #2318). Codex CLI 0.174.0 sleeps uncapped
+// Retry-After on a plain 429 whenever stream_max_retries > 0
+// (codex-rs/core/src/responses_retry.rs:178-181), but exits immediately on
+// usage_limit_reached (RetryPolicy::Never,
+// codex-rs/codex-api/src/api_bridge.rs:231-261,
+// codex-rs/core/src/responses_retry.rs:103-105). Returning usage_limit_reached
+// past 10 s lets workers keep stream_max_retries=1 for mid-stream SSE drops
+// while ending long 429s in <1 s so the scheduler falls back immediately.
+const codexWorkerWaitsUpTo = 10 * time.Second
+
+func codexWaitsUpToFor(ctx context.Context) time.Duration {
+	if isDispatchRequest(ctx) {
+		return codexWorkerWaitsUpTo
+	}
+
+	return codexWaitsUpTo
+}
+
 // retryAfter is the seconds until a usage limit ends, for the Retry-After header.
 func retryAfter(failure *codex.Failure, now time.Time) string {
 	if failure.ResetsAt.IsZero() || !failure.ResetsAt.After(now) {

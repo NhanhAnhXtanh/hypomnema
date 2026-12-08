@@ -27,6 +27,7 @@ import {
   LoadDot,
   MachineProblem,
   MemoryCell,
+  NamedOnlyText,
   StateText,
 } from "./machine-cells"
 import { RuntimeList } from "./runtime-list"
@@ -86,6 +87,7 @@ export const columns: Column[] = [
           {node.name}
         </span>
         <StateText node={node} />
+        <NamedOnlyText node={node} />
         <MachineProblem node={node} className="max-w-64 truncate" />
       </span>
     ),

@@ -944,6 +944,31 @@ func TestATasksModelIsNamedWithItsProvider(t *testing.T) {
 	assert.Equal(t, "opencode-go/deepseek-v4-pro", val(tasks.Data[0].Model))
 }
 
+// Scenario: a Task names the node it runs on, by its name (issue #2297); a name no node has is refused.
+func TestATaskNamesItsNode(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+	node, _, err := w.svc.AddNode(t.Context(), "laptop", 0)
+	require.NoError(t, err)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "--repo", "kl3inIT/demo", "look around")
+
+	_, err = w.cmd(t, "tasks", "create", run.Id, "--spec", "s", "--node", "desktop")
+	require.ErrorContains(t, err, `names node "desktop", which is not a node`)
+
+	var tasks openapi.TaskList
+	w.jsonCmd(t, &tasks, "", "tasks", "create", run.Id, "--spec", "s", "--node", "laptop")
+	require.Len(t, tasks.Data, 1)
+	assert.Equal(t, node.ID, val(tasks.Data[0].NodeId))
+
+	out, err := w.cmd(t, "tasks", "show", tasks.Data[0].Id)
+	require.NoError(t, err)
+	assert.Contains(t, out, "runs only on node "+node.ID)
+}
+
 // Scenario: the owner watches a worker from a terminal, without the web. The
 // list says what the worker does now; the transcript prints what it said and
 // did, a line an item; following it prints each new item and ends once the
@@ -1825,6 +1850,8 @@ func TestDiskWaitUsesPlainLanguage(t *testing.T) {
 		waitingLine(orchestration.ReasonNodesLowDisk, "  "))
 	assert.Equal(t, "every account of its agent reached its usage limit",
 		waitingLine(orchestration.ReasonUsageLimit, "  "))
+	assert.Equal(t, "node laptop, the only one it runs on, is offline",
+		waitingLine(orchestration.ReasonNamedNodeOffline+"laptop", "  "))
 }
 
 // A reason with a line for each other entry of the Task's chain (issue #1424) keeps its first line's sentence, and

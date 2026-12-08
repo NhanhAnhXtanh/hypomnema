@@ -20,6 +20,9 @@ test("why a queued Task waits is said in one sentence", () => {
     "Waiting: no machine reaches git.vmaps.example",
   )
   expect(waitingText("no_node_has_tool:gws")).toBe("Waiting: no machine has gws installed")
+  expect(waitingText("named_node_offline:laptop")).toBe(
+    "Waiting: laptop, the only machine it runs on, is offline",
+  )
   expect(waitingText("accounts_cooling")).toBe(
     "Waiting: every account of its agent waits for its limit to reset",
   )

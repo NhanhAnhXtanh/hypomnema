@@ -1174,6 +1174,7 @@ type Node struct {
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
 	BootID              string
+	NamedOnly           int64
 	WorkersCpuPercent   sql.NullFloat64
 	WorkersMemoryBytes  sql.NullInt64
 	RecentStats         sql.NullString
@@ -1627,6 +1628,7 @@ type Task struct {
 	PushBranch        sql.NullString
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
+	NodeID            sql.NullString
 }
 
 type TaskDep struct {

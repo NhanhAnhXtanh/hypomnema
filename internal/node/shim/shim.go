@@ -356,9 +356,13 @@ func (o *output) copy() error {
 // before it looks at the pipe, and by then the pipe holds the rest of what the worker wrote.
 func (o *output) copyReady(buf []byte) error {
 	if err := o.read.SetReadDeadline(time.Time{}); err != nil {
-		return nil //nolint:nilerr // a pipe that cannot take a deadline never had one
+		return fmt.Errorf("clearing output pipe deadline: %w", err)
 	}
-	for left := readyBytes(o.read); left > 0; {
+	left, err := readyBytes(o.read)
+	if err != nil {
+		return err
+	}
+	for left > 0 {
 		n, err := o.read.Read(buf[:min(left, len(buf))])
 		if n > 0 {
 			if _, werr := o.journal.Write(buf[:n]); werr != nil {
@@ -819,7 +823,12 @@ func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 }
 
 // replaceExit records an exit a stop proved, in place of an unconfirmed one, through a temporary file of its own.
+// replaceExit writes exit as ExitFile, keeping any already-confirmed exit record intact so a real exit written by
+// the shim during proofWait is never overwritten (issue #1716).
 func replaceExit(root *os.Root, exit Exit) error {
+	if confirmedExit(root) {
+		return nil
+	}
 	raw, err := json.Marshal(exit)
 	if err != nil {
 		return err
@@ -827,6 +836,18 @@ func replaceExit(root *os.Root, exit Exit) error {
 	temp := ExitFile + "." + rand.Text()
 	if err := root.WriteFile(temp, raw, 0o600); err != nil {
 		return err
+	}
+	// Try atomic non-overwriting Link first so we never clobber a real exit written concurrently by the shim.
+	if err := root.Link(temp, ExitFile); err == nil {
+		_ = root.Remove(temp)
+		return nil
+	} else if !errors.Is(err, os.ErrExist) {
+		_ = root.Remove(temp)
+		return err
+	}
+	if confirmedExit(root) {
+		_ = root.Remove(temp)
+		return nil
 	}
 	if err := root.Rename(temp, ExitFile); err != nil {
 		_ = root.Remove(temp)

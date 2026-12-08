@@ -37,6 +37,8 @@ export function waitingText(reason: string | undefined): string | undefined {
       return `Waiting: no machine reaches ${arg}`
     case "no_node_has_tool":
       return `Waiting: no machine has ${arg} installed`
+    case "named_node_offline":
+      return `Waiting: ${arg}, the only machine it runs on, is offline`
     default:
       return `Waiting: ${first}`
   }

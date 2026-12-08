@@ -72,6 +72,7 @@ func toTask(t orchestration.Task) openapi.Task {
 		Result: ptr(t.Result), CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, FinishedAt: t.FinishedAt,
 		NotBefore: t.NotBefore, CancelRequestedAt: t.CancelRequestedAt, WaitingReason: ptr(t.WaitingReason),
 		Continues: ptr(t.Continues), PushBranch: ptr(t.PushBranch), StartFrom: ptr(t.StartFrom), PrBase: ptr(t.PRBase),
+		NodeId: ptr(t.NodeID),
 	}
 }
 
@@ -85,7 +86,7 @@ func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestr
 		FailureCount: b.FailureCount, Result: b.Result, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 		FinishedAt: b.FinishedAt, NotBefore: b.NotBefore, CancelRequestedAt: b.CancelRequestedAt,
 		WaitingReason: b.WaitingReason, Continues: b.Continues, PushBranch: b.PushBranch, StartFrom: b.StartFrom,
-		PrBase: b.PrBase,
+		PrBase: b.PrBase, NodeId: b.NodeId,
 	}
 
 	if d != nil {
@@ -346,7 +347,7 @@ func toNode(n orchestration.Node) openapi.Node {
 		UnavailableAt: n.UnavailableAt, Connected: n.Connected, Active: n.Active, CreatedAt: n.CreatedAt,
 		Terminal: ptr(n.Terminal), Device: ptr(openapi.NodeDevice(n.Device)), Kvm: ptr(n.KVM),
 		GitHosts: gitHostsOf(n.GitHosts), Tools: nodeToolsOf(n.Tools), TempIsolation: toNodeTempIsolation(n.TempIsolation),
-		MemoryLimit: toNodeMemoryLimit(n.MemoryLimit),
+		MemoryLimit: toNodeMemoryLimit(n.MemoryLimit), NamedOnly: n.NamedOnly,
 	}
 }
 
@@ -484,7 +485,7 @@ func fromNewTask(t openapi.NewTask) orchestration.NewTask {
 		Kind: string(val(t.Kind)), ReviewOf: val(t.ReviewOf),
 		Effort:    val(t.Effort),
 		DependsOn: val(t.DependsOn),
-		Continues: val(t.Continues), StartFrom: val(t.StartFrom), PRBase: string(val(t.PrBase)),
+		Continues: val(t.Continues), StartFrom: val(t.StartFrom), PRBase: string(val(t.PrBase)), Node: val(t.Node),
 	}
 }
 
