@@ -6,6 +6,7 @@ Usage: python3 sparkle-test-server.py PORT ARCHIVE_PATH SHORT_VERSION BUILD_VERS
 import os
 import sys
 import time
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -74,4 +75,12 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.flush()
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    # HTTPServer.server_bind resolves the host's name, which makes macOS ask whether Python may find devices on
+    # the local network and covers the screen in the CI pictures.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
+
+Server(("127.0.0.1", PORT), Handler).serve_forever()
