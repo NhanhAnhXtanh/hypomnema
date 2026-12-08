@@ -96,8 +96,11 @@ type Chat struct {
 	// titled "Lark: <name>" with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines
 	// (issue #923). Neither is ever a Bot's main chat, as OpenMausBot's main thread is never a routine's run nor a
 	// channel's thread (server/main-thread.ts, server/index.ts mainThreadTasks).
-	Routine   bool
-	Channel   bool
+	Routine bool
+	Channel bool
+	// Work says the chat answers another Bot's question (issue #2250): made for one ask, never a main chat, hidden
+	// from the sidebar and from search.
+	Work      bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -299,6 +302,9 @@ type ChatMessage struct {
 	ApprovalID string
 	// Approval is that Approval as it was answered, read with the message; nil where the message is read for pi.
 	Approval *ChatApprovalAnswer
+	// BotAsk is the ask a row of the asking chat, or the question line of a work chat, shows (issue #2250), as it
+	// stands now; nil for other messages.
+	BotAsk *BotAskCard
 	// Sender is who wrote a person's message when it was not the owner (issue #468); nil for the owner's and for
 	// every message that is not a person's.
 	Sender *ChatSender
@@ -308,6 +314,21 @@ type ChatMessage struct {
 	// DeliveredAt is when pi got an owner message or a wake-up.
 	DeliveredAt *time.Time
 	CreatedAt   time.Time
+}
+
+// BotAskCard is what a Bot's question shows the owner: who asked whom, in which chat the answer is made, and how it
+// stands (issue #2250).
+type BotAskCard struct {
+	ID       string
+	FromBot  string
+	FromChat string
+	ToBot    string
+	// WorkChat is the chat the asked Bot answers in.
+	WorkChat string
+	State    BotAskState
+	Question string
+	// SettledAt is when the ask ended; nil while it is pending.
+	SettledAt *time.Time
 }
 
 // ChatSender is a person other than the owner who wrote a chat message (issue #468): a person of a Channel, by
@@ -529,7 +550,7 @@ func (s *Service) GetChat(ctx context.Context, id string) (Chat, error) {
 	}
 
 	c := chatFromRow(row)
-	c.Routine, c.Channel = marks.Routine != 0, marks.Channel != 0
+	c.Routine, c.Channel, c.Work = marks.Routine != 0, marks.Channel != 0, marks.Work != 0
 
 	return c, nil
 }
@@ -568,6 +589,9 @@ func (s *Service) SetMainChat(ctx context.Context, bot, chatID string) (Bot, err
 				chatID)
 		case marks.Channel != 0:
 			return fmt.Errorf("%w: chat %s is a Lark chat, which is never a main chat", ErrInvalid, chatID)
+		case marks.Work != 0:
+			return fmt.Errorf("%w: chat %s answers another Bot's question; a work chat is never a main chat", ErrInvalid,
+				chatID)
 		}
 
 		if err := q.SetBotMainChat(ctx, store.SetBotMainChatParams{ChatID: nullString(chatID), Bot: bot}); err != nil {
@@ -600,7 +624,7 @@ func (s *Service) ListChats(ctx context.Context, bot string, limit, offset int) 
 	for _, r := range rows {
 		c := chatFromRow(r.Chat)
 		c.LastLine = lastLine(r.LastText)
-		c.Routine, c.Channel = r.Routine != 0, r.Channel != 0
+		c.Routine, c.Channel, c.Work = r.Routine != 0, r.Channel != 0, r.Work != 0
 		out = append(out, c)
 	}
 
@@ -670,6 +694,11 @@ func chatLive(ctx context.Context, q *store.Queries, id string) error {
 // outlast one another. A chat and a Bot removed with its chats (ForceDeleteBot) take the same steps, as
 // ForceDeleteBot's own did (issue #330).
 func (s *Service) deleteChatTx(ctx context.Context, tx *sql.Tx, q *store.Queries, id string, now int64) error {
+	// A work chat deleted while its ask is open fails the ask and tells the asking chat (issue #2250).
+	if err := failAskOfDeletedChat(ctx, q, id, now); err != nil {
+		return err
+	}
+
 	open, err := q.ChatHasOpenRuns(ctx, nullString(id))
 	if err != nil {
 		return fmt.Errorf("checking for open Runs in chat %s: %w", id, err)
@@ -925,6 +954,16 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 			return notFound(err, "chat", chatID)
 		}
 
+		for _, m := range msgs {
+			if m.Role == ChatOwner {
+				if err := refuseWhileAsked(ctx, q, chatID); err != nil {
+					return err
+				}
+
+				break
+			}
+		}
+
 		for i, m := range msgs {
 			var stored sql.NullString
 			if m.Parts != nil {
@@ -1044,6 +1083,14 @@ func listChatMessages(ctx context.Context, q *store.Queries, chatID string, afte
 
 		if r.McpAppID != "" {
 			m.MCPApp = &MCPAppCard{ID: r.McpAppID, Label: r.McpAppLabel, Tool: r.McpAppTool, Title: r.McpAppTitle}
+		}
+
+		if r.BotAskID != "" {
+			m.BotAsk = &BotAskCard{
+				ID: r.BotAskID, FromBot: r.BotAskFromBot, FromChat: r.BotAskFromChat, ToBot: r.BotAskToBot,
+				WorkChat: r.BotAskWorkChat, State: BotAskState(r.BotAskState), Question: r.BotAskQuestion,
+				SettledAt: optionalTime(r.BotAskSettledAt),
+			}
 		}
 
 		out = append(out, m)

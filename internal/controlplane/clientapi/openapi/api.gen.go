@@ -618,6 +618,30 @@ func (e ChatApprovalScope) Valid() bool {
 	}
 }
 
+// Defines values for ChatBotAskState.
+const (
+	ChatBotAskStateAnswered ChatBotAskState = "answered"
+	ChatBotAskStateFailed   ChatBotAskState = "failed"
+	ChatBotAskStatePending  ChatBotAskState = "pending"
+	ChatBotAskStateStopped  ChatBotAskState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ChatBotAskState enum.
+func (e ChatBotAskState) Valid() bool {
+	switch e {
+	case ChatBotAskStateAnswered:
+		return true
+	case ChatBotAskStateFailed:
+		return true
+	case ChatBotAskStatePending:
+		return true
+	case ChatBotAskStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChatDeltaKind.
 const (
 	ChatDeltaKindText     ChatDeltaKind = "text"
@@ -2190,6 +2214,24 @@ func (e NodeStatus) Valid() bool {
 	case NodeStatusActive:
 		return true
 	case NodeStatusDrained:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeUnavailableReason.
+const (
+	NodeUnavailableReasonExpired     NodeUnavailableReason = "expired"
+	NodeUnavailableReasonStartFailed NodeUnavailableReason = "start_failed"
+)
+
+// Valid indicates whether the value is a known member of the NodeUnavailableReason enum.
+func (e NodeUnavailableReason) Valid() bool {
+	switch e {
+	case NodeUnavailableReasonExpired:
+		return true
+	case NodeUnavailableReasonStartFailed:
 		return true
 	default:
 		return false
@@ -4042,6 +4084,7 @@ func (e WebSearchRest) Valid() bool {
 const (
 	WhatsAppChannelModeAllowlist WhatsAppChannelMode = "allowlist"
 	WhatsAppChannelModeEveryone  WhatsAppChannelMode = "everyone"
+	WhatsAppChannelModeGroups    WhatsAppChannelMode = "groups"
 	WhatsAppChannelModeOwner     WhatsAppChannelMode = "owner"
 )
 
@@ -4051,6 +4094,8 @@ func (e WhatsAppChannelMode) Valid() bool {
 	case WhatsAppChannelModeAllowlist:
 		return true
 	case WhatsAppChannelModeEveryone:
+		return true
+	case WhatsAppChannelModeGroups:
 		return true
 	case WhatsAppChannelModeOwner:
 		return true
@@ -5120,6 +5165,9 @@ type BlockedReason string
 
 // Bot defines model for Bot.
 type Bot struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5227,6 +5275,9 @@ type BotOrder struct {
 
 // BotOwn What a Bot has that a Profile does not.
 type BotOwn struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5290,6 +5341,9 @@ type BotRepos struct {
 
 // BotSettings defines model for BotSettings.
 type BotSettings struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots *AllowList `json:"bots,omitempty"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections *AllowList `json:"connections,omitempty"`
 	Effort      *string    `json:"effort,omitempty"`
@@ -5466,6 +5520,9 @@ type Chat struct {
 	Title     string    `json:"title"`
 	UpdatedAt time.Time `json:"updated_at"`
 
+	// Work A work chat (issue #2250): the chat a Bot answers another Bot's question in. It is never its Bot's main chat, the sidebar does not list it and a chat search leaves it out; the owner opens it from the asking chat or the Bot's page.
+	Work bool `json:"work"`
+
 	// Working The coordinator is working on a turn of this chat.
 	Working bool `json:"working"`
 }
@@ -5502,6 +5559,28 @@ type ChatBackground struct {
 	// Id A bundled background ID or none. Clients show the plain surface for unrecognized IDs.
 	Id string `json:"id"`
 }
+
+// ChatBotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+type ChatBotAsk struct {
+	// FromBot The id of the Bot that asked.
+	FromBot string `json:"from_bot"`
+
+	// FromChat The chat the question was asked in.
+	FromChat  string          `json:"from_chat"`
+	Id        string          `json:"id"`
+	Question  string          `json:"question"`
+	SettledAt *time.Time      `json:"settled_at,omitempty"`
+	State     ChatBotAskState `json:"state"`
+
+	// ToBot The id of the Bot asked.
+	ToBot string `json:"to_bot"`
+
+	// WorkChat The chat the asked Bot answers in; empty once that chat was deleted.
+	WorkChat string `json:"work_chat"`
+}
+
+// ChatBotAskState defines model for ChatBotAsk.State.
+type ChatBotAskState string
 
 // ChatChange A change of the model and effort a chat runs with; a field left out stays as it is.
 type ChatChange struct {
@@ -5570,8 +5649,11 @@ type ChatMessage struct {
 
 	// Attachments The files of an owner message; absent for other messages.
 	Attachments *[]ChatAttachment `json:"attachments,omitempty"`
-	ChatId      string            `json:"chat_id"`
-	CreatedAt   time.Time         `json:"created_at"`
+
+	// BotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+	BotAsk    *ChatBotAsk `json:"bot_ask,omitempty"`
+	ChatId    string      `json:"chat_id"`
+	CreatedAt time.Time   `json:"created_at"`
 
 	// DeliveredAt When the coordinator got an owner message or a wake-up.
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
@@ -5868,6 +5950,15 @@ type CreatedNode struct {
 	Token *string `json:"token,omitempty"`
 }
 
+// CreatedNodeToken defines model for CreatedNodeToken.
+type CreatedNodeToken struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+
+	// Token The token itself. It is shown only here; only its hash is kept.
+	Token string `json:"token"`
+}
+
 // Credentials defines model for Credentials.
 type Credentials struct {
 	Password string `json:"password"`
@@ -6048,7 +6139,16 @@ type Dispatch struct {
 	Activity *string `json:"activity,omitempty"`
 
 	// ChainEntry One-based position in the Task's effective routing chain.
-	ChainEntry   *int      `json:"chain_entry,omitempty"`
+	ChainEntry *int `json:"chain_entry,omitempty"`
+
+	// CpuSystemUsec The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+	CpuSystemUsec *int64 `json:"cpu_system_usec,omitempty"`
+
+	// CpuUsec The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+	CpuUsec *int64 `json:"cpu_usec,omitempty"`
+
+	// CpuUserUsec The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+	CpuUserUsec  *int64    `json:"cpu_user_usec,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	Effort       *string   `json:"effort,omitempty"`
 	Epoch        int       `json:"epoch"`
@@ -6061,10 +6161,13 @@ type Dispatch struct {
 	FallbackUntil *time.Time `json:"fallback_until,omitempty"`
 
 	// Handoff With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
-	Handoff *bool   `json:"handoff,omitempty"`
-	Id      string  `json:"id"`
-	Model   *string `json:"model,omitempty"`
-	NodeId  string  `json:"node_id"`
+	Handoff *bool  `json:"handoff,omitempty"`
+	Id      string `json:"id"`
+
+	// MemoryPeakBytes The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
+	Model           *string `json:"model,omitempty"`
+	NodeId          string  `json:"node_id"`
 
 	// ProfileVersionId The profile version it ran with; absent for Dispatches from before profiles.
 	ProfileVersionId *string         `json:"profile_version_id,omitempty"`
@@ -6394,7 +6497,7 @@ type GatewayModelEffort string
 type GatewayModelEfforts struct {
 	ModelsDev *[]GatewayModelEffort `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource    `json:"source"`
 	Value  *[]GatewayModelEffort `json:"value,omitempty"`
 }
@@ -6403,7 +6506,7 @@ type GatewayModelEfforts struct {
 type GatewayModelInput struct {
 	ModelsDev *[]GatewayModelInputKind `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource       `json:"source"`
 	Value  *[]GatewayModelInputKind `json:"value,omitempty"`
 }
@@ -6428,7 +6531,7 @@ type GatewayModelPrice struct {
 type GatewayModelReasoning struct {
 	ModelsDev *bool `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 	Value  *bool              `json:"value,omitempty"`
 }
@@ -6442,7 +6545,7 @@ type GatewayModelSettings struct {
 	Reasoning     *bool                    `json:"reasoning,omitempty"`
 }
 
-// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 type GatewayModelSource string
 
 // GatewayModelTarget defines model for GatewayModelTarget.
@@ -6456,7 +6559,7 @@ type GatewayModelTokens struct {
 	// ModelsDev What models.dev gives, when it gives one.
 	ModelsDev *int64 `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 
 	// Value The number of tokens used; absent when unknown.
@@ -6551,7 +6654,7 @@ type GatewayRequest struct {
 	// ModelBase The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
 	ModelBase *string `json:"model_base,omitempty"`
 
-	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+	// MovedOnReason Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
 	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
 	Outcome       GatewayRequestOutcome `json:"outcome"`
 
@@ -8556,6 +8659,9 @@ type NewNode struct {
 	MaxDispatches *int   `json:"max_dispatches,omitempty"`
 	Name          string `json:"name"`
 
+	// NamedOnly The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+	NamedOnly *bool `json:"named_only,omitempty"`
+
 	// Provider A machine provider's name. With it a machine is created at the provider; left out, the owner installs the node on a machine of their own.
 	Provider *string `json:"provider,omitempty"`
 
@@ -8568,6 +8674,12 @@ type NewNode struct {
 
 // NewNodeDevice With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
 type NewNodeDevice string
+
+// NewNodeToken defines model for NewNodeToken.
+type NewNodeToken struct {
+	// Name What the token is for, as `hypomnema nodes token list` shows it.
+	Name string `json:"name"`
+}
 
 // NewPushSubscription defines model for NewPushSubscription.
 type NewPushSubscription struct {
@@ -8662,6 +8774,9 @@ type NewTask struct {
 
 	// Model The model instead of the profile's, named with its provider as <provider>/<model>, such as opencode-go/deepseek-v4-pro (issue #1002); a name without its provider is refused.
 	Model *string `json:"model,omitempty"`
+
+	// Node The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs on any node that is not named_only. Refused when no node has that id or name.
+	Node *string `json:"node,omitempty"`
 
 	// PrBase With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the Run's base.
 	PrBase *NewTaskPrBase `json:"pr_base,omitempty"`
@@ -8799,6 +8914,9 @@ type Node struct {
 	MemoryLimit *NodeMemoryLimit `json:"memory_limit,omitempty"`
 	Name        string           `json:"name"`
 
+	// NamedOnly The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however free it is.
+	NamedOnly bool `json:"named_only"`
+
 	// Requested An amount of CPU and memory (issue
 	Requested Resources `json:"requested"`
 
@@ -8820,9 +8938,14 @@ type Node struct {
 	Terminal *bool `json:"terminal,omitempty"`
 
 	// Tools What the node has of the tools the control plane told it to have, such as gws for Google. Absent for a node that has not said.
-	Tools         *[]NodeTool `json:"tools,omitempty"`
-	UnavailableAt *time.Time  `json:"unavailable_at,omitempty"`
-	WorktreeRoot  *string     `json:"worktree_root,omitempty"`
+	Tools *[]NodeTool `json:"tools,omitempty"`
+
+	// UnavailableAt When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+	UnavailableAt *time.Time `json:"unavailable_at,omitempty"`
+
+	// UnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+	UnavailableReason *NodeUnavailableReason `json:"unavailable_reason,omitempty"`
+	WorktreeRoot      *string                `json:"worktree_root,omitempty"`
 }
 
 // NodeDevice The device the node said at its last connect that it holds, as its own configuration names it. Left out for a node that holds none.
@@ -8831,11 +8954,17 @@ type NodeDevice string
 // NodeStatus defines model for Node.Status.
 type NodeStatus string
 
+// NodeUnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+type NodeUnavailableReason string
+
 // NodeChange What changes of a node; what is left out stays.
 type NodeChange struct {
 	// MaxDispatches The node's optional cap on the Dispatches it runs at once (issues #660, #731); 0 for none. The next scheduling pass places by it; Dispatches it already runs over a lower number go on.
 	MaxDispatches *int    `json:"max_dispatches,omitempty"`
 	Name          *string `json:"name,omitempty"`
+
+	// NamedOnly Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries, hand-offs and recovery never go there. What it runs goes on.
+	NamedOnly *bool `json:"named_only,omitempty"`
 
 	// Reserved An amount of CPU and memory (issue
 	Reserved *Resources `json:"reserved,omitempty"`
@@ -10471,6 +10600,9 @@ type Task struct {
 	Kind         TaskKind   `json:"kind"`
 	Model        *string    `json:"model,omitempty"`
 
+	// NodeId The node the Task names and runs only on (issue
+	NodeId *string `json:"node_id,omitempty"`
+
 	// NotBefore No new Dispatch starts before it (a back-off or a rate limit).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Position  int        `json:"position"`
@@ -10491,7 +10623,7 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -10566,6 +10698,9 @@ type TaskDetail struct {
 	LatestDispatch *Dispatch   `json:"latest_dispatch,omitempty"`
 	Model          *string     `json:"model,omitempty"`
 
+	// NodeId The node the Task names and runs only on (issue
+	NodeId *string `json:"node_id,omitempty"`
+
 	// NotBefore No new Dispatch starts before it (a back-off or a rate limit).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Position  int        `json:"position"`
@@ -10590,7 +10725,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -11739,7 +11874,7 @@ type WhatsAppChannel struct {
 	// LastError Why the last attempt to connect failed.
 	LastError *string `json:"last_error,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode WhatsAppChannelMode `json:"mode"`
 
 	// Name The Channel's name.
@@ -11799,7 +11934,7 @@ type WhatsAppChannelList struct {
 	Data []WhatsAppChannel `json:"data"`
 }
 
-// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 type WhatsAppChannelMode string
 
 // WhatsAppChannelPerson defines model for WhatsAppChannelPerson.
@@ -11819,7 +11954,7 @@ type WhatsAppChannelSettings struct {
 	Bot     *string `json:"bot,omitempty"`
 	Enabled *bool   `json:"enabled,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode *WhatsAppChannelMode `json:"mode,omitempty"`
 
 	// Owner The owner's own WhatsApp number, with its country code; needed to link a new Channel.
@@ -13295,6 +13430,9 @@ type UpdateNodeJSONRequestBody = NodeChange
 
 // OpenNodeTerminalJSONRequestBody defines body for OpenNodeTerminal for application/json ContentType.
 type OpenNodeTerminalJSONRequestBody = NewTerminal
+
+// CreateNodeTokenJSONRequestBody defines body for CreateNodeToken for application/json ContentType.
+type CreateNodeTokenJSONRequestBody = NewNodeToken
 
 // ChangeOwnerMemoryJSONRequestBody defines body for ChangeOwnerMemory for application/json ContentType.
 type ChangeOwnerMemoryJSONRequestBody = MemoryChange
@@ -16622,14 +16760,14 @@ type ClientInterface interface {
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
 	RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateNodeWithBody Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /nodes/{node_id} (the `UpdateNode` operationId).
 	UpdateNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16679,6 +16817,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 	OpenNodeTerminal(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateNodeTokenWithBody One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeToken(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	//
@@ -24539,7 +24691,7 @@ func (c *Client) RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// UpdateNodeWithBody Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes any type of body and a specified content type.
 //
@@ -24556,7 +24708,7 @@ func (c *Client) UpdateNodeWithBody(ctx context.Context, nodeId NodeID, contentT
 	return c.Client.Do(req)
 }
 
-// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes a body of the `application/json` content type.
 //
@@ -24687,6 +24839,40 @@ func (c *Client) OpenNodeTerminalWithBody(ctx context.Context, nodeId NodeID, co
 // Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 func (c *Client) OpenNodeTerminal(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOpenNodeTerminalRequest(c.Server, nodeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateNodeTokenWithBody One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *Client) CreateNodeTokenWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateNodeTokenRequestWithBody(c.Server, nodeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *Client) CreateNodeToken(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateNodeTokenRequest(c.Server, nodeId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -40309,6 +40495,53 @@ func NewOpenNodeTerminalRequestWithBody(server string, nodeId NodeID, contentTyp
 	return req, nil
 }
 
+// NewCreateNodeTokenRequest calls the generic CreateNodeToken builder with application/json body
+func NewCreateNodeTokenRequest(server string, nodeId NodeID, body CreateNodeTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateNodeTokenRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewCreateNodeTokenRequestWithBody constructs an http.Request for the CreateNodeToken method, with any body, and a specified content type
+func NewCreateNodeTokenRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "node_id", nodeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/nodes/%s/tokens", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetOwnerMemoryRequest constructs an http.Request for the GetOwnerMemory method
 func NewGetOwnerMemoryRequest(server string) (*http.Request, error) {
 	var err error
@@ -48393,14 +48626,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
 	RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error)
 
-	// UpdateNodeWithBodyWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /nodes/{node_id} (the `UpdateNode` operationId).
 	UpdateNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateNodeResponse, error)
 
-	// UpdateNodeWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48462,6 +48695,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 	OpenNodeTerminalWithResponse(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenNodeTerminalResponse, error)
+
+	// CreateNodeTokenWithBodyWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error)
+
+	// CreateNodeTokenWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithResponse(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error)
 
 	// GetOwnerMemoryWithResponse The memory about the owner, which every worker and Bot gets
 	//
@@ -62788,6 +63035,54 @@ func (r OpenNodeTerminalResponse) ContentType() string {
 	return ""
 }
 
+type CreateNodeTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedNodeToken
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateNodeTokenResponse) GetJSON201() *CreatedNodeToken {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateNodeTokenResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateNodeTokenResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateNodeTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateNodeTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateNodeTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetOwnerMemoryResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -73628,7 +73923,7 @@ func (c *ClientWithResponses) RemoveNodeWithResponse(ctx context.Context, nodeId
 	return ParseRemoveNodeResponse(rsp)
 }
 
-// UpdateNodeWithBodyWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73641,7 +73936,7 @@ func (c *ClientWithResponses) UpdateNodeWithBodyWithResponse(ctx context.Context
 	return ParseUpdateNodeResponse(rsp)
 }
 
-// UpdateNodeWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73756,6 +74051,32 @@ func (c *ClientWithResponses) OpenNodeTerminalWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseOpenNodeTerminalResponse(rsp)
+}
+
+// CreateNodeTokenWithBodyWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *ClientWithResponses) CreateNodeTokenWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error) {
+	rsp, err := c.CreateNodeTokenWithBody(ctx, nodeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateNodeTokenResponse(rsp)
+}
+
+// CreateNodeTokenWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *ClientWithResponses) CreateNodeTokenWithResponse(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error) {
+	rsp, err := c.CreateNodeToken(ctx, nodeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateNodeTokenResponse(rsp)
 }
 
 // GetOwnerMemoryWithResponse The memory about the owner, which every worker and Bot gets
@@ -84866,6 +85187,39 @@ func ParseOpenNodeTerminalResponse(rsp *http.Response) (*OpenNodeTerminalRespons
 	return response, nil
 }
 
+// ParseCreateNodeTokenResponse parses an HTTP response from a CreateNodeTokenWithResponse call
+func ParseCreateNodeTokenResponse(rsp *http.Response) (*CreateNodeTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateNodeTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedNodeToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOwnerMemoryResponse parses an HTTP response from a GetOwnerMemoryWithResponse call
 func ParseGetOwnerMemoryResponse(rsp *http.Response) (*GetOwnerMemoryResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -89321,7 +89675,7 @@ type ServerInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
 	RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// StartNodeDevice Ask a node to start the Android phone it holds (owner only). The node installs the emulator and the phone image at the first start, then boots the phone, which takes minutes; `GET /device` shows how it goes. Refused with 409 for a node that holds no phone and 503 for one that is not connected
@@ -89345,6 +89699,9 @@ type ServerInterface interface {
 	// OpenNodeTerminal A ticket for a terminal on a node (owner only). The ticket opens the WebSocket `/api/v1/terminals/{ticket}` once, within a short time; there the client sends JSON, `{data}` for what is typed and `{height, width}` for a resize, and receives the shell's bytes in binary frames
 	// (POST /nodes/{node_id}/terminal)
 	OpenNodeTerminal(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	// (POST /nodes/{node_id}/tokens)
+	CreateNodeToken(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	// (GET /owner-memory)
 	GetOwnerMemory(w http.ResponseWriter, r *http.Request)
@@ -98459,6 +98816,32 @@ func (siw *ServerInterfaceWrapper) OpenNodeTerminal(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CreateNodeToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateNodeToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "node_id" -------------
+	var nodeId NodeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node_id", r.PathValue("node_id"), &nodeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNodeToken(w, r, nodeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOwnerMemory operation middleware
 func (siw *ServerInterfaceWrapper) GetOwnerMemory(w http.ResponseWriter, r *http.Request) {
 
@@ -101955,6 +102338,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machine-providers", wrapper.ListMachineProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/nodes/{node_id}", wrapper.RemoveNode)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/nodes/{node_id}", wrapper.UpdateNode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/tokens", wrapper.CreateNodeToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/drain", wrapper.DrainNode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/terminal", wrapper.OpenNodeTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/stop", wrapper.StopNodeMachine)
@@ -113264,6 +113648,46 @@ func (response OpenNodeTerminaldefaultJSONResponse) VisitOpenNodeTerminalRespons
 	return err
 }
 
+type CreateNodeTokenRequestObject struct {
+	NodeId NodeID `json:"node_id"`
+	Body   *CreateNodeTokenJSONRequestBody
+}
+
+type CreateNodeTokenResponseObject interface {
+	VisitCreateNodeTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateNodeToken201JSONResponse CreatedNodeToken
+
+func (response CreateNodeToken201JSONResponse) VisitCreateNodeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeTokendefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateNodeTokendefaultJSONResponse) VisitCreateNodeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOwnerMemoryRequestObject struct {
 }
 
@@ -118570,7 +118994,7 @@ type StrictServerInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
 	RemoveNode(ctx context.Context, request RemoveNodeRequestObject) (RemoveNodeResponseObject, error)
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(ctx context.Context, request UpdateNodeRequestObject) (UpdateNodeResponseObject, error)
 	// StartNodeDevice Ask a node to start the Android phone it holds (owner only). The node installs the emulator and the phone image at the first start, then boots the phone, which takes minutes; `GET /device` shows how it goes. Refused with 409 for a node that holds no phone and 503 for one that is not connected
@@ -118594,6 +119018,9 @@ type StrictServerInterface interface {
 	// OpenNodeTerminal A ticket for a terminal on a node (owner only). The ticket opens the WebSocket `/api/v1/terminals/{ticket}` once, within a short time; there the client sends JSON, `{data}` for what is typed and `{height, width}` for a resize, and receives the shell's bytes in binary frames
 	// (POST /nodes/{node_id}/terminal)
 	OpenNodeTerminal(ctx context.Context, request OpenNodeTerminalRequestObject) (OpenNodeTerminalResponseObject, error)
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	// (POST /nodes/{node_id}/tokens)
+	CreateNodeToken(ctx context.Context, request CreateNodeTokenRequestObject) (CreateNodeTokenResponseObject, error)
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	// (GET /owner-memory)
 	GetOwnerMemory(ctx context.Context, request GetOwnerMemoryRequestObject) (GetOwnerMemoryResponseObject, error)
@@ -127007,6 +127434,39 @@ func (sh *strictHandler) OpenNodeTerminal(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(OpenNodeTerminalResponseObject); ok {
 		if err := validResponse.VisitOpenNodeTerminalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNodeToken operation middleware
+func (sh *strictHandler) CreateNodeToken(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+	var request CreateNodeTokenRequestObject
+
+	request.NodeId = nodeId
+
+	var body CreateNodeTokenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateNodeToken(ctx, request.(CreateNodeTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNodeToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNodeTokenResponseObject); ok {
+		if err := validResponse.VisitCreateNodeTokenResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

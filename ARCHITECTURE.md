@@ -93,7 +93,7 @@ cmd/hypomnema-node        Node daemon, installer, shim, worker MCP server, git/t
 api/                      Contract-first OpenAPI spec (openapi.yaml) and oapi-codegen config
 internal/controlplane/    Root assembly + flat feature packages (orchestration, vault, modelgateway,
                           clientapi, nodeapi, agentapi, serviceproxy, coordinator, channels,
-                          messaging, inbox, routines, browser, websearch, meetings, videos, ...)
+                          messaging, inbox, routines, botasks, browser, websearch, meetings, videos, ...)
 internal/node/            Daemon, shim, runner/runtimes (claude, codex, acp, agy), statedb,
                           worktree, diskguard, memlimit, tempns, workertools, bridge, agentcli
 internal/shared/          Small cross-binary packages: platform, sqlite, nodeproto, toolsmcp,
@@ -101,6 +101,12 @@ internal/shared/          Small cross-binary packages: platform, sqlite, nodepro
 internal/e2e/             Test-only control-plane + node integration suite
 web/                      Embedded React/Vite/TanStack SPA (web/embed.go: Chats, Grid, Inbox, Models & Usage,
                           Settings) + Playwright tests
+apps/macos/               Mac app (Swift, XcodeGen project.yml): Connection window, the server's web client in
+                          WKWebView, a menu bar item; reaches the control plane only through the Client API; carries
+                          hypomnema-node (`make macos-node`) and runs it as its child once the Mac is paired
+apps/shared/HypomnemaKit/ Swift package the Apple apps share: the Client API client generated from api/openapi.yaml,
+                          sign-in, the session in the Keychain, the address and navigation rules
+apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray
 orca/                     Standalone Orca plugin following /events/stream and /questions
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
 ```

@@ -358,7 +358,7 @@ func TestThePolicyRefusalMigrationGoesDownAndUpKeepingTheRows(t *testing.T) {
 	_, err = p.DownTo(ctx, migrationBefore(t, "_policy_refusal.sql"))
 	require.NoError(t, err)
 
-	// Read as the schema below is: the generated queries name the columns of later migrations (tasks.read_only).
+	// Read by hand: the store's queries name the columns later migrations add, which the schema has not here.
 	var status, reason string
 	require.NoError(t, w.db.QueryRowContext(ctx, "SELECT status, coalesce(blocked_reason, '') FROM tasks WHERE id = ?",
 		tasks[0].ID).Scan(&status, &reason))

@@ -48,6 +48,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
@@ -82,6 +83,9 @@ type Config struct {
 	// bound to its chat and Bot (issue #260): the Runs it creates are this
 	// token's.
 	CoordinatorToken string
+	// TregToken enables the optional, opt-in treg.to integration (issue #2392),
+	// from HYPOMNEMA_TREG_TOKEN; empty leaves treg off.
+	TregToken string
 	// RoutineCommand runs a script Routine for the Bot's name and the
 	// Routine's id appended to it, from HYPOMNEMA_ROUTINE_COMMAND as a JSON
 	// array; empty: a script Routine's run fails, saying so (issue #211).
@@ -233,6 +237,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 
 	cfg.CoordinatorToken = env.String(envPrefix+"_COORDINATOR_TOKEN", "pi-coordinator")
+	cfg.TregToken = strings.TrimSpace(env.String(envPrefix+"_TREG_TOKEN", ""))
 
 	var cmdErr error
 	if raw := env.String(envPrefix+"_COORDINATOR_COMMAND", ""); raw != "" {
@@ -368,6 +373,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return err
 		})
 	tokens.app = app
+	svc.WithRepoAccess(tokens)
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
 	sshKey := &gitSSHKey{vault: secrets}
@@ -507,6 +513,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			worker: modelgateway.WorkerAudio{Speech: media.voice, Gateway: gw.gateway, Logger: logger},
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		})
+	if cfg.TregToken != "" {
+		agents.WithTreg(treg.New(treg.Config{Token: cfg.TregToken, Logger: logger}))
+	}
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.
@@ -552,6 +561,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A node still out of disk after trimming its caches, and its recovery, are told to the owner as a failing
 	// Routine is (issue #1017).
 	nodes.WithDiskAlerts(tellDiskAlert(svc, runtime, logger))
+
+	// So is a node marked for failed starts, and the mark clearing (issue #2261); told apart from the node's report or
+	// hello, which do not wait for a channel, while keeping one node's notices in order (issue #2374).
+	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)

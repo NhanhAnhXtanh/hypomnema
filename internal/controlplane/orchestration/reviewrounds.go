@@ -67,7 +67,7 @@ func (s *Service) takeReviewRound(ctx context.Context, f FollowedRequest, st git
 			return err
 		}
 
-		return s.applyReviewRound(ctx, q, now, f, head, plan)
+		return s.applyReviewRound(ctx, q, now, f, head, st, plan)
 	})
 	if err != nil {
 		return fmt.Errorf("acting on the review of %s at %s: %w", f.URL, short(head), err)
@@ -95,7 +95,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
-	if stale, err := staleRead(ctx, q, f, author, head); err != nil || stale {
+	if stale, err := staleRead(ctx, q, f, author, st.HeadRepo, st.Branch, head); err != nil || stale {
 		return plan, err
 	}
 
@@ -128,7 +128,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, err
 	}
 
-	if pushing, err := anotherTaskPushes(ctx, q, author); err != nil || pushing {
+	if pushing, err := anotherTaskPushes(ctx, q, f, author, st.HeadRepo, st.Branch); err != nil || pushing {
 		return plan, err
 	}
 
@@ -163,7 +163,8 @@ func verdictOfHead(verdicts []store.ReviewVerdict, head string) *store.ReviewVer
 
 // staleRead says whether a newer read of the host, or a push a node reported after the read, saw another head of
 // f's pull request: what was read is not its head then (reviewstart.go's rule).
-func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task, head string,
+func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch, head string,
 ) (bool, error) {
 	seen, err := q.ObservedHeadOfRequest(ctx, f.URL)
 
@@ -175,7 +176,7 @@ func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author 
 		return true, nil
 	}
 
-	return pushedSinceRead(ctx, q, author, f.readAt, head)
+	return pushedSinceRead(ctx, q, f, author, prRepo, prBranch, f.readAt, head)
 }
 
 // reviewOfRequestUnderway says whether a reviewer Task of an open Run reviews pr and has not ended, such as a review
@@ -195,7 +196,7 @@ func reviewOfRequestUnderway(ctx context.Context, q *store.Queries, pr string, r
 // applyReviewRound records the step, takes it and wakes the coordinator with what was done. A fix round or a
 // follow-up refused before any write is told to the coordinator, which then acts as the review reference says.
 func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head string,
-	plan reviewRoundPlanned,
+	st githost.RequestState, plan reviewRoundPlanned,
 ) error {
 	if err := q.RecordReviewRound(ctx, store.RecordReviewRoundParams{
 		PullRequest: f.URL, Head: head, Action: plan.action, TaskID: plan.author.ID, At: now,
@@ -215,7 +216,7 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 
 	switch plan.action {
 	case reviewRoundFix:
-		nt := fixRoundTask(ctx, q, plan.author, review, f.URL, head)
+		nt := fixRoundTask(ctx, q, plan.author, review, f, head, st)
 
 		ids, err := s.insertTasks(ctx, q, now, plan.author.RunID, []NewTask{nt})
 
@@ -264,16 +265,19 @@ func originOf(ctx context.Context, q *store.Queries, author store.Task) store.Ta
 	return origin
 }
 
-// fixRoundTask is the Task that fixes review's findings on author's pull request pr at head: it continues author, with
+// fixRoundTask is the Task that fixes review's findings on author's pull request at head: it continues author, with
 // its profile, kind and routing, as the review reference's step 6 has the coordinator create one when a follow-up is
-// refused.
-func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Task, pr, head string) NewTask {
+// refused. When the pull request's real head branch or fork repository differs from author's own branch, it starts
+// from and pushes back there (issue #2278, case 4).
+func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Task, f FollowedRequest, head string,
+	st githost.RequestState,
+) NewTask {
 	origin := originOf(ctx, q, author)
 
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Fix the findings of review Task %s on your pull request.\n\nPull request: %s\nHead: %s\n\n",
-		review.ID, pr, head)
+		review.ID, f.URL, head)
 	fmt.Fprintf(&b, "The control plane started this fix round: review Task %s found the pull request incorrect at this "+
 		"head. You continue Task %s's branch, so your commits go to that pull request.\n\n", review.ID, author.ID)
 	b.WriteString("## Rules\n\n" +
@@ -290,9 +294,20 @@ func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Ta
 	fmt.Fprintf(&b, "## Findings (review Task %s)\n\n%s\n", review.ID, strings.TrimSpace(review.Result.String))
 	fmt.Fprintf(&b, "\n## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
 
+	pushBranch := strings.TrimSpace(st.Branch)
+	if pushBranch != "" && !ValidBranchName(pushBranch) {
+		pushBranch = ""
+	}
+
+	pushRepo := strings.TrimSpace(st.HeadRepo)
+	if pushRepo == "" {
+		pushRepo = f.Repo.Path
+	}
+
 	return NewTask{
 		Ref: "fix-round", Profile: author.Profile, Kind: author.Kind, Runtime: author.Runtime.String,
 		Model: author.Model.String, Effort: author.Effort.String, Continues: author.ID, Spec: b.String(),
+		pushBranch: pushBranch, pushRepo: pushRepo,
 	}
 }
 

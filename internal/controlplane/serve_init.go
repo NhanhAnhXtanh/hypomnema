@@ -16,6 +16,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting/awscost"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/botasks"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -175,7 +176,8 @@ func initGateway(
 		WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(servedNames).
-		WithServedFree(gatewayServedFree(subscriptions))
+		WithServedFree(gatewayServedFree(subscriptions)).
+		WithAntigravityMode(svc.AntigravityModeOf)
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
@@ -836,6 +838,9 @@ func startBackgroundLoops(
 	})
 	bg.Go(ctx, "alerting", d.alerts.Run)
 	bg.Go(ctx, "routines", func(c context.Context) { _ = d.routineRunner.Run(c) })
+	// The asks of a Bot to another Bot are settled when the asked Bot's turn ends (issue #2250).
+	botAsks := botasks.New(d.svc, botasks.Config{Coordinator: d.sup, Logger: d.logger})
+	bg.Go(ctx, "botasks", func(c context.Context) { _ = botAsks.Run(c) })
 	bg.Go(ctx, "lookaround", func(c context.Context) { _ = d.looks.Run(c) })
 	bg.Go(ctx, "channels", func(c context.Context) { _ = d.runtime.Run(c) })
 	// The meetings' recordings are heard and their notes written; a step the last stop interrupted is taken up again.

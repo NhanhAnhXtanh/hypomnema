@@ -382,8 +382,9 @@ func TestACoordinatorFollowsTheRecipe(t *testing.T) {
 	w.jsonCmd(t, &forwarded, "", "questions", "forward", second)
 	assert.Equal(t, openapi.AddresseeOwner, forwarded.AddressedTo)
 
-	// The worker finishes; its Task succeeds and the coordinator reads the evidence.
-	wk.succeed(t, w)
+	// The worker finishes; its Task succeeds and the coordinator reads the evidence, and what the worker used.
+	peak, cpu := int64(2899102720), int64(9123456)
+	wk.succeedUsing(t, w, &orchestration.WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu})
 
 	w.jsonCmd(t, &waited, "", "runs", "wait", run.Id, "--after", strconv.FormatInt(waited.After, 10))
 	require.NotEmpty(t, waited.Wake)
@@ -394,6 +395,9 @@ func TestACoordinatorFollowsTheRecipe(t *testing.T) {
 	require.NotNil(t, shown.LatestDispatch)
 	require.NotNil(t, shown.LatestDispatch.Result)
 	assert.Equal(t, "pull_request", shown.LatestDispatch.Result.Evidence[0].Kind)
+	assert.Equal(t, &peak, shown.LatestDispatch.MemoryPeakBytes)
+	assert.Equal(t, &cpu, shown.LatestDispatch.CpuUsec)
+	assert.Nil(t, shown.LatestDispatch.CpuUserUsec, "a value the node did not read is not shown")
 
 	var cancel openapi.Task
 	w.jsonCmd(t, &cancel, "", "tasks", "cancel", tasks.Data[1].Id)
@@ -530,7 +534,16 @@ func (wk *worker) askAgain(t *testing.T, w *world, previous, text string) string
 func (wk *worker) succeed(t *testing.T, w *world) {
 	t.Helper()
 
-	require.NoError(t, w.svc.ReportFinished(t.Context(), wk.next(), orchestration.Outcome{
+	wk.succeedUsing(t, w, nil)
+}
+
+// succeedUsing is succeed by a node that read what the worker used (issue #2287).
+func (wk *worker) succeedUsing(t *testing.T, w *world, used *orchestration.WorkerUsage) {
+	t.Helper()
+
+	call := wk.next()
+	call.Used = used
+	require.NoError(t, w.svc.ReportFinished(t.Context(), call, orchestration.Outcome{
 		Result: orchestration.Result{
 			Summary:  "added GET /health",
 			Evidence: []orchestration.Evidence{{Kind: "pull_request", Ref: "https://github.com/kl3inIT/demo/pull/7"}},
@@ -929,6 +942,31 @@ func TestATasksModelIsNamedWithItsProvider(t *testing.T) {
 	w.jsonCmd(t, &tasks, "", "tasks", "create", run.Id, "--spec", "s", "--model", "opencode-go/deepseek-v4-pro")
 	require.Len(t, tasks.Data, 1)
 	assert.Equal(t, "opencode-go/deepseek-v4-pro", val(tasks.Data[0].Model))
+}
+
+// Scenario: a Task names the node it runs on, by its name (issue #2297); a name no node has is refused.
+func TestATaskNamesItsNode(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+	node, _, err := w.svc.AddNode(t.Context(), "laptop", 0)
+	require.NoError(t, err)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "--repo", "kl3inIT/demo", "look around")
+
+	_, err = w.cmd(t, "tasks", "create", run.Id, "--spec", "s", "--node", "desktop")
+	require.ErrorContains(t, err, `names node "desktop", which is not a node`)
+
+	var tasks openapi.TaskList
+	w.jsonCmd(t, &tasks, "", "tasks", "create", run.Id, "--spec", "s", "--node", "laptop")
+	require.Len(t, tasks.Data, 1)
+	assert.Equal(t, node.ID, val(tasks.Data[0].NodeId))
+
+	out, err := w.cmd(t, "tasks", "show", tasks.Data[0].Id)
+	require.NoError(t, err)
+	assert.Contains(t, out, "runs only on node "+node.ID)
 }
 
 // Scenario: the owner watches a worker from a terminal, without the web. The
@@ -1812,6 +1850,8 @@ func TestDiskWaitUsesPlainLanguage(t *testing.T) {
 		waitingLine(orchestration.ReasonNodesLowDisk, "  "))
 	assert.Equal(t, "every account of its agent reached its usage limit",
 		waitingLine(orchestration.ReasonUsageLimit, "  "))
+	assert.Equal(t, "node laptop, the only one it runs on, is offline",
+		waitingLine(orchestration.ReasonNamedNodeOffline+"laptop", "  "))
 }
 
 // A reason with a line for each other entry of the Task's chain (issue #1424) keeps its first line's sentence, and
@@ -2474,4 +2514,51 @@ func TestAGitLabHostsActionsFromTheCLI(t *testing.T) {
 
 	_, err = w.cmd(t, "integrations", "actions", "set", "git.company.example:default", "github.pulls.merge", "allow")
 	require.Error(t, err, "a GitLab host has no GitHub action")
+}
+
+// Scenario: a Bot asks another Bot (issue #2250). `chat` prints the ask's row in the asking chat and the question
+// in the work chat in plain words, with its state, not the tags pi reads.
+func TestChatPrintsBotAsks(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+	ctx := t.Context()
+
+	var asker, asked openapi.Bot
+	w.jsonCmd(t, &asked, "", "bots", "set", "vmap")
+	w.jsonCmd(t, &asker, "", "bots", "set", "analyst", "--bots", asked.Id)
+
+	made, err := w.svc.CreateChat(ctx, asker.Id, "Orders")
+	require.NoError(t, err)
+	chatID := made.ID
+
+	ask, _, err := w.svc.AskBot(ctx, chatID, asked.Id, "How many orders shipped?")
+	require.NoError(t, err)
+
+	out, err := w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Asked vmap: How many orders shipped? [pending; answered in chat "+ask.WorkChat+"]")
+	assert.NotContains(t, out, "<bot_question")
+
+	out, err = w.cmd(t, "chat", "--chat", ask.WorkChat, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "analyst asks: How many orders shipped? [pending; asked in chat "+chatID+"]")
+	assert.NotContains(t, out, "<bot_question")
+
+	_, _, err = w.svc.SettleBotAsk(ctx, ask.ID, orchestration.AskAnswered, "42")
+	require.NoError(t, err)
+
+	out, err = w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "[answered; answered in chat "+ask.WorkChat+"]")
+	assert.Contains(t, out, "vmap answered: 42")
+	assert.NotContains(t, out, "<bot_answer")
+
+	_, err = w.svc.DeleteChat(ctx, ask.WorkChat)
+	require.NoError(t, err)
+
+	out, err = w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "How many orders shipped? [answered]")
 }

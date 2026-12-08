@@ -1826,6 +1826,47 @@ func TestOnlyTheOwnerChangesNodes(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, again.StatusCode())
 }
 
+// Scenario: the Mac app pairs the computer it runs on (issue #2363). It adds the node taking only the work that names
+// it, so it is never chosen by its free capacity, and after a reinstall it pairs again with the node of that name: a
+// new token authenticates the same node, and the first keeps working. Only the owner does either.
+func TestADesktopAppPairsItsComputerAndPairsAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("web", bearertoken.Owner)
+	laptop, _ := w.token("laptop", bearertoken.Coordinator)
+
+	created, err := owner.CreateNodeWithResponse(ctx, openapi.NewNode{Name: "Dat's MacBook", NamedOnly: new(true)})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, created.StatusCode(), string(created.Body))
+	assert.True(t, created.JSON201.Node.NamedOnly, "named-only from the start")
+
+	nodes, err := w.svc.ListNodes(ctx)
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.True(t, nodes[0].NamedOnly)
+
+	refused, err := laptop.CreateNodeTokenWithResponse(ctx, created.JSON201.Node.Id, openapi.NewNodeToken{Name: "mac"})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.Forbidden, errorCode(t, refused.Body, refused.StatusCode(), http.StatusForbidden))
+
+	again, err := owner.CreateNodeTokenWithResponse(ctx, created.JSON201.Node.Id, openapi.NewNodeToken{Name: "mac"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, again.StatusCode(), string(again.Body))
+	assert.Equal(t, "mac", again.JSON201.Name)
+
+	for _, token := range []string{*created.JSON201.Token, again.JSON201.Token} {
+		node, _, err := w.svc.AuthenticateNodeToken(ctx, token)
+		require.NoError(t, err)
+		assert.Equal(t, created.JSON201.Node.Id, node.ID)
+	}
+
+	missing, err := owner.CreateNodeTokenWithResponse(ctx, "nod_missing", openapi.NewNodeToken{Name: "mac"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
+}
+
 // Scenario: a worker stops at a Gate of two decisions (issue #1219). The owner's client reads each decision with its
 // header and options, each option with its description, and the worker's summary above; it answers both at once, and
 // an answer that leaves one out is refused.

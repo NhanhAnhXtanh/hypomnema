@@ -203,6 +203,8 @@ func (s *Service) restoreBotVersion(ctx context.Context, chat, id, versionID str
 		}
 
 		b.OwnerAccounts = current.OwnerAccounts
+		// Only the owner changes the Bots a Bot may ask (issue #2250).
+		b.Peers = current.Peers
 	}
 
 	return s.saveBot(ctx, chat, b, botSave{source: BotVersionRestore, restoredFrom: versionID})

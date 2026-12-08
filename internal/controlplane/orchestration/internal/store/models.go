@@ -247,6 +247,24 @@ type Bot struct {
 	Department           sql.NullString
 	OwnerAccounts        string
 	MemoryDates          string
+	Peers                sql.NullString
+}
+
+type BotAsk struct {
+	ID        string
+	FromBot   string
+	FromChat  string
+	ToBot     string
+	WorkChat  string
+	Question  string
+	AskedSeq  int64
+	ChainSeq  int64
+	Answer    string
+	AnswerSeq sql.NullInt64
+	State     string
+	CreatedAt int64
+	SettledAt sql.NullInt64
+	RowSeq    sql.NullInt64
 }
 
 type BotLookAround struct {
@@ -362,6 +380,7 @@ type Chat struct {
 	TurnAttempts   int64
 	TurnCutAt      sql.NullInt64
 	LastTurnAt     sql.NullInt64
+	Consult        int64
 }
 
 type ChatBackgroundCommand struct {
@@ -528,6 +547,10 @@ type Dispatch struct {
 	DeclinedLowDisk  int64
 	StopReason       sql.NullString
 	ResumeFailed     int64
+	MemoryPeakBytes  sql.NullInt64
+	CpuUsec          sql.NullInt64
+	CpuUserUsec      sql.NullInt64
+	CpuSystemUsec    sql.NullInt64
 }
 
 type DispatchCheckpoint struct {
@@ -1170,6 +1193,8 @@ type Node struct {
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
 	BootID              string
+	NamedOnly           int64
+	UnavailableReason   sql.NullString
 }
 
 type NodeToken struct {
@@ -1620,6 +1645,8 @@ type Task struct {
 	PushBranch        sql.NullString
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
+	NodeID            sql.NullString
+	PushRepo          sql.NullString
 	ReadOnly          int64
 }
 

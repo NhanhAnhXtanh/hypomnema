@@ -21,6 +21,17 @@ Routines, Inbox workflows, and media/meeting pipelines.
   the recent turns verbatim (`keepRecentTokens`), and writes its own summary if the hook throws or its request passes
   its 120-second deadline (OpenClaw's `compactWithSafetyTimeout`, Hermes's compression timeout), from the previous
   summary without the prefix.
+- **Cache-TTL tool-result pruning (no-LLM).** `deploy/coordinator/pi-tool-pruning.mts` (issue #2328) trims oversized old
+  `toolResult` text blocks on `pi`'s `context` event after the 1h prompt-cache TTL expires (OpenClaw `session-pruning`,
+  Hermes `context_compressor_prune.py`: 30% soft-trim / 50% hard-clear, 16k-token reclaim gate, last 3 assistant turns,
+  bootstrap reads, running turn and image blocks protected). Full originals are written fail-safely to
+  `<sessionDir>/pruned/` before stubbing, and active projections are persisted via `pi.appendEntry` so follow-up turns
+  and `pi` restarts replay identical prefixes.
+- **Pre-execution command guard.** `deploy/coordinator/pi-command-guard.mts` (issue #2338, refs #2212) hooks `pi`'s
+  `tool_call` for `bash`/`powershell` only and blocks catastrophic/out-of-cwd deletes (`rm -rf` on `/`, `~`, unguarded
+  `$VAR/*`, outside `cwd`, `find -delete`, `xargs rm -rf`, `rsync --delete`, `dd`/`mkfs`) and destructive git
+  (`push --force`/`--delete`/`--mirror`, `reset --hard`, `clean -f`, `-c alias.*`). Claude Code workers enforce the
+  same rules in-process via `internal/node/cmdguard` inside `permission` (`internal/node/claude/runner.go`).
 - **Scoped host launchers.** File browsing (`HYPOMNEMA_BOT_FILES_COMMAND`), deleted chat cleanup
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never
@@ -69,7 +80,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
   WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
-  is used from the next start.
+  is used from the next start. WhatsApp Channels also support mode `groups` (issue #2283): the owner is always
+  admitted; in a switched-on group, any current participant of that group is admitted, and by DM, any current
+  participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
+  (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
+  logging on read failure); Lark and Zalo keep refusing `groups`.
 - **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
   the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
   token is in the API's address, so an error is cut to its cause and never carries it. With a public address
@@ -84,6 +99,35 @@ Routines, Inbox workflows, and media/meeting pipelines.
   a link `GET /api/v1/channels/zalo/files/<token>`, held in memory for 24 hours (at most 64 files, 256 MiB), so it
   needs the public address and a restart drops the links. Removing a Channel takes its webhook off at Zalo and closes
   its connection (`channels.Closer`), so it can be set up again under its name.
+
+## A Bot asks another Bot (`orchestration/botasks.go`, `controlplane/botasks`, issue #2250)
+
+- **The tool.** `ask_bot(bot, question)` (`agentapi/botasks.go`) returns at once; the answer comes back to the asking
+  chat as a wake-up and the asking Bot ends its turn. It is listed only to a Bot's pi in its chat with the owner (no
+  Channel, Routine run, read run or work chat) and only with the Bots on its list (`bots.peers`: empty by default,
+  NULL for every Bot; only the owner changes it).
+- **The work chat.** One per (asking chat × asked Bot), marked `chats.consult = 1` for good, never the asked Bot's main
+  chat, hidden from the sidebar and `chat_search` (`Chat.work`). The asked Bot only reads there
+  (`agenttool.ConsultAllows`, checked at listing, at call and in pi's `--consult` flags). While the ask is open the
+  owner's input is refused (`SendOwnerMessage`); Stop and compaction still work.
+- **The ask's end.** `botasks.Follower` settles a pending ask on events and once a minute, from the store: question
+  delivered, no undelivered input, no open turn, a `failed`/`stopped`/`cut` line or `last_turn_at` after the question's
+  delivery; at 60 minutes it aborts and fails the ask. `SettleBotAsk` is one guarded update of a pending row, then the
+  answer line (`<bot_answer>`, `wake_by 'bot'`) in the asking chat.
+- **What the owner sees (part 3).** Two lines are shown as the ask, joined to `bot_asks` when messages are listed
+  (`queries/chats.sql` `ListChatMessages`) and sent as `ChatMessage.bot_ask`: the **row** in the asking chat
+  (`bot_asks.row_seq`, written with the ask, `to_coordinator = 0` so pi is never given it) and the **question line**
+  in the work chat (`asked_seq`). The web draws both as `chat/bot-ask-row.tsx`: in the asking chat "Asked B: … ·
+  waiting / answered / failed" with a link that opens the work chat; in the work chat "A asks: …" with a link back.
+  The answer follows as a notice from its `display_text`. Both rows show the ask's state as it is now: the chat's
+  stream sends the line again, without an id, when the ask settles (`clientapi` `sendAskLines`, as `sendRevised` does
+  for an artifact) and the web replaces the one kept. A work chat that is deleted fails its open ask, if any, and
+  leaves the ask with no work chat (`work_chat` empty), so the asking chat's row stays, as it was settled or as
+  failed, and its open stream is sent it without a link. `hypomnema chat` prints them as `· Asked B: … [state;
+  answered in chat <work chat>]` (in the work chat, `asked in chat <asking chat>`), and prints `display_text` for any
+  system line that has one.
+- **Limits.** One turn per ask; one open ask per (asking chat × asked Bot), the same question returns it; 4 open asks
+  per chat; 8 per chain (the asks since the chat's last input that is not an answer).
 
 ## Linked messaging accounts and Inbox
 
