@@ -173,6 +173,10 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(waitForNodeState("Not paired", in: app), "the Mac is paired before pairing")
         screenshot("12-node-not-paired", of: nil)
         app.menuItems["node-pair"].click()
+        let refused = app.dialogs.firstMatch
+        if refused.waitForExistence(timeout: 5) {
+            XCTFail("pairing failed: \(refused.staticTexts.allElementsBoundByIndex.map(\.label))")
+        }
 
         XCTAssertTrue(waitForNodeState("Connected", in: app, timeout: 180), "the paired node did not connect")
         screenshot("13-node-connected", of: nil)

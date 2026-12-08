@@ -58,7 +58,8 @@ private actor NodesServer: ClientTransport {
         return [
             "id": id, "name": name, "status": "active", "named_only": namedOnly, "reserved": resources,
             "allocatable": resources, "requested": resources, "runtimes": [], "connected": false, "active": 0,
-            "created_at": "2026-12-08T00:00:00Z",
+            // Go writes fractional seconds when the time has them.
+            "created_at": id == "nod_new" ? "2026-12-08T02:44:52.009Z" : "2026-12-08T00:00:00Z",
         ]
     }
 }
