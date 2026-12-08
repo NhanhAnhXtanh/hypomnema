@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -11,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 func TestPublishOnlyAttestsAnAcceptedBranchUpdate(t *testing.T) {
@@ -156,7 +156,7 @@ func TestPublishReportsWorkflowPermissionAndRemoteRefusals(t *testing.T) {
 
 			hookPath := filepath.Join(bare, "hooks", "pre-receive")
 			hookScript := "#!/bin/sh\ncat >&2 <<'EOF'\n" + tc.hookStderr + "\nEOF\nexit 1\n"
-			require.NoError(t, os.WriteFile(hookPath, []byte(hookScript), 0o700))
+			require.NoError(t, platform.WriteExecutable(hookPath, hookScript))
 
 			worktree := filepath.Join(root, "worker")
 			src := Source{URL: bare, Repo: githost.Repo{Host: githost.GitHubHost, Path: "kl3inIT/second-bite"}}
