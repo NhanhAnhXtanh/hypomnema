@@ -567,6 +567,39 @@ func TestPiAnswersTheOwner(t *testing.T) {
 	require.Eventually(t, func() bool { return !sup.Working(chat.ID) }, 5*time.Second, 20*time.Millisecond)
 }
 
+// Scenario: an accepted prompt is marked delivered in stdout order before any
+// event of the turn (agent_start, message_end, agent_settled) is processed, so
+// readers observing the reply or settled turn never see the prompt undelivered.
+func TestPromptIsMarkedDeliveredBeforeTurnEvents(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := newStore(t)
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "fast turn")
+	require.NoError(t, err)
+
+	sup, p, pi := scriptedSupervisor(t, svc, chat.ID)
+	checked := false
+	pi.afterResponse = func() {
+		p.handle(ctx, []byte(`{"type":"agent_start"}`))
+		p.handle(ctx, []byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}`))
+		p.handle(ctx, []byte(`{"type":"agent_settled","aborted":false}`))
+
+		undelivered, err := svc.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		assert.Empty(t, undelivered, "prompt must be marked delivered before turn events are processed")
+
+		checked = true
+	}
+
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+	require.True(t, checked)
+}
+
 // Scenario: pi created a Run from the chat; when its Task is canceled, the
 // control plane wakes pi with the event and the command to read it.
 func TestPiIsWokenByItsRuns(t *testing.T) {
@@ -680,6 +713,9 @@ type scriptedPi struct {
 	prompts []string
 	// refuse is how many prompts pi refuses before it takes one.
 	refuse int
+	// afterResponse runs immediately after the prompt response is handled on stdout,
+	// before Write returns to the deliver goroutine.
+	afterResponse func()
 }
 
 func (w *scriptedPi) Write(line []byte) (int, error) {
@@ -707,6 +743,10 @@ func (w *scriptedPi) Write(line []byte) (int, error) {
 	}
 
 	w.p.handle(w.t.Context(), reply)
+
+	if cmd["type"] == "prompt" && w.afterResponse != nil {
+		w.afterResponse()
+	}
 
 	return len(line), nil
 }
