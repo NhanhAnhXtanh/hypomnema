@@ -177,9 +177,9 @@ func (s *Supervisor) promptTimeout() time.Duration {
 
 // send gives pi a message carrying the chat rows seqs: a prompt when idle, a steer while it works, which pi reads
 // after the tool calls that run and before its next model call (rpc-commands.md): the supervisor sends only what the
-// owner sent now while pi works (issue #497). It says whether pi has read it: a steer pi queued is read later
-// (steers.go).
-func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error) {
+// owner sent now while pi works (issue #497). Accepted non-queued prompts are marked delivered in stdout order by
+// activity.go before waking send; a steer pi queued is read later (steers.go).
+func (p *proc) send(ctx context.Context, text string, seqs []int64) error {
 	working := p.isWorking()
 
 	cmd := map[string]any{"type": "prompt", "message": text}
@@ -191,7 +191,7 @@ func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error
 
 	r, id, timedOut, err := p.exchange(ctx, cmd, timeout, seqs)
 	if err == nil {
-		return dispositionOf(r.Data) != "queued", nil
+		return nil
 	}
 
 	// pi authoritatively reports isStreaming via this refusal when our local working state lagged behind
@@ -203,14 +203,14 @@ func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error
 			slog.String("event", "coordinator.working_reconciled"), slog.String("chat_id", p.chatID))
 		p.s.settled()
 
-		return false, nil
+		return nil
 	}
 
 	if timedOut {
-		return false, p.reconcilePromptTimeout(ctx, id, timeout, err)
+		return p.reconcilePromptTimeout(ctx, id, timeout, err)
 	}
 
-	return false, err
+	return err
 }
 
 // reconcilePromptTimeout checks pi's actual state after a prompt timed out (issue #1965): pi's _startRun sets
