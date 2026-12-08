@@ -112,6 +112,8 @@ function snapshotProcesses() {
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
+const OWNED_DIRECT_CHILDREN = new Set(["msedgewebview2.exe", "hypomnema-node.exe"]);
+
 function collectAppTree(procs, rootPid, prevTree) {
   const tree = new Map();
   for (const proc of procs) {
@@ -125,13 +127,21 @@ function collectAppTree(procs, rootPid, prevTree) {
       tree.set(proc.pid, proc);
     }
   }
-  // Keep walking descendants of both currently-tracked and previously-tracked processes so a grandchild whose parent
-  // exited between polls stays tracked until it exits too.
+  // Walk descendants of tracked processes (including ones alive in the previous poll, so a grandchild whose parent
+  // exited between polls stays tracked). Direct children of rootPid are filtered to owned runtime processes so an
+  // external browser launched via ShellExecute (e.g. msedge.exe from the link-policy test) is not waited on.
   let added = true;
   while (added) {
     added = false;
     for (const proc of procs) {
       if (tree.has(proc.pid)) continue;
+      if (proc.ppid === rootPid) {
+        if (OWNED_DIRECT_CHILDREN.has(proc.name.toLowerCase())) {
+          tree.set(proc.pid, proc);
+          added = true;
+        }
+        continue;
+      }
       if (tree.has(proc.ppid) || prevTree?.has(proc.ppid)) {
         tree.set(proc.pid, proc);
         added = true;
@@ -290,13 +300,13 @@ function Click($element, $down, $up) {
   [U.W]::mouse_event($up, 0, 0, 0, [System.UIntPtr]::Zero)
 }
 $Button = [Windows.Automation.ControlType]::Button
-$icon = Find $Button '^Hypomnema$'
+$icon = Find $Button '^Hypomnema($| )'
 if (-not $icon) {
   $chevron = Find $Button '(?i)show hidden icons'
   if (-not $chevron) { throw 'no tray icon and no hidden-icons button' }
   $chevron.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   Start-Sleep -Milliseconds 800
-  $icon = Find $Button '^Hypomnema$'
+  $icon = Find $Button '^Hypomnema($| )'
 }
 if (-not $icon) { throw 'the tray icon is not found' }
 Click $icon 0x0008 0x0010
