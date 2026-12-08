@@ -148,13 +148,11 @@ final class HypomnemaUITests: XCTestCase {
     @MainActor
     func testSparkleInAppUpdate() throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let appPath = environment["HYPOMNEMA_SPARKLE_APP_PATH"],
-            let appcastURL = environment["HYPOMNEMA_APPCAST_URL"]
-        else {
-            throw XCTSkip("HYPOMNEMA_SPARKLE_APP_PATH and HYPOMNEMA_APPCAST_URL are set only by the Sparkle CI step")
+        guard let appcastURL = environment["HYPOMNEMA_APPCAST_URL"] else {
+            throw XCTSkip("HYPOMNEMA_APPCAST_URL is set only by the Sparkle CI step")
         }
 
-        let app = XCUIApplication(url: URL(fileURLWithPath: appPath))
+        let app = XCUIApplication()
         app.launchEnvironment["HYPOMNEMA_APPCAST_URL"] = appcastURL
         app.launch()
 

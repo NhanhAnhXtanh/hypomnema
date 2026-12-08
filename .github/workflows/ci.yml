@@ -539,41 +539,37 @@ jobs:
           SWIFT
           pubkey="$(cat "$work/test.pub")"
           arch="$(uname -m)"
-          # Build N (0.1.0, build 1) and N+1 (0.2.0, build 2), ad-hoc signed with the throwaway public key.
-          xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
-            -destination "platform=macOS,arch=$arch" -derivedDataPath "$work/build-v1" \
-            MARKETING_VERSION=0.1.0 CURRENT_PROJECT_VERSION=1
+          # Patch the built test app (build N: 0.1.0, build 1) with the throwaway key, and build N+1 (0.2.0, build 2).
+          app="$RUNNER_TEMP/test-build/Build/Products/Debug/Hypomnema.app"
           xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
             -destination "platform=macOS,arch=$arch" -derivedDataPath "$work/build-v2" \
             MARKETING_VERSION=0.2.0 CURRENT_PROJECT_VERSION=2
-          cp -R "$work/build-v1/Build/Products/Release/Hypomnema.app" "$work/Hypomnema.app"
-          cp -R "$work/build-v2/Build/Products/Release/Hypomnema.app" "$work/Hypomnema-v2.app"
-          for bundle in "$work/Hypomnema.app" "$work/Hypomnema-v2.app"; do
+          mkdir -p "$work/v2-stage"
+          cp -R "$work/build-v2/Build/Products/Release/Hypomnema.app" "$work/v2-stage/Hypomnema.app"
+          for bundle in "$app" "$work/v2-stage/Hypomnema.app"; do
             /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $pubkey" "$bundle/Contents/Info.plist"
             /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://127.0.0.1:8766/appcast.xml" "$bundle/Contents/Info.plist"
-            codesign --force --deep --sign - "$bundle"
+            codesign --force --sign - "$bundle"
           done
-          mkdir -p "$work/v2-stage"
-          mv "$work/Hypomnema-v2.app" "$work/v2-stage/Hypomnema.app"
           ditto -c -k --sequesterRsrc --keepParent "$work/v2-stage/Hypomnema.app" "$work/Hypomnema-0.2.0.zip"
           sig="$("$tools/bin/sign_update" --ed-key-file "$work/test.key" -p "$work/Hypomnema-0.2.0.zip")"
           python3 apps/macos/UITests/sparkle-test-server.py 8766 "$work/Hypomnema-0.2.0.zip" 0.2.0 2 "$sig" \
             2> "$work/sparkle-server.log" &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          TEST_RUNNER_HYPOMNEMA_SPARKLE_APP_PATH="$work/Hypomnema.app" \
           TEST_RUNNER_HYPOMNEMA_APPCAST_URL="http://127.0.0.1:8766/appcast.xml" \
-          xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
+          xcodebuild test-without-building -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
+            -destination platform=macOS \
             -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
             -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult"
           echo "=== Installed version after Sparkle update ==="
-          installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Hypomnema.app/Contents/Info.plist")"
+          installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           echo "CFBundleShortVersionString=$installed_ver"
           test "$installed_ver" = "0.2.0"
           echo "=== Quarantine attributes (xattr -lr) ==="
-          xattr -lr "$work/Hypomnema.app" || true
+          xattr -lr "$app" || true
           echo "=== Gatekeeper check (spctl -a -vvv) ==="
-          spctl -a -vvv "$work/Hypomnema.app" || true
+          spctl -a -vvv "$app" || true
           echo "=== Sparkle server log ==="
           cat "$work/sparkle-server.log" || true
           echo "=== Sparkle unified log (last 5m) ==="
@@ -668,12 +664,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content -Raw "$work\test.key")
           $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+          $pubkey = (Get-Content -Raw "$work\test.key.pub").Trim()
+          $v1Cfg = (@{ plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 -Compress)
+          $v2Cfg = (@{ version = '0.2.0'; plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 -Compress)
           # Build N (0.1.0)
-          npx --yes @tauri-apps/cli@2.13.0 build --ci
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $v1Cfg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "target\release\bundle\nsis\Hypomnema_0.1.0_x64-setup.exe" "$work\v1-setup.exe"
           # Build N+1 (0.2.0) signed with the same throwaway test key for the in-app updater smoke test.
-          npx --yes @tauri-apps/cli@2.13.0 build --ci --config '{"version":"0.2.0"}'
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $v2Cfg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe" "$work\v2-setup.exe"
           Copy-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe.sig" "$work\v2-setup.exe.sig"
