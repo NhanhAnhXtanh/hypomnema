@@ -553,7 +553,6 @@ jobs:
           trap 'kill "$stub" "$controlplane"' EXIT
           for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:4180/readyz && break; sleep 1; done
           xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
-            -only-testing:HypomnemaUITests/HypomnemaUITests/testConnectSwitchServersAndStaySignedIn \
             -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult"
           # Quit stopped the Node; the control plane lists it as taking only the work that names it.
           if pgrep -fl 'Contents/MacOS/hypomnema-node run'; then
