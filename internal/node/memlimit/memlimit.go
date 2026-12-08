@@ -53,6 +53,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -306,7 +307,7 @@ func SlicePath(name string) string {
 		}
 	}
 
-	return filepath.Join(append(parts, name)...)
+	return path.Join(append(parts, name)...)
 }
 
 // SliceUsage is what the processes in a cgroup directory use now: its CPU time so far in microseconds (cpu.stat
