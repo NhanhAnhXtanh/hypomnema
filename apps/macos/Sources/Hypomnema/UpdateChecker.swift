@@ -66,15 +66,15 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDe
 
     // A regular app's scheduled update alert would wait until the app is re-activated (SPUStandardUserDriver.m:
     // setUpActiveUpdateAlertForScheduledUpdate), so the menu bar item announces the update and opens the alert.
-    var supportsGentleScheduledUpdateReminders: Bool { true }
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
-    func standardUserDriverShouldHandleShowingScheduledUpdate(
+    nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(
         _: SUAppcastItem, andInImmediateFocus _: Bool
     ) -> Bool {
         false
     }
 
-    func standardUserDriverWillHandleShowingUpdate(
+    nonisolated func standardUserDriverWillHandleShowingUpdate(
         _: Bool, forUpdate _: SUAppcastItem, state _: SPUUserUpdateState
     ) {}
 
