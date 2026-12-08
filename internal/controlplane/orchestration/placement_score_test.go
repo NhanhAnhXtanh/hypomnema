@@ -159,7 +159,7 @@ func TestPlacementRanksDownOnlyTheNodesATaskExpiredOn(t *testing.T) {
 
 // Scenario: issue #1586, review of PR #1589. The batched read of recent expiries keeps its window with more than
 // one Task: an expiry before since is not read, one after is, each under its own Task.
-func TestNodesWithRecentExpiriesOfTasksKeepsTheWindow(t *testing.T) {
+func TestNodesToAvoidForTasksKeepsTheWindow(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -176,17 +176,17 @@ func TestNodesWithRecentExpiriesOfTasksKeepsTheWindow(t *testing.T) {
 	ids := []string{tasks[0].ID, tasks[1].ID}
 	q := store.New(w.db)
 
-	old, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+	old, err := q.NodesToAvoidForTasks(ctx, store.NodesToAvoidForTasksParams{
 		TaskIds: ids, Since: settled + 1,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, old)
 
-	recent, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+	recent, err := q.NodesToAvoidForTasks(ctx, store.NodesToAvoidForTasksParams{
 		TaskIds: ids, Since: settled,
 	})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []store.NodesWithRecentExpiriesOfTasksRow{
+	assert.ElementsMatch(t, []store.NodesToAvoidForTasksRow{
 		{TaskID: tasks[0].ID, NodeID: w.node.ID}, {TaskID: tasks[1].ID, NodeID: w.node.ID},
 	}, recent)
 }

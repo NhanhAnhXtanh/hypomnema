@@ -108,6 +108,31 @@ test("a machine says whether it is online, drained or offline", async () => {
   ])
 })
 
+// Scenario: issue #2261, case 11. A connected machine whose workers failed to start for Tasks that then started
+// elsewhere was marked unavailable: it says "Starts failing", and the owner resumes it from its menu.
+test("a machine whose starts fail says so and is resumed from its menu", async () => {
+  const user = userEvent.setup()
+  const requests = nodesServer(
+    [
+      node("builder", {
+        unavailable_at: new Date(Date.now() - 60_000).toISOString(),
+        unavailable_reason: "start_failed",
+      }),
+    ],
+    { "POST /nodes/builder/resume": () => json(node("builder")) },
+  )
+  await open()
+
+  expect(await machine("builder")).toHaveTextContent("Starts failing")
+
+  await user.click(await screen.findByRole("button", { name: "Actions for builder" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Resume" }))
+
+  await vi.waitFor(() =>
+    expect(requests.map((r) => r.call)).toEqual(["POST /nodes/builder/resume"]),
+  )
+})
+
 // Scenario: the owner shows only the offline machines from the View menu, in the grid and in the table; the choice
 // is kept, and a choice that hides every machine says so.
 test("the View menu's status filters the machines and is remembered", async () => {

@@ -164,7 +164,11 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 
 		for _, n := range nodes {
 			state := "offline"
-			if n.Connected {
+			switch {
+			case n.Connected && n.UnavailableAt != nil:
+				// Marked for expiries or failed starts: it takes no new work until it connects again or is resumed.
+				state = "starts failing"
+			case n.Connected:
 				state = "connected"
 			}
 

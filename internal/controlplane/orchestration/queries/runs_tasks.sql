@@ -144,6 +144,11 @@ SELECT id FROM tasks WHERE run_id = @run_id AND status IN (sqlc.slice('statuses'
 UPDATE tasks SET failure_count = failure_count + 1, updated_at = @now WHERE id = @id
 RETURNING failure_count;
 
+-- name: TakeBackTaskFailures :exec
+-- Failed starts the Task got past on another node are not its own (issue #2261). updated_at stays, as the Task's
+-- status does.
+UPDATE tasks SET failure_count = max(failure_count - @n, 0) WHERE id = @id;
+
 -- name: SetTaskWaitingReason :exec
 -- Why a ready Task waits, as the scheduler found (issue #660); NULL clears it. updated_at stays: it is when the Task
 -- became ready, which the unplaceable escalation counts from.

@@ -2196,6 +2196,24 @@ func (e NodeStatus) Valid() bool {
 	}
 }
 
+// Defines values for NodeUnavailableReason.
+const (
+	NodeUnavailableReasonExpired     NodeUnavailableReason = "expired"
+	NodeUnavailableReasonStartFailed NodeUnavailableReason = "start_failed"
+)
+
+// Valid indicates whether the value is a known member of the NodeUnavailableReason enum.
+func (e NodeUnavailableReason) Valid() bool {
+	switch e {
+	case NodeUnavailableReasonExpired:
+		return true
+	case NodeUnavailableReasonStartFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NodeMachinePower.
 const (
 	NodeMachinePowerStarting NodeMachinePower = "starting"
@@ -8841,9 +8859,14 @@ type Node struct {
 	Terminal *bool `json:"terminal,omitempty"`
 
 	// Tools What the node has of the tools the control plane told it to have, such as gws for Google. Absent for a node that has not said.
-	Tools         *[]NodeTool `json:"tools,omitempty"`
-	UnavailableAt *time.Time  `json:"unavailable_at,omitempty"`
-	WorktreeRoot  *string     `json:"worktree_root,omitempty"`
+	Tools *[]NodeTool `json:"tools,omitempty"`
+
+	// UnavailableAt When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+	UnavailableAt *time.Time `json:"unavailable_at,omitempty"`
+
+	// UnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+	UnavailableReason *NodeUnavailableReason `json:"unavailable_reason,omitempty"`
+	WorktreeRoot      *string                `json:"worktree_root,omitempty"`
 }
 
 // NodeDevice The device the node said at its last connect that it holds, as its own configuration names it. Left out for a node that holds none.
@@ -8851,6 +8874,9 @@ type NodeDevice string
 
 // NodeStatus defines model for Node.Status.
 type NodeStatus string
+
+// NodeUnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+type NodeUnavailableReason string
 
 // NodeChange What changes of a node; what is left out stays.
 type NodeChange struct {
