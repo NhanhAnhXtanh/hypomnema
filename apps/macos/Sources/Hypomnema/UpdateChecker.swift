@@ -25,21 +25,22 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate {
         configured = Self.hasValidPublicKey()
         super.init()
         // Do not start Sparkle before `applicationDidFinishLaunching` (SPUStandardUpdaterController.h:55).
-        let updaterController = SPUStandardUpdaterController(
+        controller = SPUStandardUpdaterController(
             startingUpdater: false,
             updaterDelegate: self,
             userDriverDelegate: nil
         )
-        if configured {
-            updaterController.updater.automaticallyChecksForUpdates = true
-            updaterController.updater.updateCheckInterval = Self.checkInterval
-        }
-        controller = updaterController
     }
 
     func start() {
-        guard configured else { return }
-        controller?.startUpdater()
+        guard configured, let updater = controller?.updater else { return }
+        do {
+            try updater.start()
+            updater.automaticallyChecksForUpdates = true
+            updater.updateCheckInterval = Self.checkInterval
+        } catch {
+            NSLog("Hypomnema Sparkle start failed: %@", error.localizedDescription)
+        }
     }
 
     static func hasValidPublicKey(in bundle: Bundle = .main) -> Bool {

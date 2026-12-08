@@ -558,14 +558,15 @@ jobs:
           python3 apps/macos/UITests/sparkle-test-server.py 8766 "$work/Hypomnema-0.2.0.zip" 0.2.0 2 "$sig" \
             2> "$work/sparkle-server.log" &
           server_pid=$!
-          # Build and test N (0.1.0, build 1) natively with Xcode so accessibility & entitlements are untouched.
-          app="$work/test-v1/Build/Products/Debug/Hypomnema.app"
+          # Build and test N (0.1.0, build 1) in the same derivedDataPath so only one Hypomnema.app exists on disk.
+          defaults delete io.github.kl3init.hypomnema 2>/dev/null || true
+          app="$RUNNER_TEMP/test-build/Build/Products/Debug/Hypomnema.app"
           rc=0
           TEST_RUNNER_HYPOMNEMA_APPCAST_URL="http://127.0.0.1:8766/appcast.xml" \
           xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
             -destination platform=macOS \
             -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
-            -derivedDataPath "$work/test-v1" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
+            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
             || rc=$?
           echo "=== Installed version after Sparkle update ==="
           installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
@@ -576,8 +577,10 @@ jobs:
           spctl -a -vvv "$app" || true
           echo "=== Sparkle server log ==="
           cat "$work/sparkle-server.log" || true
-          echo "=== Sparkle unified log (last 5m) ==="
-          log show --last 5m --style compact --predicate 'subsystem == "org.sparkle-project.Sparkle"' | tail -n 80 || true
+          echo "=== Sparkle and app unified log (last 5m) ==="
+          log show --last 5m --style compact --predicate 'process == "Hypomnema" OR category == "Sparkle"' | tail -n 100 || true
+          echo "=== Crash reports ==="
+          ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null || true
           test "$rc" -eq 0
           test "$installed_ver" = "0.2.0"
       # The sandboxed UI test runner may not write to the runner's temp directory, so the screenshots are the test's
