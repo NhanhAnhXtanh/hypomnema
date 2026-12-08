@@ -505,6 +505,8 @@ if (updateServer) {
   console.log("ok: build N exited for NSIS install; waiting for 0.2.0 to reopen");
   await sleep(4000);
   ({ browser, page } = await attach());
+  // The reopened app opens its saved server first; leave the connection page alone until that has settled.
+  await onServer(page, LAB);
   await connectionWindow(page);
   await page.click("#tab-about");
   check((await page.locator("#version").textContent()) === "Version 0.2.0", "reopened on Version 0.2.0");
