@@ -510,6 +510,14 @@ func toAllowList(l orchestration.AllowList) openapi.AllowList {
 }
 
 // fromAllowList reads a list as given: its names only while it is limited, each once, in the order given.
+func fromAllowList(l openapi.AllowList) orchestration.AllowList {
+	if !l.Limited {
+		return orchestration.AllowList{}
+	}
+
+	return orchestration.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
+}
+
 // toPeerList is the Bots a Bot may ask as the API gives them: not limited is every Bot, as an AllowList reads.
 func toPeerList(l orchestration.PeerList) openapi.AllowList {
 	if l.Every {
@@ -519,18 +527,11 @@ func toPeerList(l orchestration.PeerList) openapi.AllowList {
 	return openapi.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
 }
 
+// fromPeerList reads the Bots a Bot may ask from an AllowList: not limited is every Bot.
 func fromPeerList(l openapi.AllowList) orchestration.PeerList {
 	if !l.Limited {
 		return orchestration.PeerList{Every: true}
 	}
 
 	return orchestration.PeerList{Names: append([]string{}, l.Names...)}
-}
-
-func fromAllowList(l openapi.AllowList) orchestration.AllowList {
-	if !l.Limited {
-		return orchestration.AllowList{}
-	}
-
-	return orchestration.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
 }

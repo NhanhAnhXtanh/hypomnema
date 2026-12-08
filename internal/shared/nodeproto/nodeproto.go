@@ -538,6 +538,9 @@ type AgyRequest struct {
 	Credentials AgyCredentials  `json:"credentials"`
 	Model       string          `json:"model,omitempty"`
 	Body        json.RawMessage `json:"body,omitempty"`
+	// Session names the conversation a turn belongs to (the gateway's chat session, issue #2277): the node keeps an
+	// agy session for it and reuses it only for a turn of the same Session. Empty from a control plane before it.
+	Session string `json:"session,omitempty"`
 }
 
 // AgyCredentials is an Antigravity account's OAuth pair, as agy's file token store keeps it.
@@ -581,6 +584,8 @@ const (
 	AgyErrBusy = "busy"
 	// AgyErrUnavailable: the node has no agy it can run, or one too old.
 	AgyErrUnavailable = "unavailable"
+	// AgyErrContextOverflow: the folded prompt is longer than agy keeps whole (issue #2277); the client compacts.
+	AgyErrContextOverflow = "context_overflow"
 	// AgyErrFailed: any other failure.
 	AgyErrFailed = "failed"
 )
@@ -1027,8 +1032,10 @@ type Offer struct {
 	Base   string `json:"base,omitempty"`
 	// PushBranch is the branch publish_branch pushes the Task's commits to, when it is not the Task's own hyp/<id>:
 	// the branch of the Task it continues. StartFrom is the branch its worktree starts from and PRBase the base of
-	// the pull request it opens, when they are not Base (issue #690).
+	// the pull request it opens, when they are not Base (issue #690). PushRepo is the repository that holds StartFrom
+	// and PushBranch when the pull request comes from a fork; empty for Repo (issue #2278).
 	PushBranch     string `json:"push_branch,omitempty"`
+	PushRepo       string `json:"push_repo,omitempty"`
 	StartFrom      string `json:"start_from,omitempty"`
 	PRBase         string `json:"pr_base,omitempty"`
 	ConversationID string `json:"conversation_id"`
@@ -1157,11 +1164,24 @@ const (
 type Exited struct {
 	Confirmed  bool        `json:"confirmed,omitempty"`
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
 }
 
 // Stopped is the optional payload of a stopped report (earlier nodes send none).
 type Stopped struct {
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
+}
+
+// Resources is what a worker's scope used over its run, read from its cgroup v2 as the worker ended (issue #2287):
+// memory.peak, the most memory the scope held at once, and cpu.stat's usage_usec, user_usec and system_usec. A
+// value the node could not read (no scope of its own, macOS, Windows, a kernel before 5.19 for memory.peak) is left
+// out, never guessed. A node before issue #2287 sends none, and a control plane before it ignores it.
+type Resources struct {
+	MemoryPeakBytes *int64 `json:"memory_peak_bytes,omitempty"`
+	CPUUsec         *int64 `json:"cpu_usec,omitempty"`
+	CPUUserUsec     *int64 `json:"cpu_user_usec,omitempty"`
+	CPUSystemUsec   *int64 `json:"cpu_system_usec,omitempty"`
 }
 
 // DispatchHeartbeat is the optional payload of a ReportHeartbeat report (issue #2057; earlier nodes send none).
@@ -1384,6 +1404,7 @@ type Finished struct {
 	CoolingCode string `json:"cooling_code,omitempty"`
 	// Checkpoint is the post-turn hidden Git snapshot captured after the worker settled (issue #1980).
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
 }
 
 // Reattach is the payload of a reattach report.

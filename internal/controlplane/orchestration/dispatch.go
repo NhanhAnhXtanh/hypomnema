@@ -233,6 +233,13 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 		return "", "", false, fmt.Errorf("%w: a new conversation needs a node, worktree, runtime and account", ErrInvalid)
 	}
 
+	if host.node != "" && spec.NodeID != host.node {
+		return "", "", false, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
+	}
+	if n, ok := p.nodes[spec.NodeID]; ok && !n.chooses(host) {
+		return "", "", false, fmt.Errorf("%w: node %s takes only work that names it", ErrInvalid, n.row.Name)
+	}
+
 	if err := p.checkNode(spec.NodeID, spec.Runtime, host); err != nil {
 		return "", "", false, err
 	}
@@ -469,7 +476,9 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 
 	payload := []string{processRef, cliSessionRef}
 
-	return nodeVoid(ctx, s, call, "started", payload, func(q *store.Queries, now int64, d store.Dispatch) error {
+	var marks []NodeMark
+
+	err := nodeVoid(ctx, s, call, "started", payload, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
@@ -497,8 +506,129 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 			}
 		}
 
+		if marks, err = startProves(ctx, q, now, d); err != nil {
+			return err
+		}
+
 		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
+	if err == nil {
+		s.tellNodeMark(ctx, marks...)
+	}
+
+	return err
+}
+
+// startProves applies what a worker that started proves (issue #2261). The node it started on starts workers: a mark
+// for failed starts there clears (Kubernetes lifts a taint once its condition no longer holds,
+// node_lifecycle_controller.go:590-595). The Task's starts that failed on other nodes since it last started were
+// those nodes' fault, not the Task's: they are taken back from its breaker (a Kubernetes Job does not count a failure
+// that is not the workload's, job_controller.go:1267-1269), and a node where StartFailuresBeforeUnavailable Tasks in a
+// row failed this way is marked (Spark's HealthTracker counts only failures of task sets that then succeeded,
+// HealthTracker.scala:264-286). It returns what the owner is told.
+func startProves(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) ([]NodeMark, error) {
+	var marks []NodeMark
+
+	cleared, err := startFailedMark(ctx, q, d.NodeID, ClearedByStart)
+	if err != nil {
+		return nil, err
+	}
+
+	if cleared.NodeID != "" {
+		if _, err := q.ClearNodeStartFailedMark(ctx, store.ClearNodeStartFailedMarkParams{
+			Now: now, ID: d.NodeID,
+		}); err != nil {
+			return nil, fmt.Errorf("clearing the mark of node %s: %w", d.NodeID, err)
+		}
+
+		marks = append(marks, cleared)
+	}
+
+	failed, err := q.FailedStartsOnOtherNodes(ctx, store.FailedStartsOnOtherNodesParams{
+		TaskID: d.TaskID, NodeID: d.NodeID, ID: d.ID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the failed starts of task %s: %w", d.TaskID, err)
+	}
+
+	if len(failed) == 0 {
+		return marks, nil
+	}
+
+	if err := q.TakeBackTaskFailures(ctx, store.TakeBackTaskFailuresParams{
+		N: int64(len(failed)), ID: d.TaskID,
+	}); err != nil {
+		return nil, fmt.Errorf("taking back the failed starts of task %s: %w", d.TaskID, err)
+	}
+
+	seen := map[string]bool{}
+	for _, f := range failed {
+		if seen[f.NodeID] {
+			continue
+		}
+
+		seen[f.NodeID] = true
+
+		m, err := markIfStartsFail(ctx, q, now, f.NodeID)
+		if err != nil {
+			return nil, err
+		}
+
+		if m.NodeID != "" {
+			marks = append(marks, m)
+		}
+	}
+
+	return marks, nil
+}
+
+// markIfStartsFail marks the node unavailable when StartFailuresBeforeUnavailable Tasks in a row, with no worker
+// starting there in between, failed to start on it and then started elsewhere; zero when it is not newly marked.
+func markIfStartsFail(ctx context.Context, q *store.Queries, now int64, nodeID string) (NodeMark, error) {
+	row, err := q.CountProvenStartFailuresInARow(ctx, nodeID)
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("counting the failed starts of node %s: %w", nodeID, err)
+	}
+
+	if row < StartFailuresBeforeUnavailable {
+		return NodeMark{}, nil
+	}
+
+	n, err := q.MarkNodeUnavailable(ctx, store.MarkNodeUnavailableParams{
+		Now: now, Reason: nullString(string(UnavailableStartFailed)), ID: nodeID,
+	})
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("marking node %s unavailable: %w", nodeID, err)
+	}
+
+	if n != 1 {
+		return NodeMark{}, nil
+	}
+
+	if err := emitEscalation(ctx, q, now, Escalation{
+		Kind: EscalationNodeUnavailable, NodeID: nodeID, Reason: string(UnavailableStartFailed),
+	}); err != nil {
+		return NodeMark{}, err
+	}
+
+	node, err := q.GetNode(ctx, nodeID)
+	if err != nil {
+		return NodeMark{}, notFound(err, "node", nodeID)
+	}
+
+	m := NodeMark{NodeID: nodeID, Node: node.Name, Reason: UnavailableStartFailed, Tasks: int(row)}
+
+	raw, err := q.LastFailedStartOfNode(ctx, nodeID)
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("reading the last failed start of node %s: %w", nodeID, err)
+	}
+
+	var last Result
+	if raw.Valid && json.Unmarshal([]byte(raw.String), &last) == nil {
+		m.LastError = last.Summary
+	}
+
+	return m, nil
 }
 
 // RecordEffect records an outside effect: its intent before it happens, done
@@ -545,6 +675,10 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 			return err
 		}
 
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
+			return err
+		}
+
 		switch DispatchStatus(d.Status) {
 		case DispatchCanceled:
 			return nil
@@ -568,6 +702,10 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 	return nodeVoid(ctx, s, call, "exited", nil, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
 			return err
 		}
 
@@ -654,6 +792,10 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 
 	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
 			return err
 		}
 
@@ -993,7 +1135,10 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		err = closeConversation(ctx, q, now, conv.ID, CloseInterrupted)
 	case to == DispatchExpired && !conv.CliSessionRef.Valid && d.DeclinedLowDisk == 0:
 		err = closeConversation(ctx, q, now, conv.ID, CloseNeverStarted)
-	case d.DeclinedLowDisk == 1 && !conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
+	// A first Dispatch whose worker never started leaves the node, as a low-disk decline does: its Conversation holds
+	// no work, so the retry is placed anew (issue #2261; Nomad replaces a failed allocation, generic_sched.go:892).
+	case (d.DeclinedLowDisk == 1 || (to == DispatchFailed && class == FailureStartFailed)) &&
+		!conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
 		!d.GateQuestionID.Valid && !d.FollowUpID.Valid:
 		var accepted bool
 		accepted, err = q.ConversationHadAnotherAccept(ctx, store.ConversationHadAnotherAcceptParams{
@@ -1436,11 +1581,15 @@ func (s *Service) reapQueued(ctx context.Context, q *store.Queries, now int64, o
 		if recent >= ExpiriesBeforeUnavailable {
 			flagged[d.NodeID] = true
 
-			if err := q.MarkNodeUnavailable(ctx, store.MarkNodeUnavailableParams{Now: now, ID: d.NodeID}); err != nil {
+			if _, err := q.MarkNodeUnavailable(ctx, store.MarkNodeUnavailableParams{
+				Now: now, Reason: nullString(string(UnavailableExpired)), ID: d.NodeID,
+			}); err != nil {
 				return fmt.Errorf("marking node %s unavailable: %w", d.NodeID, err)
 			}
 
-			out.Escalations = append(out.Escalations, Escalation{Kind: EscalationNodeUnavailable, NodeID: d.NodeID})
+			out.Escalations = append(out.Escalations, Escalation{
+				Kind: EscalationNodeUnavailable, NodeID: d.NodeID, Reason: string(UnavailableExpired),
+			})
 		}
 	}
 
@@ -1859,6 +2008,23 @@ func payloadHash(method string, call NodeCall, payload any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordUsed records on the Dispatch what its worker used, as its node reported with its end (issue #2287). A
+// node that reported none, an older one or one that could read nothing, leaves what is recorded as it is.
+func recordUsed(ctx context.Context, q *store.Queries, id string, r *WorkerUsage) error {
+	if r == nil {
+		return nil
+	}
+
+	if err := q.RecordDispatchResources(ctx, store.RecordDispatchResourcesParams{
+		MemoryPeakBytes: nullInt(r.MemoryPeakBytes), CpuUsec: nullInt(r.CPUUsec),
+		CpuUserUsec: nullInt(r.CPUUserUsec), CpuSystemUsec: nullInt(r.CPUSystemUsec), ID: id,
+	}); err != nil {
+		return fmt.Errorf("recording what the worker of %s used: %w", id, err)
+	}
+
+	return nil
+}
+
 // checkEpoch refuses a call from an epoch other than the Dispatch's current one.
 func checkEpoch(d store.Dispatch, call NodeCall) error {
 	if int64(call.Epoch) != d.Epoch {
@@ -1892,6 +2058,10 @@ func dispatchFromRow(d store.Dispatch) (Dispatch, error) {
 		Model:      d.Model.String, Effort: d.Effort.String, ProfileVersionID: d.ProfileVersionID.String,
 		FallbackFor: d.FallbackFor.String, FallbackUntil: optionalTime(d.FallbackUntil), Handoff: d.Handoff == 1,
 		Activity: d.Activity.String, StalledReason: d.StalledReason.String,
+		Used: WorkerUsage{
+			MemoryPeakBytes: optionalInt(d.MemoryPeakBytes), CPUUsec: optionalInt(d.CpuUsec),
+			CPUUserUsec: optionalInt(d.CpuUserUsec), CPUSystemUsec: optionalInt(d.CpuSystemUsec),
+		},
 	}
 
 	if d.Result.Valid {

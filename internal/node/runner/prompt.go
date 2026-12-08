@@ -131,6 +131,15 @@ const rules =
 	// Codex codex-rs/linux-sandbox/src/linux_run_main.rs:59-61 uses bubblewrap for security isolation, not this.
 	"- Keep temporary files and directories under $TMPDIR, private to this task and removed after it ends. " +
 	"Never use /tmp or another hard-coded temp path, even for databases, sockets or clones you start yourself.\n" +
+	// Issue #2212 / #2338: ShellCheck SC2115 ("Use \"${var:?}\" to ensure this never expands to /*");
+	// Buildkite internal/cache/restore.go:699-708; deploy/coordinator/setup-box.sh:15.
+	"- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty or `/`: " +
+	"write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n" +
+	// Issue #2261: guard destructive deletes against empty or root paths. From: ShellCheck SC2115;
+	// buildkite/agent cache cleaner refusing empty, `.`, `/` (internal/cache/restore.go:699-708) and
+	// protected directories including home (internal/cache/restore.go:723-731).
+	"- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty or `/`: " +
+	"write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n" +
 	// Issue #672: finish the whole task, after Anthropic's Opus 5.5 page (its text for unattended runs) and Fable
 	// 5.2 page ("Finishing work"), omp's subagent ("While work remains ... continue with another tool call", and
 	// not to end "on a plan, a promise of further work, or a question", subagent-system-prompt.md:92,98) and Hermes's
@@ -190,9 +199,15 @@ const rules =
 // last. That the recovery note, a follow-up and a Gate come after the spec
 // follows Anthropic's Fable 5.2 page, which puts what changed in the newest
 // turn; the exact order is inferred.
+// isReadOnlyOffer reports whether an offer is for a read-only role-routed worker (any role other than implementer),
+// shared by Prompt, followUp, and canPublish so their predicates stay in sync (issue #1682).
+func isReadOnlyOffer(o nodeproto.Offer) bool {
+	return o.RoleRouted && o.Profile != "implementer"
+}
+
 func Prompt(d statedb.Dispatch) string {
 	o := d.Offer
-	readOnly := o.RoleRouted && o.Profile != "implementer"
+	readOnly := isReadOnlyOffer(o)
 
 	// Issue #952: a read-only worker may also use its scratch copy (below), so every "only here" line names it.
 	here := "this directory"
@@ -268,13 +283,21 @@ func Prompt(d statedb.Dispatch) string {
 // openCommand is the host's command to open a pull request. An offer with a
 // repository of a kind this node does not know never starts a worker
 // (worktree.SourceOf); GitHub's command only keeps this total.
-func openCommand(kind, base, branch string) string {
-	adapter, ok := githost.For(githost.Kind(kind))
+func openCommand(o nodeproto.Offer, base, branch string) string {
+	adapter, ok := githost.For(githost.Kind(o.RepoKind))
 	if !ok {
 		adapter, _ = githost.For(githost.GitHub)
 	}
+	if !isFork(o) || githost.Kind(o.RepoKind) == githost.GitLab || o.Repo == "" {
+		return adapter.OpenCommand(base, branch)
+	}
 
-	return adapter.OpenCommand(base, branch)
+	head := branch
+	if owner, _, ok := strings.Cut(o.PushRepo, "/"); ok && owner != "" {
+		head = owner + ":" + branch
+	}
+
+	return strings.Replace(adapter.OpenCommand(base, head), "gh pr create ", "gh pr create -R "+ghRepoSpec(o)+" ", 1)
 }
 
 // autoMerge tells the worker how the host merges its pull request by itself
@@ -413,7 +436,7 @@ func followUp(d statedb.Dispatch) string {
 
 	next := "Continue in this directory, then call `finish` again.\n"
 	switch {
-	case d.Offer.Repo != "" && d.Offer.RoleRouted && d.Offer.Profile != "implementer":
+	case d.Offer.Repo != "" && isReadOnlyOffer(d.Offer):
 		next = "Continue in this worktree and leave it unchanged: do not edit, commit or push. " +
 			"Report through `finish` again.\n"
 	case d.Offer.Repo != "":
@@ -538,7 +561,7 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 		b.WriteString(",")
 	}
 	fmt.Fprintf(&b, " a git worktree of %s on branch %s, started from %s. ",
-		o.Repo, own, startBranch(o))
+		targetRepo(o), own, startBranch(o))
 
 	// The command is the host's (internal/shared/githost): gh on GitHub, glab on GitLab.
 	switch {
@@ -554,7 +577,7 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 		fmt.Fprintf(&b, "%s is the branch of an earlier Task whose work this Task continues, and of its pull request: "+
 			"commit your work and %s, which updates that pull request. Do not open a new one. Find it with `%s`; "+
 			"if none is open, open one with `%s`.\n",
-			push, publish, listCommand(o.RepoKind, push), openCommand(o.RepoKind, base, push))
+			push, publish, listCommand(o, push), openCommand(o, base, push))
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, push, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp))
 	default:
@@ -564,7 +587,7 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 		}
 
 		fmt.Fprintf(&b, "Commit your work, %s, and open a pull request with `%s`.\n",
-			publish, openCommand(o.RepoKind, base, own))
+			publish, openCommand(o, base, own))
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, own, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp))
 	}
@@ -577,10 +600,21 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 }
 
 // listCommand is the host's command that lists the open pull requests of a branch.
-func listCommand(kind, branch string) string {
-	if githost.Kind(kind) == githost.GitLab {
+func listCommand(o nodeproto.Offer, branch string) string {
+	if githost.Kind(o.RepoKind) == githost.GitLab {
 		return "glab mr list --source-branch " + branch
+	}
+	if isFork(o) && o.Repo != "" {
+		return "gh pr list -R " + ghRepoSpec(o) + " --head " + branch + " --state open"
 	}
 
 	return "gh pr list --head " + branch + " --state open"
+}
+
+func ghRepoSpec(o nodeproto.Offer) string {
+	if o.RepoHost != "" && !strings.EqualFold(o.RepoHost, githost.GitHubHost) {
+		return o.RepoHost + "/" + o.Repo
+	}
+
+	return o.Repo
 }

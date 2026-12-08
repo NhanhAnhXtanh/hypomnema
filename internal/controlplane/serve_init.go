@@ -23,6 +23,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
@@ -41,6 +42,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/muse"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
@@ -174,7 +176,8 @@ func initGateway(
 		WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(servedNames).
-		WithServedFree(gatewayServedFree(subscriptions))
+		WithServedFree(gatewayServedFree(subscriptions)).
+		WithAntigravityMode(svc.AntigravityModeOf)
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
@@ -613,12 +616,22 @@ func initRoutines(
 	}
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
-	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
-	// whatsapp_send is (issue #1890).
+	// A script Routine's output goes to the messaging destinations the owner set for it (WhatsApp or Zalo), judged by
+	// the service proxy as whatsapp_send and zalo_send are (issue #1890).
 	return routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
-		Deliver: routines.Messaging{Judge: proxy, Send: integrations.Send, Bots: svc},
+		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Deliver: routines.Messaging{
+			Judge: proxy, Send: integrations.Send, Bots: svc,
+			Post: func(ctx context.Context, bot, channel, chat, text, fileName string, file []byte) error {
+				var a *channels.Attachment
+				if file != nil {
+					a = &channels.Attachment{Name: fileName, Data: file}
+				}
+
+				return runtime.Post(ctx, channelstore.KindZalo, bot, channel, chat, text, a)
+			},
+		},
 		PreChecks: map[string]routines.PreCheck{
 			routinestore.BuiltinCheckInboxTriage: triageCheck,
 		},
@@ -645,17 +658,19 @@ type clientAPIDeps struct {
 	larkSettings  *larkchannel.Service
 	// whatsAppSettings are the WhatsApp Channels' (issue #2153).
 	whatsAppSettings *wachannel.Service
-	routineRunner    *routines.Runner
-	looks            *lookaround.Runner
-	meetingWork      *meetings.Service
-	media            mediaStack
-	listen           *listening.Service
-	clis             *agentclis.Service
-	coordSync        *coordinatorSyncBridge
-	alerts           *alerting.Alerting
-	egressResolver   *gatewayegress.Resolver
-	pusher           *webpush.Sender
-	logger           *slog.Logger
+	// zaloSettings are the Zalo Channels' (issue #2267).
+	zaloSettings   *zalochannel.Service
+	routineRunner  *routines.Runner
+	looks          *lookaround.Runner
+	meetingWork    *meetings.Service
+	media          mediaStack
+	listen         *listening.Service
+	clis           *agentclis.Service
+	coordSync      *coordinatorSyncBridge
+	alerts         *alerting.Alerting
+	egressResolver *gatewayegress.Resolver
+	pusher         *webpush.Sender
+	logger         *slog.Logger
 }
 
 // registerClientAPI assembles the client API server, registers its routes and
@@ -675,7 +690,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithInboxSender(d.proxyInbox.ownerReplies).WithMCPApps(d.agents).
 		WithInboxChats(d.proxyInbox.secretaryChats).
 		WithApprovals(d.proxyInbox.proxy).WithRelay(d.proxyInbox.proxy).WithLarkChannels(d.larkSettings).
-		WithWhatsAppChannels(d.whatsAppSettings).
+		WithWhatsAppChannels(d.whatsAppSettings).WithZaloChannels(d.zaloSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).

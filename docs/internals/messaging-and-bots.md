@@ -21,6 +21,17 @@ Routines, Inbox workflows, and media/meeting pipelines.
   the recent turns verbatim (`keepRecentTokens`), and writes its own summary if the hook throws or its request passes
   its 120-second deadline (OpenClaw's `compactWithSafetyTimeout`, Hermes's compression timeout), from the previous
   summary without the prefix.
+- **Cache-TTL tool-result pruning (no-LLM).** `deploy/coordinator/pi-tool-pruning.mts` (issue #2328) trims oversized old
+  `toolResult` text blocks on `pi`'s `context` event after the 1h prompt-cache TTL expires (OpenClaw `session-pruning`,
+  Hermes `context_compressor_prune.py`: 30% soft-trim / 50% hard-clear, 16k-token reclaim gate, last 3 assistant turns,
+  bootstrap reads, running turn and image blocks protected). Full originals are written fail-safely to
+  `<sessionDir>/pruned/` before stubbing, and active projections are persisted via `pi.appendEntry` so follow-up turns
+  and `pi` restarts replay identical prefixes.
+- **Pre-execution command guard.** `deploy/coordinator/pi-command-guard.mts` (issue #2338, refs #2212) hooks `pi`'s
+  `tool_call` for `bash`/`powershell` only and blocks catastrophic/out-of-cwd deletes (`rm -rf` on `/`, `~`, unguarded
+  `$VAR/*`, outside `cwd`, `find -delete`, `xargs rm -rf`, `rsync --delete`, `dd`/`mkfs`) and destructive git
+  (`push --force`/`--delete`/`--mirror`, `reset --hard`, `clean -f`, `-c alias.*`). Claude Code workers enforce the
+  same rules in-process via `internal/node/cmdguard` inside `permission` (`internal/node/claude/runner.go`).
 - **Scoped host launchers.** File browsing (`HYPOMNEMA_BOT_FILES_COMMAND`), deleted chat cleanup
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never
@@ -42,10 +53,12 @@ Routines, Inbox workflows, and media/meeting pipelines.
 
 - **Shared runtime, pluggable transport.** `channels` owns allowlists, deduplication, group/mention rules, `/new` and
   `/stop` commands, reply streaming relays, and interactive question cards. Vendor transports live in subpackages behind
-  the `Channel` registry (`channels/lark` and `channels/whatsapp`; `.golangci.yml` `depguard` keeps Lark's SDK inside
+  the `Channel` registry (`channels/lark`, `channels/whatsapp` and `channels/zalo`; `.golangci.yml` `depguard` keeps Lark's SDK inside
   `channels/lark`). What a service cannot do is said by its `Capabilities`, not by checks of its kind: WhatsApp has no
   organization, so only Lark's direct messages are checked against one; only WhatsApp keeps a group's context
-  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`).
+  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`). Zalo's Bot API lists no groups, so
+  the roster is not run (`Unlisted`); it has no quoting, so no question is sent through it (`Unquoted`); and a refused
+  direct message is told the sender's id (`SenderIDs`), which is how the owner learns his own.
 - **Closed by default.** A Channel refuses callers not on its allowlist. A public or untrusted channel never assigns
   work directly — it must pass through a Gate answered by the owner.
 - **Several Channels may bind to one Bot.** Each Channel maintains its own persistent connection and maps external DMs
@@ -67,7 +80,25 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
   WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
-  is used from the next start.
+  is used from the next start. WhatsApp Channels also support mode `groups` (issue #2283): the owner is always
+  admitted; in a switched-on group, any current participant of that group is admitted, and by DM, any current
+  participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
+  (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
+  logging on read failure); Lark and Zalo keep refusing `groups`.
+- **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
+  the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
+  token is in the API's address, so an error is cut to its cause and never carries it. With a public address
+  (`PublicURL`) updates come by webhook at `POST /api/v1/channels/zalo/events/<channel>`, which takes a delivery only
+  when its `X-Bot-Api-Secret-Token` equals, in constant time, the secret set with `setWebhook` at connect (401
+  otherwise, 404 for a Channel not listening); without one, `getUpdates` polls. A new Channel is on: with no owner
+  named it answers nobody and tells whoever writes their Zalo user id. Zalo posts a group's message only when it names
+  the bot or quotes one of its messages, and the update does not say which: a group shows, off, the first time one
+  comes; on, each is answered, the bot's name (`@` its display or account name) taken out of the question. Replies go
+  in 2,000-character blocks (`channels.Split`: paragraph, line, sentence) once when they end, and typing is shown with
+  `sendChatAction`. A JPEG, PNG or WebP image up to 10 MB is uploaded with `sendPhoto`; another file goes as text with
+  a link `GET /api/v1/channels/zalo/files/<token>`, held in memory for 24 hours (at most 64 files, 256 MiB), so it
+  needs the public address and a restart drops the links. Removing a Channel takes its webhook off at Zalo and closes
+  its connection (`channels.Closer`), so it can be set up again under its name.
 
 ## Linked messaging accounts and Inbox
 
@@ -84,6 +115,14 @@ Routines, Inbox workflows, and media/meeting pipelines.
   under `coordinator` via `HYPOMNEMA_ROUTINE_COMMAND`.
 - **Claiming and grants.** `orchestration/routinestore` owns schedules, due-run claiming, pruning, and owner grants.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.
+- **External delivery.** A script Routine's owner-set destinations (`routinestore.Destination`) are the owner's
+  Connections (`whatsapp:<label>:<chat id>`, `zalo:<label>:<group id>`), each judged by the service proxy, or a Zalo
+  Channel of the Routine's own Bot (`zalo-channel:<channel>:<chat>`, issue #2267), posted by `channels.Channels.Post`
+  without the proxy: the bot is the Bot's account, not the owner's, and his list is the approval. Each delivers output
+  (and at most one `MEDIA:` file) without retrying. A `not_delivered` or `unknown` run is reported in the Routine's
+  chat (or Lark Channels when it has none) and recorded atomically with the run's settlement (`FinishRoutineRun` →
+  `inboxstore.TellRoutineDeliveryTx`) as one idempotent owner Inbox item linked to the Routine's chat, without
+  emitting `inbox.item_created`.
 
 ## Meetings, speech, videos, and Muse
 

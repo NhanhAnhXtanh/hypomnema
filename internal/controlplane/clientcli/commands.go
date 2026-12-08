@@ -22,6 +22,7 @@ var commands = slices.Concat(
 	integrationsDisconnectCommands(),
 	larkChannelsCommands(),
 	whatsAppChannelsCommands(),
+	zaloChannelsCommands(),
 	alertingCommands(),
 	botsCommands(),
 	setupCommands(),

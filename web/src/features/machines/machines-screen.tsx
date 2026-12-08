@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils"
 import { AddMachine } from "./add-machine"
 import { AgentClis } from "./agent-clis"
 import { RemoveMachine } from "./machine-actions"
-import { IndicatorDot, MachineProblem, StateText } from "./machine-cells"
+import { IndicatorDot, MachineProblem, NamedOnlyText, StateText } from "./machine-cells"
 import { OnCard } from "./on-card"
 import { isVisible, useColumnVisibility, useStatusFilter } from "./column-visibility"
 import { ViewMenu } from "./columns-menu"
@@ -206,10 +206,13 @@ function MachineCard({ node }: { node: Node }) {
       className="w-full overflow-hidden rounded-xl border bg-card text-card-foreground"
     >
       <header className="flex items-center gap-2 border-b border-border/60 bg-muted/30 py-1 ps-4 pe-2">
-        <h2 className="flex min-w-0 flex-1 items-center gap-2.5 text-sm font-semibold">
-          <IndicatorDot node={node} />
-          <span className="truncate">{node.name}</span>
-        </h2>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h2 className="flex min-w-0 items-center gap-2.5 text-sm font-semibold">
+            <IndicatorDot node={node} />
+            <span className="truncate">{node.name}</span>
+          </h2>
+          <NamedOnlyText node={node} className="truncate ps-4.5" />
+        </div>
         <StateText node={node} />
         {actions?.cell(node)}
       </header>
