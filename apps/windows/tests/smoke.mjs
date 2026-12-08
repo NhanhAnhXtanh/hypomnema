@@ -180,20 +180,11 @@ function trayMenuShot(name) {
   closeMenus();
 }
 
-// Clicks an item of the tray menu, found by its title.
+// Chooses an item of the tray menu by its access key, the first letter of its title (tray.rs, access_key).
 function trayClick(title) {
-  const item = title.replaceAll("'", "''");
-  try {
-    powershell(`${OPEN_TRAY_MENU}
-$item = Find ([Windows.Automation.ControlType]::MenuItem) ('^' + [regex]::Escape('${item}') + '$')
-if (-not $item) { throw 'no menu item ${item}' }
-Click $item 0x0002 0x0004
-`);
-  } catch (error) {
-    closeMenus();
-    throw error;
-  }
-  console.log(`ok: clicked "${title}" in the tray menu`);
+  powershell(OPEN_TRAY_MENU);
+  powershell(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${title[0].toLowerCase()}')`);
+  console.log(`ok: chose "${title}" in the tray menu`);
 }
 
 // WM_CLOSE (0x10), what the title bar's close button sends: the window hides and the app stays in the tray.

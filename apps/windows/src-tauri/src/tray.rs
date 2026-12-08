@@ -13,24 +13,31 @@ const OPEN_ID: &str = "open";
 const CONNECTION_ID: &str = "connection";
 pub const QUIT_ID: &str = "quit";
 
+/// An action's title with its first letter as its access key (`&`, Windows' menu mnemonic): each letter is unique
+/// among the items shown at once (Stop and Start never are).
+fn access_key(title: &str) -> String {
+    format!("&{title}")
+}
+
 fn menu<M: Manager<Wry>>(manager: &M, rows: &[Row]) -> tauri::Result<Menu<Wry>> {
     let mut builder = MenuBuilder::new(manager);
     for (index, row) in rows.iter().enumerate() {
         builder = match row {
+            // A text row shows an `&` of an error as itself, not as an access key.
             Row::Text(text) => builder.item(
-                &MenuItemBuilder::with_id(format!("node-line-{index}"), text)
+                &MenuItemBuilder::with_id(format!("node-line-{index}"), text.replace('&', "&&"))
                     .enabled(false)
                     .build(manager)?,
             ),
-            Row::Action { id, title } => builder.text(*id, *title),
+            Row::Action { id, title } => builder.text(*id, access_key(title)),
         };
     }
     builder
         .separator()
-        .text(OPEN_ID, "Open Hypomnema")
-        .text(CONNECTION_ID, "Connection…")
+        .text(OPEN_ID, access_key("Open Hypomnema"))
+        .text(CONNECTION_ID, access_key("Connection…"))
         .separator()
-        .text(QUIT_ID, "Quit Hypomnema")
+        .text(QUIT_ID, access_key("Quit Hypomnema"))
         .build()
 }
 
