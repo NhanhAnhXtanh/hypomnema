@@ -223,20 +223,43 @@ WHERE status = 'running' AND overrun_at IS NULL
   AND started_at + waited_ms + CAST(@max_ms AS INTEGER) <= coalesce(waiting_since, @now)
 RETURNING id, node_id;
 
--- name: NodesWithRecentExpiriesOfTasks :many
--- The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586). @since comes
--- before the slice: sqlc numbers a parameter after a slice by its place in the query, which the slice's own
--- parameters take, so a later @since would be bound to the second Task's id (as ListKeysThatUsedAccounts orders them).
--- The unary + keeps the planner off dispatches_status, which would read every expired Dispatch there ever was, and
--- on each Task's own Dispatches (SQLite's query optimizer overview, "Disqualifying WHERE clause terms using unary-+").
--- A node may come twice for a Task; the caller makes a set of them.
-SELECT task_id, node_id FROM dispatches
-WHERE settled_at >= CAST(@since AS INTEGER) AND task_id IN (sqlc.slice('task_ids')) AND +status = 'expired'
-  AND declined_low_disk = 0;
+-- name: NodesToAvoidForTasks :many
+-- The nodes each of the Tasks expired on, or failed to start on, since (issue #2261), read once for a pass of the
+-- scheduler (issue #1586). @since comes before the slice: sqlc numbers a parameter after a slice by its place in the
+-- query, which the slice's own parameters take, so a later @since would be bound to the second Task's id (as
+-- ListKeysThatUsedAccounts orders them). The unary + keeps the planner off dispatches_status, which would read every
+-- expired Dispatch there ever was, and on each Task's own Dispatches (SQLite's query optimizer overview,
+-- "Disqualifying WHERE clause terms using unary-+"). A node may come twice for a Task; the caller makes a set of them.
+SELECT task_id, node_id, CAST(status = 'failed' AS INTEGER) AS start_failed FROM dispatches
+WHERE settled_at >= CAST(@since AS INTEGER) AND task_id IN (sqlc.slice('task_ids')) AND +status IN ('expired', 'failed')
+  AND declined_low_disk = 0 AND (status = 'expired' OR failure_class = 'start_failed');
 
 -- name: CountRecentNodeExpiries :one
 SELECT count(*) FROM dispatches
 WHERE node_id = @node_id AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(@since AS INTEGER);
+
+-- name: FailedStartsOnOtherNodes :many
+-- The Task's starts that failed on nodes other than @node_id since its last Dispatch that started before @id: the
+-- failures the start of @id on @node_id takes back from the Task and proves against their nodes (issue #2261).
+SELECT d.id, d.node_id FROM dispatches d
+WHERE d.task_id = @task_id AND d.status = 'failed' AND d.failure_class = 'start_failed' AND d.node_id <> @node_id
+  AND d.settled_at >= coalesce((SELECT max(s.started_at) FROM dispatches s
+                              WHERE s.task_id = @task_id AND s.id <> @id AND s.started_at IS NOT NULL), 0);
+
+-- name: CountProvenStartFailuresInARow :one
+-- The Tasks whose start failed on the node since a worker last started there, and that then started on another node
+-- (issue #2261): a failure the same Task did not get past elsewhere proves nothing about the node.
+SELECT CAST(count(DISTINCT d.task_id) AS INTEGER) FROM dispatches d
+WHERE d.node_id = @node_id AND d.status = 'failed' AND d.failure_class = 'start_failed'
+  AND d.settled_at > coalesce((SELECT max(s.started_at) FROM dispatches s
+                               WHERE s.node_id = @node_id AND s.started_at IS NOT NULL), -1)
+  AND EXISTS (SELECT 1 FROM dispatches o
+              WHERE o.task_id = d.task_id AND o.node_id <> d.node_id AND o.started_at >= d.settled_at);
+
+-- name: LastFailedStartOfNode :one
+SELECT result FROM dispatches
+WHERE node_id = @node_id AND status = 'failed' AND failure_class = 'start_failed'
+ORDER BY settled_at DESC, rowid DESC LIMIT 1;
 
 -- name: MarkDispatchDeclinedLowDisk :exec
 UPDATE dispatches SET declined_low_disk = 1 WHERE id = @id;
@@ -340,3 +363,9 @@ FROM dispatches d JOIN tasks t ON t.id = d.task_id
 WHERE d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
   AND d.settled_at >= @since
 GROUP BY t.profile, t.kind, d.role_chain, d.chain_entry;
+
+-- name: RecordDispatchResources :exec
+UPDATE dispatches
+SET memory_peak_bytes = @memory_peak_bytes, cpu_usec = @cpu_usec, cpu_user_usec = @cpu_user_usec,
+    cpu_system_usec = @cpu_system_usec
+WHERE id = @id;

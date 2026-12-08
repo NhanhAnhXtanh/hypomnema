@@ -144,7 +144,7 @@ func TestBotAskKeepsToTheList(t *testing.T) {
 	assert.True(t, may)
 }
 
-// Scenario: the limits. A different question to a Bot with one open is refused, a fifth open ask is refused, and a ninth
+// Scenario: the limits. A different question to a Bot with one open is refused, a fifth open ask is refused, and a 25th
 // ask of one chain is refused until the next input that is not an answer.
 func TestBotAskLimits(t *testing.T) {
 	t.Parallel()
@@ -174,7 +174,7 @@ func TestBotAskLimits(t *testing.T) {
 	require.ErrorAs(t, err, &refused)
 	require.ErrorIs(t, err, ErrConflict, "a fifth open ask is refused")
 
-	// A chain: eight asks answered one after the other, then the ninth is refused.
+	// A chain: 24 asks answered one after the other, then the 25th is refused.
 	s2, _, asked2, chat2 := asks(t)
 
 	for i := range MaxChainAsks {
@@ -185,14 +185,15 @@ func TestBotAskLimits(t *testing.T) {
 		require.NoError(t, err, "an answer is no input that resets the chain")
 	}
 
-	_, _, err = s2.AskBot(ctx, chat2.ID, asked2.ID, "The ninth?")
+	_, _, err = s2.AskBot(ctx, chat2.ID, asked2.ID, "The 25th?")
 	require.ErrorAs(t, err, &refused)
 	require.ErrorIs(t, err, ErrConflict)
+	assert.Contains(t, refused.Text, "24")
 
 	_, err = s2.AddChatMessages(ctx, chat2.ID, NewChatMessage{Role: ChatOwner, Text: "go on"})
 	require.NoError(t, err)
 
-	_, created, err := s2.AskBot(ctx, chat2.ID, asked2.ID, "The ninth, again?")
+	_, created, err := s2.AskBot(ctx, chat2.ID, asked2.ID, "The 25th, again?")
 	require.NoError(t, err)
 	assert.True(t, created, "the owner's message starts another chain")
 }
@@ -382,6 +383,43 @@ func TestAWorkChatIsLeftOutOfSearch(t *testing.T) {
 	asking, err := s.GetChat(ctx, chat.ID)
 	require.NoError(t, err)
 	assert.False(t, asking.Routine, "an answer's line is no Routine's prompt")
+}
+
+// Scenario (issue #2250, design note 4): <bot_question and <bot_answer lines are kind='wake', event_seq IS NULL,
+// to_coordinator=1, just like a Routine's prompt, so even when the question or answer starts with "Routine ",
+// GetChatMarks' m.text LIKE 'Routine %' must not mark either chat as a Routine.
+func TestBotQuestionAndAnswerDoNotTripRoutineMark(t *testing.T) {
+	t.Parallel()
+
+	s, _, asked, chat := asks(t)
+	ctx := t.Context()
+
+	ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Routine status check?")
+	require.NoError(t, err)
+
+	workMarks, err := s.read().GetChatMarks(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.Zero(t, workMarks.Routine, "<bot_question line must not trip GetChatMarks' Routine mark")
+	assert.NotZero(t, workMarks.Work)
+
+	_, _, err = s.SettleBotAsk(ctx, ask.ID, AskAnswered, "Routine completed cleanly")
+	require.NoError(t, err)
+
+	askingMarks, err := s.read().GetChatMarks(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.Zero(t, askingMarks.Routine, "<bot_answer line must not trip GetChatMarks' Routine mark")
+
+	workChat, err := s.GetChat(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.False(t, workChat.Routine)
+
+	askingChat, err := s.GetChat(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.False(t, askingChat.Routine)
+
+	mayAsk, err := s.ChatMayAsk(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.True(t, mayAsk)
 }
 
 // Scenario (review of PR #2252): a message queued in a work chat before its next ask is not moved in while the ask is

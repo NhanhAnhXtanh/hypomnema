@@ -83,7 +83,7 @@ func nonFastForward(output, refspec string) bool {
 //
 //nolint:gosec // the node fixes the commands, ref and remote
 func publishGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append(gitOptions(true), args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	out, err := cmd.Output()

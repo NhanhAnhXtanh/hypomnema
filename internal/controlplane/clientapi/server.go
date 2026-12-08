@@ -156,6 +156,8 @@ type Server struct {
 	larkChannels LarkChannels
 	// whatsAppChannels are the WhatsApp Channels' settings (issue #2153).
 	whatsAppChannels WhatsAppChannels
+	// zaloChannels are the Zalo Channels' settings (issue #2267).
+	zaloChannels ZaloChannels
 	// accounts shows the accounts with the state of their sign-ins and removes one; nil when the control plane
 	// wired none, and then an account shows what orchestration knows of it.
 	accounts Accounts

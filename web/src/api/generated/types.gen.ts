@@ -202,7 +202,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -221,6 +221,10 @@ export type Task = {
    * The base of the pull request it opens when it is not the Run's base.
    */
   pr_base?: string;
+  /**
+   * The node the Task names and runs only on (issue
+   */
+  node_id?: string;
 };
 
 /**
@@ -487,6 +491,10 @@ export type NewTask = {
    * With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the Run's base.
    */
   pr_base?: 'start_from' | 'run_base';
+  /**
+   * The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs on any node that is not named_only. Refused when no node has that id or name.
+   */
+  node?: string;
 };
 
 export type DispatchStatus = 'queued' | 'starting' | 'running' | 'stopping' | 'unknown' | 'stop_unknown' | 'succeeded' | 'failed' | 'gated' | 'canceled' | 'expired' | 'abandoned';
@@ -539,6 +547,22 @@ export type Dispatch = {
    * One line about the newest thing the worker said or did.
    */
   activity?: string;
+  /**
+   * The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+   */
+  memory_peak_bytes?: number;
+  /**
+   * The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+   */
+  cpu_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+   */
+  cpu_user_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+   */
+  cpu_system_usec?: number;
 };
 
 export type TranscriptItemKind = 'message' | 'reasoning' | 'tool_call' | 'tool_result' | 'notice';
@@ -711,6 +735,10 @@ export type Node = {
    * The node's optional cap on the Dispatches it runs at once; left out for none, when the requests of its Dispatches against its allocatable decide (issue #731).
    */
   max_dispatches?: number;
+  /**
+   * The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however free it is.
+   */
+  named_only: boolean;
   reserved: Resources;
   allocatable: Resources;
   requested: Resources;
@@ -729,7 +757,14 @@ export type Node = {
   tools?: Array<NodeTool>;
   machine?: NodeMachine;
   last_seen_at?: string;
+  /**
+   * When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+   */
   unavailable_at?: string;
+  /**
+   * Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+   */
+  unavailable_reason?: 'expired' | 'start_failed';
   connected: boolean;
   /**
    * The node said at its last connect that it opens a terminal when asked. Left out for a node whose version has none or whose own configuration turned it off.
@@ -773,6 +808,10 @@ export type NodeChange = {
    */
   max_dispatches?: number;
   reserved?: Resources;
+  /**
+   * Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries, hand-offs and recovery never go there. What it runs goes on.
+   */
+  named_only?: boolean;
 };
 
 export type NewTerminal = {
@@ -1952,6 +1991,10 @@ export type NewNode = {
    * With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
    */
   device?: 'android';
+  /**
+   * The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+   */
+  named_only?: boolean;
 };
 
 export type CreatedNode = {
@@ -1960,6 +2003,22 @@ export type CreatedNode = {
    * The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left out for a provider's machine, which gets its token at first boot.
    */
   token?: string;
+};
+
+export type NewNodeToken = {
+  /**
+   * What the token is for, as `hypomnema nodes token list` shows it.
+   */
+  name: string;
+};
+
+export type CreatedNodeToken = {
+  id: string;
+  name: string;
+  /**
+   * The token itself. It is shown only here; only its hash is kept.
+   */
+  token: string;
 };
 
 export type MachineProvider = {
@@ -2561,9 +2620,9 @@ export type WhatsAppChannelList = {
 };
 
 /**
- * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+ * Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
  */
-export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'everyone';
+export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'groups' | 'everyone';
 
 export type WhatsAppChannelSettings = {
   /**
@@ -2641,6 +2700,129 @@ export type WhatsAppChannelGroup = {
 export type WhatsAppChannelGroupSettings = {
   enabled?: boolean;
   always?: boolean;
+};
+
+/**
+ * A Zalo Channel as the owner set it up, and whether it is connected: a bot of the Zalo Bot Platform, never the owner's own Zalo.
+ */
+export type ZaloChannel = {
+  /**
+   * The Channel's name.
+   */
+  name: string;
+  /**
+   * The id of the Bot a chat opened through the Channel talks with.
+   */
+  bot: string;
+  /**
+   * The Zalo bot's id
+   */
+  bot_id: string;
+  mode: ZaloChannelMode;
+  /**
+   * The owner's Zalo user id, by which his messages are known; empty until he names it.
+   */
+  owner: string;
+  /**
+   * Whether the Channel takes messages.
+   */
+  enabled: boolean;
+  /**
+   * Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group never has one.
+   */
+  web_link: boolean;
+  /**
+   * Whether the bot's updates are being taken.
+   */
+  connected: boolean;
+  /**
+   * Whether updates come by a webhook at the control plane's public address; false: by polling, as the control plane has no public address.
+   */
+  webhook: boolean;
+  /**
+   * The bot the connection was opened as, when the Channel's token was changed since: the control plane must start again to use the new one.
+   */
+  connected_bot_id?: string;
+  /**
+   * Why the last attempt to connect failed.
+   */
+  last_error?: string;
+  people: Array<ZaloChannelPerson>;
+  /**
+   * The Zalo groups someone named the bot in, the most recently asked first.
+   */
+  groups: Array<ZaloChannelGroup>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ZaloChannelList = {
+  data: Array<ZaloChannel>;
+};
+
+/**
+ * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the bot. In a group that is on, the same choice applies to each member.
+ */
+export type ZaloChannelMode = 'owner' | 'allowlist' | 'everyone';
+
+export type ZaloChannelSettings = {
+  /**
+   * The owner's Zalo user id, which the bot tells him when he writes to it.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: ZaloChannelMode;
+  enabled?: boolean;
+  web_link?: boolean;
+};
+
+export type ZaloChannelPerson = {
+  /**
+   * Their Zalo user id.
+   */
+  user_id: string;
+  /**
+   * Their name as their messages gave it; empty when none was seen.
+   */
+  name: string;
+  created_at: string;
+};
+
+export type NewZaloChannelPerson = {
+  /**
+   * Their Zalo user id, which the bot tells them when they write to it.
+   */
+  who: string;
+};
+
+/**
+ * A Zalo group someone named the Channel's bot in; Zalo's Bot API lists no groups.
+ */
+export type ZaloChannelGroup = {
+  /**
+   * The group's id at Zalo.
+   */
+  chat_id: string;
+  /**
+   * The group's name; empty
+   */
+  name: string;
+  /**
+   * Whether the bot answers in the group. A group is off until the owner switches it on.
+   */
+  enabled: boolean;
+  /**
+   * When someone last asked the bot in the group; absent when nobody has.
+   */
+  asked_at?: string;
+  created_at: string;
+};
+
+export type ZaloChannelGroupSettings = {
+  enabled: boolean;
 };
 
 export type IntegrationList = {
@@ -3401,6 +3583,10 @@ export type Repo = {
    */
   ssh_host_key?: string;
   /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+   */
+  review_status: boolean;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
@@ -3474,6 +3660,10 @@ export type NewRepo = {
    * The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
    */
   ssh_host_key?: string;
+  /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+   */
+  review_status?: boolean;
 };
 
 export type NodeList = {
@@ -4652,7 +4842,7 @@ export type GatewayRequest = {
   error?: string;
   cooling_code?: CoolingCode;
   /**
-   * Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+   * Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
    */
   moved_on_reason?: string;
   /**
@@ -5035,7 +5225,7 @@ export type GatewayModelAttributes = {
 };
 
 /**
- * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+ * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
  */
 export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'opencode_go' | 'qoder' | 'unknown';
 
@@ -5595,7 +5785,7 @@ export type Routine = {
    */
   announce: boolean;
   /**
-   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>, or zalo-channel:<channel>:<chat id> from the bot of a Zalo Channel of the Routine's Bot (issue #2267); absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
    */
   deliver?: Array<string>;
   /**
@@ -8076,6 +8266,24 @@ export type LarkChannelSettingsWritable = {
   web_link?: boolean;
 };
 
+export type ZaloChannelSettingsWritable = {
+  /**
+   * The bot's token from Zalo Bot Creator; needed for a new Channel.
+   */
+  token?: string;
+  /**
+   * The owner's Zalo user id, which the bot tells him when he writes to it.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: ZaloChannelMode;
+  enabled?: boolean;
+  web_link?: boolean;
+};
+
 /**
  * An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced), or a remote MCP server (address, headers and its timeouts).
  */
@@ -9473,6 +9681,33 @@ export type UpdateNodeResponses = {
 };
 
 export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
+
+export type CreateNodeTokenData = {
+  body: NewNodeToken;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/nodes/{node_id}/tokens';
+};
+
+export type CreateNodeTokenErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateNodeTokenError = CreateNodeTokenErrors[keyof CreateNodeTokenErrors];
+
+export type CreateNodeTokenResponses = {
+  /**
+   * The token, with its secret.
+   */
+  201: CreatedNodeToken;
+};
+
+export type CreateNodeTokenResponse = CreateNodeTokenResponses[keyof CreateNodeTokenResponses];
 
 export type DrainNodeData = {
   body?: never;
@@ -11488,6 +11723,219 @@ export type SetWhatsAppChannelGroupResponses = {
 };
 
 export type SetWhatsAppChannelGroupResponse = SetWhatsAppChannelGroupResponses[keyof SetWhatsAppChannelGroupResponses];
+
+export type ListZaloChannelsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/channels/zalo';
+};
+
+export type ListZaloChannelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListZaloChannelsError = ListZaloChannelsErrors[keyof ListZaloChannelsErrors];
+
+export type ListZaloChannelsResponses = {
+  /**
+   * The Channels.
+   */
+  200: ZaloChannelList;
+};
+
+export type ListZaloChannelsResponse = ListZaloChannelsResponses[keyof ListZaloChannelsResponses];
+
+export type DeleteZaloChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type DeleteZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteZaloChannelError = DeleteZaloChannelErrors[keyof DeleteZaloChannelErrors];
+
+export type DeleteZaloChannelResponses = {
+  /**
+   * The Channel is forgotten.
+   */
+  204: void;
+};
+
+export type DeleteZaloChannelResponse = DeleteZaloChannelResponses[keyof DeleteZaloChannelResponses];
+
+export type GetZaloChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type GetZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetZaloChannelError = GetZaloChannelErrors[keyof GetZaloChannelErrors];
+
+export type GetZaloChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: ZaloChannel;
+};
+
+export type GetZaloChannelResponse = GetZaloChannelResponses[keyof GetZaloChannelResponses];
+
+export type PutZaloChannelData = {
+  body: ZaloChannelSettingsWritable;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type PutZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutZaloChannelError = PutZaloChannelErrors[keyof PutZaloChannelErrors];
+
+export type PutZaloChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: ZaloChannel;
+};
+
+export type PutZaloChannelResponse = PutZaloChannelResponses[keyof PutZaloChannelResponses];
+
+export type AddZaloChannelPersonData = {
+  body: NewZaloChannelPerson;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/people';
+};
+
+export type AddZaloChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AddZaloChannelPersonError = AddZaloChannelPersonErrors[keyof AddZaloChannelPersonErrors];
+
+export type AddZaloChannelPersonResponses = {
+  /**
+   * The person.
+   */
+  200: ZaloChannelPerson;
+};
+
+export type AddZaloChannelPersonResponse = AddZaloChannelPersonResponses[keyof AddZaloChannelPersonResponses];
+
+export type RemoveZaloChannelPersonData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The person's Zalo user id.
+     */
+    person: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/people/{person}';
+};
+
+export type RemoveZaloChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RemoveZaloChannelPersonError = RemoveZaloChannelPersonErrors[keyof RemoveZaloChannelPersonErrors];
+
+export type RemoveZaloChannelPersonResponses = {
+  /**
+   * The person is off the list.
+   */
+  204: void;
+};
+
+export type RemoveZaloChannelPersonResponse = RemoveZaloChannelPersonResponses[keyof RemoveZaloChannelPersonResponses];
+
+export type SetZaloChannelGroupData = {
+  body: ZaloChannelGroupSettings;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The group's id at Zalo.
+     */
+    group: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/groups/{group}';
+};
+
+export type SetZaloChannelGroupErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetZaloChannelGroupError = SetZaloChannelGroupErrors[keyof SetZaloChannelGroupErrors];
+
+export type SetZaloChannelGroupResponses = {
+  /**
+   * The group.
+   */
+  200: ZaloChannelGroup;
+};
+
+export type SetZaloChannelGroupResponse = SetZaloChannelGroupResponses[keyof SetZaloChannelGroupResponses];
 
 export type ListMessagingChatsData = {
   body?: never;

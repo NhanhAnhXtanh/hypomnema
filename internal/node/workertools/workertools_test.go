@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -162,6 +164,50 @@ func TestFinishIsRecordedInTheBridge(t *testing.T) {
 		"name": "finish", "arguments": map[string]any{},
 	}})
 	assert.Contains(t, text(t, c.read()), "needs a summary")
+}
+
+// Scenario (issue #2278): the control plane follows only the pull requests a
+// report's evidence names, so finish refuses a summary that names one the
+// evidence does not, and records nothing; with it in the evidence, or with no
+// pull or merge request in the summary, the report is recorded.
+func TestFinishRefusesAPullRequestNamedOnlyInTheSummary(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mr = "https://git.example/mobility/vmap-cdp/-/merge_requests/43"
+		pr = "https://github.com/kl3inIT/second-bite/pull/7"
+	)
+
+	finish := func(summary string, evidence []map[string]string) (string, bool) {
+		c := newClient(t)
+		c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+			"name": "finish", "arguments": map[string]any{"summary": summary, "evidence": evidence},
+		}})
+		reply := text(t, c.read())
+
+		_, ok, err := bridge.Finished(c.dir)
+		require.NoError(t, err)
+
+		return reply, ok
+	}
+
+	reply, ok := finish("Opened "+mr+".", []map[string]string{{"kind": "commit", "ref": "0123abcd"}})
+	assert.False(t, ok, "nothing is recorded")
+	assert.Contains(t, reply, mr)
+	assert.Contains(t, reply, "evidence")
+
+	reply, ok = finish("Opened "+pr+" and "+mr+".", []map[string]string{{"kind": "pull_request", "ref": pr}})
+	assert.False(t, ok, "one of two is missing from the evidence")
+	assert.Contains(t, reply, mr)
+	assert.NotContains(t, reply, pr)
+
+	_, ok = finish("Opened "+mr+", green; see "+pr+".", []map[string]string{
+		{"kind": "pull_request", "ref": mr}, {"kind": "pull_request", "ref": "kl3inIT/second-bite#7"},
+	})
+	assert.True(t, ok, "each is in the evidence, the GitHub one by its short form")
+
+	_, ok = finish("Fixed it; CI https://github.com/kl3inIT/second-bite/actions/runs/1 is green.", nil)
+	assert.True(t, ok, "no pull or merge request in the summary")
 }
 
 // Scenario: the worker asks and waits. Progress notifications keep the call
@@ -528,4 +574,47 @@ func TestTheNodesOwnToolsAreListedAndCalled(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "done", final.Summary)
+}
+
+// Scenario: publish_branch polls published/<id> while the reply cannot be read
+// yet (for instance while being renamed into place on Windows). Instead of
+// failing the tool call on the transient error, it retries on the next poll
+// and returns the reply once readable (issue #2378).
+func TestPublishBranchRetriesUnreadableReply(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, bridge.EnablePublish(dir))
+
+	c := newClientIn(t, dir)
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": "publish_branch", "arguments": map[string]any{},
+	}})
+
+	var requests []string
+
+	require.Eventually(t, func() bool {
+		var err error
+		requests, err = bridge.PublishRequests(dir)
+
+		return err == nil && len(requests) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
+	publishedDir := filepath.Join(dir, "published")
+	require.NoError(t, os.MkdirAll(publishedDir, 0o700))
+
+	replyPath := filepath.Join(publishedDir, requests[0])
+	require.NoError(t, os.WriteFile(replyPath, []byte("{"), 0o600))
+
+	_, _, err := bridge.Published(dir, requests[0])
+	require.Error(t, err)
+
+	// Give the server's 10 ms poll loop time to observe the unreadable file.
+	time.Sleep(40 * time.Millisecond)
+
+	raw, err := json.Marshal(bridge.PublishResult{Message: "Pushed at abc123."})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(replyPath, raw, 0o600))
+
+	assert.Equal(t, "Pushed at abc123.", text(t, c.read()))
 }

@@ -71,6 +71,8 @@ func TestEachKindOfHostHasItsOwnWays(t *testing.T) {
 	repo := Repo{GitHubHost, "kl3inIT/hypomnema"}
 	assert.Equal(t, "https://github.com/kl3inIT/hypomnema.git", gh.CloneURL(repo))
 	assert.Equal(t, "gh pr create --base main --head hyp/tsk_1", gh.OpenCommand("main", "hyp/tsk_1"))
+	assert.Equal(t, "gh pr create --base main --head fork-owner:hyp/tsk_1",
+		gh.OpenCommand("main", "fork-owner:hyp/tsk_1"))
 	assert.Equal(t, `gh pr create --base 'release/$next' --head 'team'"'"'s/feature'`,
 		gh.OpenCommand("release/$next", "team's/feature"))
 	assert.Equal(t, "https://github.com/kl3inIT/hypomnema/pull/78", gh.RequestURL(repo, 78))

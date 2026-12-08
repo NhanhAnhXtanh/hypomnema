@@ -120,7 +120,7 @@ func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profil
 			gateway = profilestore.ThroughGateway(row.Kind) && !signsIn
 		}
 
-		a := pl.availability(pr.Runtime, gateway, accounts)
+		a := pl.availability(pr.Runtime, gateway, accounts, where{})
 		profiles[i].Availability = &a
 	}
 
@@ -308,7 +308,7 @@ func resolveNew(ctx context.Context, q *store.Queries, task store.Task, v store.
 	}
 
 	if chain := profileChain(v, task); len(chain) > 0 {
-		return resolveRoleEntry(ctx, q, v, task, chain, 0)
+		return resolveFirstRoleEntry(ctx, q, v, task, chain, 0)
 	}
 
 	return resolveVersion(ctx, q, task, v)

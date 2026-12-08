@@ -511,3 +511,99 @@ func TestAStopOfAnEarlierTurnIsNotTheEndOfARedeliveredQuestion(t *testing.T) {
 	assert.Equal(t, orchestration.AskAnswered, got.State)
 	assert.Equal(t, "Two", got.Answer)
 }
+
+// Scenario (issue #2250, review of PR #2252): a half reply kept before a restart, while turn_started_at is still set
+// and no pi runs, must not settle the follower (condition c). Even when last_turn_at is already at or after delivered_at
+// (so condition d alone would hold), an open turn keeps the ask pending until it settles.
+func TestAHalfReplyBeforeRestartWithOpenTurnDoesNotSettle(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ask := w.ask("Q?")
+	w.read(ask)
+	w.start(ask)
+	w.reply(ask, "Half of an answ")
+
+	// Restart: pi is gone (Working == false), a fresh follower starts, and turn_started_at is still set.
+	w.pi.working[ask.WorkChat] = false
+	restarted := botasks.New(w.svc, botasks.Config{
+		Coordinator: w.pi, Now: w.clock.Now, Logger: slog.New(slog.DiscardHandler),
+	})
+	restarted.Follow(t.Context())
+	assert.Equal(t, orchestration.AskPending, w.state(ask).State, "half reply before restart must not settle")
+
+	// Pin condition (c) directly: even if last_turn_at >= delivered_at (condition d holds), an open turn
+	// (turn_started_at set) with a half reply must still not settle.
+	w.settle(ask)
+	w.start(ask)
+	w.reply(ask, "Half of the continued answ")
+
+	progress, err := w.svc.BotAskProgress(t.Context(), ask)
+	require.NoError(t, err)
+	require.NotNil(t, progress.Delivered)
+	require.NotNil(t, progress.LastTurnAt)
+	require.False(t, progress.LastTurnAt.Before(*progress.Delivered), "condition d holds")
+	require.True(t, progress.TurnOpen, "turn_started_at is set")
+
+	restarted.Follow(t.Context())
+	assert.Equal(t, orchestration.AskPending, w.state(ask).State,
+		"open turn blocks settling even when last_turn_at >= delivered_at")
+
+	w.reply(ask, "The complete answer")
+	w.settle(ask)
+	restarted.Follow(t.Context())
+
+	got := w.state(ask)
+	assert.Equal(t, orchestration.AskAnswered, got.State)
+	assert.Equal(t, "The complete answer", got.Answer)
+}
+
+// Scenario (issue #2250, review of PR #2252): in the window between markRead (MarkDeliveredSeqs) and agent_start
+// (MarkChatTurn), the question is delivered, nothing is undelivered, and turn_started_at is still clear. The follower
+// must not settle the ask in that window, on either a fresh work chat or one with an earlier settled turn.
+func TestTheMarkReadAgentStartWindowDoesNotSettle(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	// Fresh work chat: markRead has run, agent_start has not.
+	first := w.ask("First?")
+	w.clock.add(time.Second)
+	require.NoError(t, w.svc.MarkDeliveredSeqs(ctx, first.WorkChat, []int64{first.AskedSeq}))
+
+	progress, err := w.svc.BotAskProgress(ctx, first)
+	require.NoError(t, err)
+	require.NotNil(t, progress.Delivered)
+	require.False(t, progress.TurnOpen)
+	w.follow()
+	assert.Equal(t, orchestration.AskPending, w.state(first).State, "fresh chat in markRead/agent_start window")
+
+	w.start(first)
+	w.reply(first, "One")
+	w.settle(first)
+	w.follow()
+	require.Equal(t, orchestration.AskAnswered, w.state(first).State)
+
+	// Reused work chat with an earlier last_turn_at: markRead has run, agent_start has not.
+	second := w.ask("Second?")
+	w.clock.add(time.Second)
+	require.NoError(t, w.svc.MarkDeliveredSeqs(ctx, second.WorkChat, []int64{second.AskedSeq}))
+
+	progress, err = w.svc.BotAskProgress(ctx, second)
+	require.NoError(t, err)
+	require.NotNil(t, progress.Delivered)
+	require.NotNil(t, progress.LastTurnAt)
+	require.False(t, progress.TurnOpen)
+	w.follow()
+	assert.Equal(t, orchestration.AskPending, w.state(second).State, "reused chat in markRead/agent_start window")
+
+	w.start(second)
+	w.reply(second, "Two")
+	w.settle(second)
+	w.follow()
+
+	got := w.state(second)
+	assert.Equal(t, orchestration.AskAnswered, got.State)
+	assert.Equal(t, "Two", got.Answer)
+}

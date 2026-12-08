@@ -71,6 +71,42 @@ func ValidHost(s string) bool {
 	return hostPattern.MatchString(s) && strings.Contains(s, ".") && !strings.Contains(s, "..")
 }
 
+// HasHost reports whether s explicitly names a git host (an https URL or git's
+// user@host:path form).
+func HasHost(s string) bool {
+	s = strings.TrimSpace(s)
+
+	return strings.Contains(s, "://") || scpPattern.MatchString(s)
+}
+
+// ParseBare reads a repository path given without a host (owner/name or
+// group/subgroup/project), dropping any surrounding "/" and trailing ".git".
+func ParseBare(s string) (string, error) {
+	path := strings.TrimSuffix(strings.Trim(strings.TrimSpace(s), "/"), ".git")
+	if !validPath(path) {
+		return "", fmt.Errorf("%w: %q is not owner/name or the URL of a repository", ErrInvalid, strings.TrimSpace(s))
+	}
+
+	return path, nil
+}
+
+// ForHost combines a host and a repository path (as ParseBare returns it) and
+// checks that the path is valid on that host.
+func ForHost(host, path string) (Repo, error) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	path = strings.TrimSuffix(strings.Trim(strings.TrimSpace(path), "/"), ".git")
+
+	if !ValidHost(host) || !validPath(path) {
+		return Repo{}, fmt.Errorf("%w: %q is not owner/name or the URL of a repository", ErrInvalid, path)
+	}
+
+	if host == GitHubHost && strings.Count(path, "/") != 1 {
+		return Repo{}, fmt.Errorf("%w: a GitHub repository is owner/name, not %q", ErrInvalid, path)
+	}
+
+	return Repo{Host: host, Path: path}, nil
+}
+
 // Parse reads a repository as the owner or a coordinator gives it: owner/name
 // (GitHub, as before hosts existed), an https URL, or git's user@host:path
 // form. A trailing ".git" and "/" are dropped. It does not say whether the
@@ -229,7 +265,7 @@ func (github) OpenCommand(base, branch string) string {
 	return "gh pr create --base " + shellWord(base) + " --head " + shellWord(branch)
 }
 
-var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./:-]+$`)
 
 func shellWord(value string) string {
 	if plainShellWord.MatchString(value) {

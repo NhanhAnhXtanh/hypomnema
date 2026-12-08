@@ -77,6 +77,27 @@ func fakeCodex(mode string) int {
 		})
 
 		return 1
+	case "rate_limited_429":
+		emit(out, map[string]any{"type": "error", "message": "Reconnecting... 1/1 (" + retryLimit429Message + ")"})
+		emit(out, map[string]any{"type": "error", "message": retryLimit429Message})
+		emit(out, map[string]any{
+			"type": "turn.failed", "error": map[string]any{"message": retryLimit429Message},
+		})
+
+		return 1
+	case "stream_resumed":
+		emit(out, map[string]any{"type": "error", "message": streamReconnectMessage})
+		_ = bridge.Finish(bridgeDir(), bridge.Final{
+			Summary:  "added the button",
+			Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "kl3inIT/second-bite#7"}},
+		})
+	case "bad_gateway":
+		emit(out, map[string]any{"type": "error", "message": badGateway502Message})
+		emit(out, map[string]any{
+			"type": "turn.failed", "error": map[string]any{"message": badGateway502Message},
+		})
+
+		return 1
 	case "overflow":
 		emit(out, map[string]any{"type": "error", "message": overflowMessage})
 		emit(out, map[string]any{"type": "turn.failed", "error": map[string]any{"message": overflowMessage}})
@@ -100,6 +121,19 @@ func fakeCodex(mode string) int {
 // limitMessage is how the Codex CLI ends a turn on the gateway's usage limit
 // (issue #756): seen of codex-cli 0.169.0 against the gateway's answer.
 const limitMessage = "You’ve hit your usage limit. Try again at Nov 20th, 2099 1:12 PM."
+
+// retryLimit429Message is how codex-cli 0.174.0 ends a turn on a plain HTTP 429
+// with Retry-After after stream_max_retries=1 (issue #2318).
+const retryLimit429Message = "exceeded retry limit, last status: 429 Too Many Requests"
+
+// streamReconnectMessage is how codex-cli 0.174.0 reports a mid-stream SSE drop before
+// reconnecting and completing the turn with stream_max_retries=1 (issue #2318).
+const streamReconnectMessage = "Reconnecting... 1/1 (stream disconnected before completion: " +
+	"stream closed before response.completed)"
+
+// badGateway502Message is how codex-cli 0.174.0 ends a turn after HTTP 502 exhausts
+// request_max_retries (issue #2318).
+const badGateway502Message = "unexpected status 502 Bad Gateway: <html>502 Bad Gateway</html>"
 
 // overflowMessage is how the Codex CLI ends a turn whose thread outgrew the
 // model's context window (codex-rs/protocol/src/error.rs:146-149), as the
@@ -177,7 +211,7 @@ func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	return nil
 }
 
-func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Exited(context.Context, nodeproto.Exited) error {
 	r.mu.Lock()
 	r.exited++
 	r.mu.Unlock()
@@ -186,7 +220,7 @@ func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
 	return nil
 }
 
-func (r *reporter) Stopped(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Stopped(context.Context, nodeproto.Stopped) error {
 	r.mu.Lock()
 	r.stopped++
 	r.mu.Unlock()
@@ -296,6 +330,9 @@ func TestACodexWorkerRunsThroughTheGateway(t *testing.T) {
 		`model_providers.hypomnema.base_url="https://hypomnema.example/v1"`,
 		`model_providers.hypomnema.env_key="HYPOMNEMA_MODEL_KEY"`,
 		`model_providers.hypomnema.wire_api="responses"`,
+		`model_providers.hypomnema.supports_websockets=false`,
+		`model_providers.hypomnema.request_max_retries=6`,
+		`model_providers.hypomnema.stream_max_retries=1`,
 		`model_providers.hypomnema.supports_standalone_web_search=true`,
 		`model="gpt-sol"`,
 		`model_reasoning_effort="xhigh"`,
@@ -342,7 +379,8 @@ func TestHowACodexTurnEnds(t *testing.T) {
 	t.Parallel()
 
 	for mode, want := range map[string]string{
-		"refused": "start_failed", "limited": "rate_limited", "nofinish": "worker_error",
+		"refused": "start_failed", "limited": "rate_limited", "rate_limited_429": "rate_limited",
+		"bad_gateway": "worker_error", "nofinish": "worker_error",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -357,6 +395,22 @@ func TestHowACodexTurnEnds(t *testing.T) {
 			assert.False(t, r.finished[0].ContextOverflow)
 		})
 	}
+
+	// A mid-stream SSE drop (e.g. a control-plane restart) emits a transient Reconnecting... error
+	// before succeeding on retry; turn.completed clears it so the worker still finishes cleanly (issue #2318).
+	t.Run("stream_resumed", func(t *testing.T) {
+		t.Parallel()
+
+		g := newRig(t, "stream_resumed")
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+		r.wait(t)
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class)
+		assert.Equal(t, "added the button", r.finished[0].Summary)
+		assert.Equal(t, &nodeproto.Usage{Input: 1200, Output: 300, CacheRead: 9000}, r.finished[0].Usage)
+	})
 
 	// A thread that outgrew the window is the worker's failure, said to be one, so the next Dispatch starts a
 	// new thread instead of resuming this one (issue #1052).

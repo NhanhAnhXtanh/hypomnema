@@ -25,6 +25,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
@@ -367,6 +368,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return err
 		})
 	tokens.app = app
+	svc.WithRepoAccess(tokens)
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
 	sshKey := &gitSSHKey{vault: secrets}
@@ -518,8 +520,15 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 	defer waSessions.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
 
+	// A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's own Zalo: its updates come to
+	// the webhook served here at the public address, or by polling when there is none.
+	zaloChannel := zalochannel.New(zalochannel.Config{
+		PublicURL: cfg.PublicURL, HTTP: &http.Client{}, Logger: logger,
+	})
+	zaloChannel.Register(mux)
+
 	registry, err := channels.NewRegistry(larkchannel.LarkChannel{},
-		wachannel.New(wachannel.Sessions{Sessions: waSessions}))
+		wachannel.New(wachannel.Sessions{Sessions: waSessions}), zaloChannel)
 	if err != nil {
 		return fmt.Errorf("registering the channels: %w", err)
 	}
@@ -537,12 +546,17 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	larkSettings := larkchannel.NewService(channels.NewService(channelData, secrets, runtime))
+	zaloSettings := zalochannel.NewService(channels.NewService(channelData, secrets, runtime), zaloChannel)
 	whatsAppSettings := wachannel.NewService(channels.NewService(channelData, secrets, runtime), waSessions,
 		platform.SystemClock{}, platform.NewID)
 
 	// A node still out of disk after trimming its caches, and its recovery, are told to the owner as a failing
 	// Routine is (issue #1017).
 	nodes.WithDiskAlerts(tellDiskAlert(svc, runtime, logger))
+
+	// So is a node marked for failed starts, and the mark clearing (issue #2261); told apart from the node's report or
+	// hello, which do not wait for a channel, while keeping one node's notices in order (issue #2374).
+	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
@@ -595,8 +609,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		cfg: cfg, svc: svc, secrets: secrets, referrers: referrers, sup: sup, gw: gw, gatewayServer: gatewayServer,
 		tokens: tokens, sshKey: sshKey, app: app, machineMgr: machineMgr, nodes: nodes, bots: bots,
 		integrations: integrations, proxyInbox: proxyInbox, agents: agents, larkSettings: larkSettings,
-		whatsAppSettings: whatsAppSettings, routineRunner: routineRunner, looks: looks, meetingWork: meetingWork,
-		media: media, listen: listen,
+		whatsAppSettings: whatsAppSettings, zaloSettings: zaloSettings, routineRunner: routineRunner, looks: looks,
+		meetingWork: meetingWork, media: media, listen: listen,
 		clis: clis, coordSync: coordSync, alerts: alerts, egressResolver: egressResolver, pusher: pusher,
 		logger: logger,
 	}); err != nil {

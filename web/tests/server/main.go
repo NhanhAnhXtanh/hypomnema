@@ -79,6 +79,12 @@ func run() error {
 		"HYPOMNEMA_VAULT_ACTIVE_KEY_ID": "browser-tests",
 	}
 
+	// The Windows app's smoke test serves it behind HTTPS at an address of its own (apps/windows/tests/smoke.mjs),
+	// which the GitHub App's manifest and its pages must name.
+	if public := os.Getenv("HYPOMNEMA_PUBLIC_URL"); public != "" {
+		env["HYPOMNEMA_PUBLIC_URL"] = public
+	}
+
 	cfg, err := controlplane.LoadConfig(func(name string) string { return env[name] })
 	if err != nil {
 		return err

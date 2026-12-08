@@ -352,7 +352,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		}
 
 		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
-		code, moves := targetMovesOn(resp)
+		code, moves := targetMovesOn(ctx, resp)
 		s.noteBreakerOutcome(a.upstream.Provider, a.upstream.Model, probe, resp, code, nil)
 		if moves && !last {
 			record.movedOn(code)
@@ -365,7 +365,11 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		case resp.StatusCode < 200 || resp.StatusCode > 299:
 			record.Outcome = OutcomeUpstreamError
 
-			record.Error = errorText(passMessagesRefusal(w, resp))
+			body := passMessagesRefusal(w, resp)
+			record.Error = errorText(body)
+			if refusedForPolicy(body) {
+				record.Refusal = RefusalPolicy
+			}
 		case !a.claude:
 			s.relayFromChat(w, r, call, model.Name, resp, record)
 		case call.req.Stream && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"):
