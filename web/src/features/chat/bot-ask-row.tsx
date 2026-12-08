@@ -55,7 +55,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             />
           }
           label={
-            <span className="break-words">
+            <span className="line-clamp-2 break-words" title={ask.question}>
               <span className="font-medium">{label}:</span>
               <span className="ms-1.5 text-foreground/80">{ask.question}</span>
             </span>

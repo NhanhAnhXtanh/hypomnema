@@ -283,3 +283,75 @@ test("a waiting ask turns to answered in the open chat", async ({ page }) => {
   await expect(page.getByText("31 invoices")).toBeVisible()
   await shot(page, "bot-ask-answered-live")
 })
+
+// Scenario (issue #2399): a long question is clamped to two lines in the ask row on desktop and phone.
+test("a long question is clamped in the ask row", async ({ page }) => {
+  const longQuestion =
+    "Can you break down November revenue by region, compare it against the revised Q4 forecast, list every overdue enterprise invoice above 50 million VND, note which customers asked for payment-term extensions this week, and flag any credit memos still waiting on finance sign-off before the board packet goes out?"
+  const longAsk: Ask = { id: "ask_long", state: "pending", question: longQuestion }
+  const longLines = [
+    analystLines[0]!,
+    {
+      seq: 2,
+      chat_id: "cht_analyst",
+      role: "system",
+      kind: "wake",
+      text: `Asked Finance: ${longQuestion}`,
+      display_text: `Asked Finance: ${longQuestion}`,
+      bot_ask: askCard(longAsk, "cht_work_long"),
+      created_at: ago(30),
+    },
+  ]
+
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
+
+    if (path === "/chats/cht_analyst/stream") {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: longLines
+          .map(
+            (m) =>
+              `id: ${(m as { seq: number }).seq}\nevent: message\ndata: ${JSON.stringify(m)}\n\n`,
+          )
+          .join(""),
+      })
+    }
+    if (path === "/chats/cht_analyst/messages")
+      return json({ data: [], next_after: 0, has_more: false })
+    if (path === "/chats/cht_analyst")
+      return json(chat("cht_analyst", "analyst", "Monthly summary"))
+    switch (path) {
+      case "/me":
+        return json({ id: "usr_1", name: "admin", kind: "owner" })
+      case "/push/subscriptions":
+        return json({ public_key: "BKey", data: [] })
+      case "/chats":
+        return json({ data: [chat("cht_analyst", "analyst", "Monthly summary")] })
+      case "/bots":
+        return json({ data: [bot("analyst", 0), bot("finance", 1)] })
+      case "/events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
+      case "/tasks":
+        return json({ data: [], runs: [], after: 0 })
+      default:
+        return json({ data: [] })
+    }
+  })
+
+  await page.goto("/chats/cht_analyst")
+  const row = page.getByRole("note", { name: "Asked Finance: waiting" })
+  await expect(row).toBeVisible()
+
+  const clamped = row.getByTitle(longQuestion)
+  await expect(clamped).toBeVisible()
+  const overflow = await clamped.evaluate((el) => ({
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }))
+  expect(overflow.scrollHeight).toBeGreaterThan(overflow.clientHeight)
+  await shot(page, "bot-ask-long-question")
+})
