@@ -894,7 +894,7 @@ func (c *session) push(ctx context.Context) error {
 		delete(c.identityWaits, o.DispatchID)
 		delete(c.identityDeadline, o.DispatchID)
 
-		// So is the gateway's key: made now, for this Dispatch and its model only.
+		// So is the gateway's key: made now, for this Dispatch (reaching every gateway model, issue #2400).
 		if c.srv.modelKey != nil && o.AccountRef == profilestore.GatewayAccountRef {
 			if key, ok := c.srv.modelKey(ctx, o.DispatchID, o.Model); ok {
 				o.ModelKey = key
@@ -1080,6 +1080,7 @@ func (c *session) stats(ctx context.Context, payload json.RawMessage) {
 		err = c.srv.svc.NodeStats(ctx, c.nodeID, orchestration.SystemStats{
 			CPUPercent: hb.Stats.CPUPercent, MemoryUsedBytes: hb.Stats.MemoryUsedBytes,
 			DiskUsedBytes: hb.Stats.DiskUsedBytes, Load1: hb.Stats.Load1, GPUs: gpusOf(hb.Stats.GPUs),
+			WorkersCPUPercent: hb.Stats.WorkersCPUPercent, WorkersMemoryBytes: hb.Stats.WorkersMemoryBytes,
 		})
 	}
 

@@ -77,4 +77,19 @@ describe("a Bot's question row", () => {
       "/chats/cht_a",
     )
   })
+
+  test("clamps a long question to two lines and keeps the full text in title", () => {
+    const longQuestion =
+      "Can you break down November revenue by region, compare it against the revised Q4 forecast, list every overdue enterprise invoice above 50 million VND, and flag any credit memos still waiting on finance sign-off?"
+    const base = line("cht_a", "pending")
+    drawn({
+      ...base,
+      text: `Asked Bao: ${longQuestion}`,
+      bot_ask: { ...base.bot_ask!, question: longQuestion },
+    })
+
+    const clamped = screen.getByTitle(longQuestion)
+    expect(clamped).toHaveClass("line-clamp-2", "break-words")
+    expect(clamped).toHaveTextContent(longQuestion)
+  })
 })

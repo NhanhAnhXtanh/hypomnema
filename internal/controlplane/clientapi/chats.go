@@ -525,8 +525,10 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 	shown := map[string]int{}
 
 	// What this stream sent of each Bot's question (issue #2250), its state and its work chat (askSeen): an ask that
-	// changed either since is sent again, as its line shows them as they are now.
+	// changed either since is sent again, as its line shows them as they are now. A resumed stream (after > 0) checks
+	// once for asks behind its cursor; a chat with no ask skips the query until an ask arrives (issue #2399).
 	asks := map[string]string{}
+	checkAsks := after > 0
 
 	working := s.coordinator != nil && s.coordinator.Working(chatID)
 	if !writeSSE(w, "", openapi.ChatState{Working: working}, "state") {
@@ -583,8 +585,15 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 			return nil
 		}
 
-		if !s.sendAskLines(ctx, w, chatID, after, display, asks) {
-			return nil
+		if checkAsks || len(asks) > 0 {
+			alive, checked := s.sendAskLines(ctx, w, chatID, after, display, asks)
+			if !alive {
+				return nil
+			}
+
+			if checked {
+				checkAsks = false
+			}
 		}
 
 		if !s.sendQueue(ctx, w, chatID, &queued) {
@@ -658,10 +667,10 @@ func (s *Server) sendRevised(ctx context.Context, w io.Writer, chatID string, af
 
 // sendAskLines sends again the line of each Bot's question of the chat whose state or work chat the stream has not
 // sent (issue #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still
-// there.
+// there and whether the query succeeded so the caller knows asks behind the cursor have been checked.
 func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, after int64,
 	display orchestration.ToolDisplay, sent map[string]string,
-) bool {
+) (alive, checked bool) {
 	msgs, err := s.svc.ListChatBotAskMessages(ctx, chatID)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -669,7 +678,7 @@ func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, a
 				slog.String("event", "clientapi.chat_asks_failed"), slog.String("error", err.Error()))
 		}
 
-		return true
+		return true, false
 	}
 
 	for _, m := range msgs {
@@ -685,11 +694,11 @@ func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, a
 		}
 
 		if !writeSSE(w, "", toChatMessage(visible), "message") {
-			return false
+			return false, true
 		}
 	}
 
-	return true
+	return true, true
 }
 
 // askSeen is what a stream sent of an ask: its state and the chat it is answered in, which a deleted chat takes away.
