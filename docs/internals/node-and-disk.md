@@ -55,9 +55,10 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   `%LOCALAPPDATA%\Hypomnema\Node`; pairing again with a node that takes any work makes it named-only (`UpdateNode`). It
   runs every Node in one Job Object of its own that kills on close and allows no breakaway
   (`apps/windows/src-tauri/src/job.rs`), so a shim stays in it (`startDetached` falls back): workers outlive a Node that
-  ends or that the owner stops, and the next Node takes them back; Quit, or the app's crash, ends the Node and every
-  worker. Stop ends the Node alone with `TerminateProcess`, as Windows has no SIGTERM for it; the restart policy and the
-  tray's rows are the Mac's.
+  ends or that the owner stops, and the next Node takes them back; Quit, in-app update install ("Install and Restart"
+  in `apps/windows/src-tauri/src/updates.rs`, so NSIS can replace `hypomnema-node.exe`, starting the Node again if the
+  install fails), or the app's crash ends the Node and every worker. Stop ends the Node alone with `TerminateProcess`,
+  as Windows has no SIGTERM for it; the restart policy and the tray's rows are the Mac's.
 - **`app-status.json` is written again at the next turn** when a write fails (said once in the log): Windows refuses
   a rename over a file another process holds for a moment.
 
