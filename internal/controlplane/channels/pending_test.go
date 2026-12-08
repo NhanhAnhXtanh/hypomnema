@@ -392,18 +392,19 @@ func TestResetChannelChatReplayCreatesNoOrphanChat(t *testing.T) {
 func TestFailedKeepNotifiesOncePerMessage(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
-	w.setUp(channelstore.ChannelOwner)
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.setUp(channelstore.ChannelOwner)
 
-	w.asks.failKeeping(2)
-	msg := direct("om_keep_fail", ownerDM, ownerID, "hello")
-	w.lark.say(msg)
-	w.lark.say(msg)
+		w.asks.failKeeping(2)
+		msg := direct("om_keep_fail", ownerDM, ownerID, "hello")
+		w.lark.say(msg)
+		w.lark.say(msg)
 
-	require.Eventually(t, func() bool { return len(w.lark.noticed()) == 1 }, eventual, tick)
-	time.Sleep(200 * time.Millisecond)
-	assert.Equal(t, []string{ownerDM + ": This message could not be taken. Try again."}, w.lark.noticed(),
-		"redelivery of a message whose keep failed does not repeat the notice")
+		synctest.Wait()
+		assert.Equal(t, []string{ownerDM + ": This message could not be taken. Try again."}, w.lark.noticed(),
+			"redelivery of a message whose keep failed does not repeat the notice")
+	})
 }
 
 // Scenario (issue #1704): if every pending read fails, a message from accept notifies its known chat instead of being
@@ -435,6 +436,7 @@ func TestPendingReadFailureNeverDropsSilently(t *testing.T) {
 		require.True(t, kept)
 
 		w.stop()
+		synctest.Wait()
 		w.asks.failPendingReads(8)
 		w.start()
 		w.run(main)
