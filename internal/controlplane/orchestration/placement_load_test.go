@@ -177,7 +177,8 @@ func TestANodeShowsWhatOthersUse(t *testing.T) {
 	w.stats(n, SystemStats{CPUPercent: 50, MemoryUsedBytes: 10 * gib, WorkersCPUPercent: &cpu, WorkersMemoryBytes: &over})
 	got, err = w.s.GetNode(t.Context(), n.ID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), *got.Stats.OthersMemoryBytes, "page cache charged to the workers can exceed host use")
+	assert.Equal(t, int64(0), *got.Stats.OthersMemoryBytes,
+		"skew between host and slice reads cannot make others negative")
 
 	plain := w.loadNode("node_plain")
 	w.stats(plain, SystemStats{CPUPercent: 50, MemoryUsedBytes: 10 * gib})

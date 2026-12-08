@@ -67,7 +67,8 @@ func TestWorkersMeterReadsTheSlice(t *testing.T) {
 	dir := t.TempDir()
 	write := func(usec string) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "cpu.stat"), []byte("usage_usec "+usec+"\n"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "memory.current"), []byte("1073741824\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "memory.stat"),
+			[]byte("inactive_anon 1073741824\nactive_anon 0\nunevictable 0\n"), 0o600))
 	}
 
 	at := time.Unix(1000, 0)

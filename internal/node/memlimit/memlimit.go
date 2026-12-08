@@ -310,9 +310,12 @@ func SlicePath(name string) string {
 }
 
 // SliceUsage is what the processes in a cgroup directory use now: its CPU time so far in microseconds (cpu.stat
-// usage_usec, which cgroup v2 keeps whether or not the cpu controller is on) and its memory.current, which every
-// kernel with cgroup v2 has, unlike memory.peak (Documentation/admin-guide/cgroup-v2.rst). A directory that does not
-// exist holds nothing yet: systemd makes a slice's directory when its first unit starts.
+// usage_usec, which cgroup v2 keeps whether or not the cpu controller is on) and its non-cache memory
+// (inactive_anon + active_anon + unevictable from memory.stat, as Koordinator's MemoryStatRaw.Usage reads cgroup v2
+// at pkg/koordlet/util/system/cgroup.go:68-71 and cgroup2.go:185-234, leaving out page cache so it matches host
+// Total − Available). Both files exist on every cgroup v2 kernel, unlike memory.peak
+// (Documentation/admin-guide/cgroup-v2.rst). A directory that does not exist holds nothing yet: systemd makes a
+// slice's directory when its first unit starts.
 func SliceUsage(dir string) (cpuUsec, memoryBytes int64, err error) {
 	stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat")) //nolint:gosec // the kernel's file
 	if errors.Is(err, fs.ErrNotExist) {
@@ -327,14 +330,18 @@ func SliceUsage(dir string) (cpuUsec, memoryBytes int64, err error) {
 		return 0, 0, err
 	}
 
-	raw, err := os.ReadFile(filepath.Join(dir, "memory.current")) //nolint:gosec // the kernel's file
+	memStat, err := os.ReadFile(filepath.Join(dir, "memory.stat")) //nolint:gosec // the kernel's file
 	if err != nil {
 		return 0, 0, err
 	}
 
-	memoryBytes, err = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-	if err != nil || memoryBytes < 0 {
-		return 0, 0, fmt.Errorf("memory.current is %q", strings.TrimSpace(string(raw)))
+	for _, key := range []string{"inactive_anon", "active_anon", "unevictable"} {
+		n, err := eventCount(memStat, key)
+		if err != nil {
+			return 0, 0, fmt.Errorf("memory.stat: %w", err)
+		}
+
+		memoryBytes += n
 	}
 
 	return cpuUsec, memoryBytes, nil
