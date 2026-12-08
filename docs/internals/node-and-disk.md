@@ -114,6 +114,8 @@ as `<name>.exe` (`agenttool.CommandName`). What a Windows node does not do, each
   agy's `nc` a batch file** (`internal/node/githubapp/githubapp.go`, `writeWrappers`; `internal/node/agy/nc.go`): run
   through the batch file, `cmd.exe` passes the arguments on, so one with `%`, `^`, `&` or `|` may not reach the node as
   written.
+- **The real `gh` or `hypomnema` they hand a call to runs as the node's child, not in its place** (`githubapp.go`,
+  `replaceWith`): Windows has no `exec`, so the node waits for it and ends with its exit code.
 - **Workers end with a Job Object that allows no breakaway.** The shim leaves the node's Job when that Job allows it
   (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`), as `Setsid` takes it out of the node's session on Unix; otherwise it stays in it,
   and an app that closes a kill-on-close Job ends every worker with the node (`internal/node/shim/proc_windows.go`,

@@ -255,12 +255,44 @@ func pathWithout(bin string) string {
 	var dirs []string
 
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if filepath.Clean(d) != filepath.Clean(bin) {
+		if !samePath(d, bin) {
 			dirs = append(dirs, d)
 		}
 	}
 
 	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+// samePath says whether two directories of PATH are one: Windows' paths ignore case, and a shell may write the drive
+// letter in either.
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+
+	return a == b
+}
+
+// replaceWith runs the command at path as name with args in place of this process. Windows has no exec
+// (syscall.Exec returns EWINDOWS there), so it runs it as a child with this process's standard streams and ends with
+// its exit code, as the launcher runs a tool (agenttool's Launcher).
+func replaceWith(ctx context.Context, path, name string, args []string) error {
+	if runtime.GOOS != "windows" {
+		return syscall.Exec(path, append([]string{name}, args...), os.Environ()) //nolint:gosec // found on PATH
+	}
+
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // found on PATH
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	err := cmd.Run()
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return &agenttool.ExitError{Code: exit.ExitCode()}
+	}
+
+	return err
 }
 
 // MainGH runs the real gh with a fresh token as GH_TOKEN: `hypomnema-node gh <bin> <gh's arguments>`.
@@ -293,7 +325,7 @@ func MainGH(ctx context.Context, args []string) error {
 		}
 	}
 
-	return syscall.Exec(gh, append([]string{"gh"}, args...), os.Environ()) //nolint:gosec // gh, found on PATH
+	return replaceWith(ctx, gh, "gh", args)
 }
 
 func (c Client) ghToken(ctx context.Context, args []string) (string, error) {
@@ -404,7 +436,7 @@ func MainCLI(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return errors.New("only `hypomnema ci wait <pr>` and `hypomnema secret` are here")
 		}
 
-		return syscall.Exec(next, append([]string{"hypomnema"}, rest...), os.Environ()) //nolint:gosec // found on PATH
+		return replaceWith(ctx, next, "hypomnema", rest)
 	}
 
 	pr, timeout, err := waitArgs(rest[2:])
