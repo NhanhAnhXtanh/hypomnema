@@ -34,6 +34,21 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`fallback_sticky.go`) only when its primary refused this request for a rate or usage limit; the pin ends 10 minutes
   idle or 30 minutes after it was made, and its use never moves that time (OpenClaw's sticky rate-limit fallback,
   issue #2282). Without a pin each request tries the primary first, which cooling skips until its rest ends.
+- **A model-wide wait ends when the model can serve again** (issue #2401). `gateway_model_cooling`, which the
+  scheduler reads to hold work on a model, is written when every account of the model rests, until the first is free.
+  It ends early when a request on the model is answered (`recordUsage`, `EndModelCooling`, as CLIProxyAPI's
+  `clearAuthStateOnSuccess`), or when an account serving it becomes usable again: its usage-limit rest ended by the
+  owner, a reset or a fresh limits reading (`orchestration.EndUsageCooldown`), or a fresh reading with every window
+  below 100 % while it rests for nothing (`orchestration.AccountUsableAgain`). A wrong release costs one refused
+  request, which writes the wait again.
+- **One store for an account's rest** (issue #2401). A limits reading with the 5-hour or weekly window used up writes
+  a `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window
+  (`subscription.restUntilWindowReset`), so the scheduler and `accounts list` show what the page and the gateway use.
+  A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
+  now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
+- **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
+  (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
+  taken off rests a day.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
