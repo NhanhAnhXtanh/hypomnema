@@ -222,7 +222,7 @@ func TestChannelChatRebindsWhenChannelBotChanges(t *testing.T) {
 	require.NoError(t, err)
 
 	ch := channelstore.Channel{
-		Name: "zalo-main", Kind: channelstore.KindZalo, AppID: "zalo_bot_1", Secret: "zalo-channel-zalo-main",
+		Name: "zalo-main", Kind: channelstore.KindZalo, AppID: "zalo_bot_1", Secret: "s",
 		Bot: DefaultBotID, Mode: channelstore.ChannelOwner, OwnerID: "zalo_owner", Enabled: true,
 	}
 	_, err = w.s.Channels().SetChannel(ctx, ch)
