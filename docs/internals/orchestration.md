@@ -108,6 +108,15 @@ worker itself.
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
   their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
+- **Who owns a followed pull request's next step.** After a Task succeeds, its pull request is followed each minute
+  (`pullrequests.go`). With auto-merge on, `settling` sends the author a follow-up on a conflict or a failed required
+  check. With auto-merge off, a green head without a conflict gets its review (`reviewstart.go`), a verdict gets its
+  fix round or auto-merge follow-up (`reviewrounds.go`), and a conflicting or red head with no incorrect verdict gets
+  one Task continuing the author's (`ci_fix`, issue #2370), on the pull request's real head branch and fork. Its spec
+  uses `settling`'s wording, and a canceled check (`RequestState.Canceled`) is run again once before it counts as
+  failed. Each step is taken once per head and action (`review_rounds`) and wakes the coordinator with a
+  `review_round` escalation. At the review round limit, `ci_fix` makes no Task and tells the coordinator that the owner
+  decides. No step turns auto-merge on.
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
   and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
   rules.
