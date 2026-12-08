@@ -110,9 +110,10 @@ as `<name>.exe` (`agenttool.CommandName`). What a Windows node does not do, each
 - **Setup scripts need Git for Windows' bash or sh on the PATH** (`internal/node/worktree/setup.go`, `setupShell`), and
   repositories need `git` itself; long paths work for the node's own git commands, which set `core.longpaths`
   (`internal/node/worktree/gitconfig.go`), not for git a worker runs.
-- **`gh`, `hypomnema` and agy's `nc` are batch files** (`internal/node/githubapp/githubapp.go`, `wrapper`;
-  `internal/node/agy/nc.go`): `cmd.exe` passes their arguments on, so an argument with `%`, `^`, `&` or `|` may not reach
-  the node as written.
+- **A worker's `gh` and `hypomnema` are a shell script for Git for Windows' bash and a batch file beside it, and
+  agy's `nc` a batch file** (`internal/node/githubapp/githubapp.go`, `writeWrappers`; `internal/node/agy/nc.go`): run
+  through the batch file, `cmd.exe` passes the arguments on, so one with `%`, `^`, `&` or `|` may not reach the node as
+  written.
 - **Workers end with a Job Object that allows no breakaway.** The shim leaves the node's Job when that Job allows it
   (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`), as `Setsid` takes it out of the node's session on Unix; otherwise it stays in it,
   and an app that closes a kill-on-close Job ends every worker with the node (`internal/node/shim/proc_windows.go`,
