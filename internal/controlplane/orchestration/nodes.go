@@ -281,7 +281,21 @@ const firstNodeTokenName = "first"
 // AddNode records a node and returns it with its first token. The token is
 // shown only here; only its hash is kept.
 func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (Node, string, error) {
-	name = strings.TrimSpace(name)
+	return s.AddNodeWith(ctx, NewNode{Name: name, MaxDispatches: maxDispatches})
+}
+
+// NewNode is a node the owner adds.
+type NewNode struct {
+	Name          string
+	MaxDispatches int
+	// NamedOnly adds it taking only the Tasks that name it (issue #2297), as a desktop app pairs its computer
+	// (issue #2363), so that it is never chosen by its free capacity, not even before its first change.
+	NamedOnly bool
+}
+
+// AddNodeWith registers a node and returns it with its first token, as AddNode does.
+func (s *Service) AddNodeWith(ctx context.Context, nn NewNode) (Node, string, error) {
+	name, maxDispatches := strings.TrimSpace(nn.Name), nn.MaxDispatches
 	if name == "" || maxDispatches < 0 || maxDispatches > MaxDispatchesLimit {
 		return Node{}, "", fmt.Errorf("%w: a node needs a name, and a cap of 1 to %d or none (0)", ErrInvalid,
 			MaxDispatchesLimit)
@@ -299,6 +313,14 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 			ID: id, Name: name, MaxDispatches: storedLimit(maxDispatches), Now: now,
 		}); err != nil {
 			return fmt.Errorf("%w: inserting node %q: %w", ErrConflict, name, err)
+		}
+
+		if nn.NamedOnly {
+			if _, err := q.SetNodeNamedOnly(ctx, store.SetNodeNamedOnlyParams{
+				Now: now, NamedOnly: boolInt(true), ID: id,
+			}); err != nil {
+				return err
+			}
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{

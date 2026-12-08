@@ -68,6 +68,7 @@
 //	hypomnema tasks create|show|cancel|reopen|follow-up|send …
 //	hypomnema questions [show|forward] …, hypomnema answer <question> <answer>
 //	hypomnema whoami
+//	hypomnema nodes token new <node> [--name N]   one more token for a node, as a reinstalled desktop app pairs again
 //	hypomnema skills get|install …              the coordinator skill (no login needed)
 //
 // `hypomnema <command> --help` lists a command's flags; every one takes --json.

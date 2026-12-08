@@ -46,6 +46,7 @@ var commands = slices.Concat(
 	videoMusicCommands(),
 	videosDownloadCommands(),
 	deviceCommands(),
+	nodesCommands(),
 	webCommands(),
 	imageCommands(),
 	decisionsCommands(),

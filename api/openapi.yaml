@@ -743,6 +743,26 @@ paths:
         "204":
           description: Removed.
         default: { $ref: "#/components/responses/Error" }
+  /nodes/{node_id}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/NodeID"
+    post:
+      operationId: CreateNodeToken
+      summary: >-
+        One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled
+        pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNodeToken" }
+      responses:
+        "201":
+          description: The token, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedNodeToken" }
+        default: { $ref: "#/components/responses/Error" }
   /nodes/{node_id}/drain:
     parameters:
       - $ref: "#/components/parameters/NodeID"
@@ -9875,6 +9895,11 @@ components:
             With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization
             and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain
             machine.
+        named_only:
+          type: boolean
+          description: >-
+            The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair
+            the computer they run on; left out, it takes any work it fits.
     CreatedNode:
       type: object
       required: [node]
@@ -9885,6 +9910,25 @@ components:
           description: >-
             The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left
             out for a provider's machine, which gets its token at first boot.
+    NewNodeToken:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: What the token is for, as `hypomnema nodes token list` shows it.
+    CreatedNodeToken:
+      type: object
+      required: [id, name, token]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        token:
+          type: string
+          description: The token itself. It is shown only here; only its hash is kept.
     MachineProvider:
       type: object
       required: [id, name, kind, region, size, max_machines, machines]

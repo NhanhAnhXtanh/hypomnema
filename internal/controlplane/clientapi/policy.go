@@ -92,6 +92,7 @@ var policies = map[string]policy{
 	"SetAlertingSource":         {scope: scopeOwner},
 	"ListAlertingFindings":      {scope: scopeOwner},
 	"CreateNode":                {scope: scopeOwner},
+	"CreateNodeToken":           {scope: scopeOwner},
 	"ListMachineProviders":      {scope: scopeOwner},
 	"UpdateNode":                {scope: scopeOwner},
 	"OpenNodeTerminal":          {scope: scopeOwner},
