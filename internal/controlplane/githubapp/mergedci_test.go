@@ -159,21 +159,45 @@ func (w *mainWorld) runTask(run string, nt orchestration.NewTask, number int) st
 	tasks, err := w.svc.CreateTasks(ctx, run, []orchestration.NewTask{nt})
 	require.NoError(w.t, err)
 
-	task := tasks[0]
+	code := 0
+	w.runOnNode(tasks[0].ID, orchestration.Result{
+		Summary: "Opened the pull request; a review comes first.", Exit: orchestration.Exit{Kind: "exited", Code: &code},
+		Evidence: []orchestration.Evidence{{Kind: "pull_request", Ref: pr}},
+	}, true)
 
-	node, _, err := w.svc.AddNode(ctx, "node_"+task.ID, 4)
+	return tasks[0].ID
+}
+
+// runOnNode runs a Task on a node of its own and, when finish says so, until it ends with result. It returns the
+// Dispatch.
+func (w *mainWorld) runOnNode(task string, result orchestration.Result, finish bool) string {
+	return w.runOnNodeAs(task, "claude", result, finish)
+}
+
+// runOnNodeAs is runOnNode with the runtime the Dispatch runs.
+func (w *mainWorld) runOnNodeAs(task, runtime string, result orchestration.Result, finish bool) string {
+	w.t.Helper()
+
+	ctx := w.t.Context()
+
+	node, _, err := w.svc.AddNode(ctx, "node_"+task, 4)
 	require.NoError(w.t, err)
 	require.NoError(w.t, w.svc.NodeHello(ctx, node.ID, orchestration.Hello{
 		TaskBranches: true, WorktreeRoot: "/srv/wt", Runtimes: []orchestration.RuntimeInfo{
 			{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"},
+			{Runtime: "codex", Path: "/usr/local/bin/codex", Version: "1.0.0"},
 		},
 	}))
 	require.NoError(w.t, w.svc.NodeHeartbeat(ctx, node.ID))
 
-	d, err := w.svc.CreateDispatch(ctx, task.ID, orchestration.DispatchSpec{
-		NodeID: node.ID, Worktree: "/srv/wt/" + task.ID, Runtime: "claude", AccountRef: profilestore.GatewayAccountRef,
+	d, err := w.svc.CreateDispatch(ctx, task, orchestration.DispatchSpec{
+		NodeID: node.ID, Worktree: "/srv/wt/" + task, Runtime: runtime, AccountRef: profilestore.GatewayAccountRef,
 	})
 	require.NoError(w.t, err)
+
+	if !finish {
+		return d.ID
+	}
 
 	call := orchestration.NodeCall{NodeID: node.ID, DispatchID: d.ID, RequestID: "req_" + d.ID + "_1"}
 	acc, err := w.svc.AcceptDispatch(ctx, call)
@@ -182,14 +206,10 @@ func (w *mainWorld) runTask(run string, nt orchestration.NewTask, number int) st
 	call.Epoch, call.RequestID = acc.Epoch, "req_"+d.ID+"_2"
 	require.NoError(w.t, w.svc.ReportStarted(ctx, call, "pid:42@1", "sess_1"))
 
-	code := 0
 	call.RequestID = "req_" + d.ID + "_3"
-	require.NoError(w.t, w.svc.ReportFinished(ctx, call, orchestration.Outcome{Result: orchestration.Result{
-		Summary: "Opened the pull request; a review comes first.", Exit: orchestration.Exit{Kind: "exited", Code: &code},
-		Evidence: []orchestration.Evidence{{Kind: "pull_request", Ref: pr}},
-	}}))
+	require.NoError(w.t, w.svc.ReportFinished(ctx, call, orchestration.Outcome{Result: result}))
 
-	return task.ID
+	return d.ID
 }
 
 // deliver sends a delivery as GitHub does, signed with the App's secret, and returns the status answered.

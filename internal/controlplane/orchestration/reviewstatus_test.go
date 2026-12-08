@@ -676,7 +676,7 @@ func TestAQuickTaskContinuingANarrowTaskDoesNotWaiveItsReview(t *testing.T) {
 
 	branch := TaskPushBranch(narrow.ID, w.task(narrow.ID).PushBranch)
 	pr := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1}
-	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, pr, branch, statusHead))
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, pr, ReviewHead{Branch: branch, SHA: statusHead}))
 	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
 	require.Len(t, h.posted, 1)
 	assert.Equal(t, githost.StatusPending, h.posted[0].State)
@@ -777,7 +777,7 @@ func TestRepoReviewStatusControlsPosting(t *testing.T) {
 	assert.False(t, hypOff.ReviewStatus)
 
 	prReq := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 10}
-	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, "feat", statusNewHead))
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, ReviewHead{Branch: "feat", SHA: statusNewHead}))
 	ghReview2 := w.tasks(NewTask{Ref: "gh-review-2", Profile: "reviewer",
 		Spec: "Review pull request: " + ghPR + "\nHead: " + statusNewHead})[0]
 	finishReview(w, ghReview2.ID, "Verdict: correct\nHead: "+statusNewHead+"\nEvidence: test-verified", nil)
@@ -858,7 +858,7 @@ func TestRepoReviewStatusAliasesFailClosed(t *testing.T) {
 
 	ghPR := "https://github.com/kl3inIT/hypomnema/pull/10"
 	prReq := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 10}
-	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, "feat", statusHead))
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, ReviewHead{Branch: "feat", SHA: statusHead}))
 
 	review := w.tasks(NewTask{Ref: "review", Profile: "reviewer",
 		Spec: "Review pull request: " + ghPR + "\nHead: " + statusHead})[0]

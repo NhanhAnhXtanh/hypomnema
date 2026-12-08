@@ -91,6 +91,94 @@ type GitHub struct {
 	compares    int
 	// branchHeads maps branch name to its head SHA (BranchHead, MainHead); "" answers that the branch is not found.
 	branchHeads map[string]string
+	// conversation is every comment of the pull requests' and issues' conversations, in order, and edits counts their
+	// edits (PATCH .../issues/comments/{id}); diffs are the pull requests' diffs by number (SetDiff).
+	conversation []ConversationComment
+	edits        int
+	diffs        map[int]string
+	// onDiff runs once, without g.mu, when a diff is next read (OnDiff).
+	onDiff func()
+	// nextReadStatus, when nonzero, is the HTTP status the next GraphQL pull request read answers once (FailNextRead).
+	nextReadStatus int
+	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
+	outside map[string]bool
+}
+
+// ConversationComment is a comment of a pull request's or issue's conversation, as the fake keeps it.
+type ConversationComment struct {
+	ID     int64
+	Number int
+	By     Person
+	Body   string
+}
+
+// Conversation is every comment of the conversations, as they are now, in order of their making.
+func (g *GitHub) Conversation() []ConversationComment {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return append([]ConversationComment(nil), g.conversation...)
+}
+
+// Edits counts the comments edited.
+func (g *GitHub) Edits() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.edits
+}
+
+// SetDiff makes the diff of pull request number, as GET /repos/{owner}/{repo}/pulls/{n} answers it with the diff
+// media type.
+func (g *GitHub) SetDiff(number int, diff string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.diffs == nil {
+		g.diffs = map[int]string{}
+	}
+
+	g.diffs[number] = diff
+}
+
+// author is who GitHub takes a request to be made by: the App's account for an installation's token, else the
+// owner's.
+func author(auth string) Person {
+	if strings.HasPrefix(auth, "Bearer ghs_installation_token_") {
+		return Person{Login: Slug + "[bot]", ID: BotUserID, Type: "Bot"}
+	}
+
+	return Person{Login: "kl3inIT", ID: OwnerUserID}
+}
+
+// OnDiff runs fn once, when a pull request's diff is next read and before it is answered: what GitHub receives while
+// the control plane waits for a diff, such as a push and its delivery.
+func (g *GitHub) OnDiff(fn func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.onDiff = fn
+}
+
+// FailNextRead makes the next GraphQL pull request read answer with HTTP status once.
+func (g *GitHub) FailNextRead(status int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.nextReadStatus = status
+}
+
+// OutsideDiff makes path:line a place off the diff: a review with a line comment there is refused whole, with 422, as
+// GitHub refuses one ("Line could not be resolved").
+func (g *GitHub) OutsideDiff(path string, line int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.outside == nil {
+		g.outside = map[string]bool{}
+	}
+
+	g.outside[path+":"+strconv.Itoa(line)] = true
 }
 
 // BranchHead moves branch to sha, as GET /repos/{owner}/{repo}/branches/{branch} answers it.
@@ -226,6 +314,20 @@ type Made struct {
 	By    Person
 	URL   string
 	Event []byte
+	// Number is the pull request's, Body, CommitID and Comments what was asked: its line comments, each a path, a
+	// line and a body.
+	Number   int
+	Body     string
+	CommitID string
+	Comments []LineComment
+}
+
+// LineComment is a review's comment on a line of a file.
+type LineComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side string `json:"side"`
+	Body string `json:"body"`
 }
 
 // Refuse makes every POST to path answer status, and nothing is posted; 0 lets it through again.
@@ -531,6 +633,72 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, map[string]any{
 			"permission": c.permission, "user": map[string]any{"login": parts[5], "id": c.id},
 		})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/comments") &&
+		strings.Contains(path, "/issues/"):
+		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		list := []any{}
+		for _, c := range g.conversation {
+			if c.Number == number {
+				list = append(list, map[string]any{"id": c.ID, "body": c.Body, "user": person(c.By)})
+			}
+		}
+
+		return answer(http.StatusOK, list)
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/issues/comments/"):
+		parts := strings.Split(path, "/")
+		id, _ := strconv.ParseInt(parts[len(parts)-1], 10, 64)
+
+		var body struct {
+			Body string `json:"body"`
+		}
+
+		_ = json.Unmarshal(sent, &body)
+
+		for i, c := range g.conversation {
+			if c.ID == id {
+				if c.By != author(auth) {
+					return answer(http.StatusForbidden, map[string]any{"message": "not the comment's author"})
+				}
+
+				g.conversation[i].Body = body.Body
+				g.edits++
+
+				return answer(http.StatusOK, map[string]any{"id": id})
+			}
+		}
+
+		return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/reviews"):
+		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		list := []any{}
+		for i, m := range g.reviews {
+			if m.Number == number {
+				list = append(list, map[string]any{"id": 880 + i, "body": m.Body, "user": person(m.By)})
+			}
+		}
+
+		return answer(http.StatusOK, list)
+	case r.Method == http.MethodGet && r.Header.Get("Accept") == "application/vnd.github.diff" &&
+		strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/pulls/"):
+		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		if fn := g.onDiff; fn != nil {
+			g.onDiff = nil
+
+			g.mu.Unlock()
+			fn()
+			g.mu.Lock()
+		}
+
+		diff, ok := g.diffs[number]
+		if !ok {
+			return answer(http.StatusNotAcceptable, map[string]any{"message": "too large"})
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/plain"}},
+			Body: io.NopCloser(strings.NewReader(diff))}, nil
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/reviews"):
 		return g.review(path, auth, sent, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") &&
@@ -539,6 +707,14 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		var body map[string]any
 		_ = json.Unmarshal(sent, &body)
 		g.posted = append(g.posted, Post{Path: path, Auth: auth, Body: body})
+
+		if parts := strings.Split(path, "/"); len(parts) == 7 && parts[4] == "issues" && parts[6] == "comments" {
+			number, _ := strconv.Atoi(parts[5])
+			text, _ := body["body"].(string)
+			g.conversation = append(g.conversation, ConversationComment{
+				ID: int64(70000 + len(g.posted)), Number: number, By: author(auth), Body: text,
+			})
+		}
 
 		if strings.HasSuffix(path, "/reactions") {
 			return answer(http.StatusCreated, map[string]any{"id": len(g.posted), "content": body["content"]})
@@ -586,6 +762,12 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 	case r.Method == http.MethodPost && path == "/graphql":
 		g.reads++
 		g.asked = append(g.asked, auth)
+
+		if status := g.nextReadStatus; status != 0 {
+			g.nextReadStatus = 0
+
+			return answer(status, map[string]any{"message": http.StatusText(status)})
+		}
 
 		status, conclusion, completed, suite := "IN_PROGRESS", any(nil), any(nil), "IN_PROGRESS"
 		if g.checks != "" {
@@ -696,16 +878,23 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 	}
 
 	var asked struct {
-		Event string `json:"event"`
-		Body  string `json:"body"`
+		Event    string        `json:"event"`
+		Body     string        `json:"body"`
+		CommitID string        `json:"commit_id"`
+		Comments []LineComment `json:"comments"`
 	}
 
 	_ = json.Unmarshal(sent, &asked)
 
-	by := Person{Login: "kl3inIT", ID: OwnerUserID}
-	if strings.HasPrefix(auth, "Bearer ghs_installation_token_") {
-		by = Person{Login: Slug + "[bot]", ID: BotUserID, Type: "Bot"}
+	for _, c := range asked.Comments {
+		if g.outside[c.Path+":"+strconv.Itoa(c.Line)] {
+			return answer(http.StatusUnprocessableEntity, map[string]any{
+				"message": "Unprocessable Entity", "errors": []string{"Line could not be resolved"},
+			})
+		}
 	}
+
+	by := author(auth)
 
 	id := int64(880 + len(g.reviews))
 	state := map[string]string{"APPROVE": "approved", "REQUEST_CHANGES": "changes_requested"}[asked.Event]
@@ -714,7 +903,10 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 		state = "commented"
 	}
 
-	made := Made{By: by, URL: ReviewURL(number, id), Event: ReviewAt(by, number, id, state, asked.Body, time.Now())}
+	made := Made{
+		By: by, URL: ReviewURL(number, id), Event: ReviewAt(by, number, id, state, asked.Body, time.Now()),
+		Number: number, Body: asked.Body, CommitID: asked.CommitID, Comments: asked.Comments,
+	}
 	g.reviews = append(g.reviews, made)
 
 	resp, err := answer(http.StatusOK, map[string]any{

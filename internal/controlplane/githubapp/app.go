@@ -517,7 +517,12 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			r := githost.Request{Repo: githost.Repo{Host: Host, Path: ev.Repo()}, Number: pr.Number}
 
 			if pr.State == "open" {
-				err = a.svc.ObserveGitHubReviewHead(ctx, r, pr.Head.Ref, pr.Head.SHA)
+				err = a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
+					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title,
+					Fork: pr.Fork(ev.Repo()), HeadRepo: pr.HeadRepo(),
+					Diff:    func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
+					Current: func(ctx context.Context) (string, error) { return a.currentHead(ctx, r) },
+				})
 			}
 
 			if ev.Action != "opened" {
@@ -870,29 +875,47 @@ func (a *App) taskAndRunOfDispatch(
 	return task, run, nil
 }
 
-// runOfDispatch resolves the repository from the worker's Dispatch, as it does for the App token (issue #1262).
-func (a *App) runOfDispatch(ctx context.Context, dispatchID string) (orchestration.Run, error) {
-	_, run, err := a.taskAndRunOfDispatch(ctx, dispatchID)
-
-	return run, err
-}
-
 // TokenOfDispatch is a token of the App's installation on a Dispatch's push repository (the fork when PushRepo is set,
-// else the Run's repository), for its worker's gh and git, and false when the App does not cover it (issues #1262, #2376).
+// else the Run's repository), for its worker's gh and git, and false when the App does not cover it (issues #1262,
+// #2376). A reviewer's writes nothing (ReviewPermissions, issue #2262): the control plane posts its review.
 func (a *App) TokenOfDispatch(ctx context.Context, dispatchID string) (agenttool.GitHubToken, bool, error) {
 	task, run, err := a.taskAndRunOfDispatch(ctx, dispatchID)
 	if err != nil {
 		return agenttool.GitHubToken{}, false, err
 	}
 
-	repo := run.Repo
-	if task.PushRepo != "" {
-		repo = task.PushRepo
+	if !orchestration.Reviewer(task.Profile) && !task.ReadOnly {
+		repo := run.Repo
+		if task.PushRepo != "" {
+			repo = task.PushRepo
+		}
+
+		token, ok, err := a.TokenFor(ctx, run.RepoHost, repo)
+		if err != nil || !ok {
+			return agenttool.GitHubToken{}, false, err
+		}
+
+		return agenttool.GitHubToken{Token: token.Value, ExpiresAt: token.ExpiresAt}, true, nil
 	}
 
-	token, ok, err := a.TokenFor(ctx, run.RepoHost, repo)
+	if !strings.EqualFold(run.RepoHost, Host) {
+		return agenttool.GitHubToken{}, false, nil
+	}
+
+	installation, ok, err := a.store().InstallationOf(ctx, run.Repo)
 	if err != nil || !ok {
 		return agenttool.GitHubToken{}, false, err
+	}
+
+	cred, ok, err := a.credential(ctx)
+	if err != nil || !ok {
+		return agenttool.GitHubToken{}, false, err
+	}
+
+	token, err := a.tokens.OfReadOnly(ctx, cred, installation.InstallationID, installation.RepositoryID)
+	if err != nil {
+		return agenttool.GitHubToken{}, false, fmt.Errorf("making a read-only token of the GitHub App's "+
+			"installation on %s: %w", run.Repo, err)
 	}
 
 	return agenttool.GitHubToken{Token: token.Value, ExpiresAt: token.ExpiresAt}, true, nil
@@ -901,9 +924,14 @@ func (a *App) TokenOfDispatch(ctx context.Context, dispatchID string) (agenttool
 // PRCreateTokenOfDispatch uses the same repository Connection and owner identity match as App commit attribution
 // (nodeapi, issue #1312). Only the gh pr create shim asks for it (issue #1339).
 func (a *App) PRCreateTokenOfDispatch(ctx context.Context, dispatchID string) (agenttool.GitHubToken, bool, error) {
-	run, err := a.runOfDispatch(ctx, dispatchID)
+	task, run, err := a.taskAndRunOfDispatch(ctx, dispatchID)
 	if err != nil {
 		return agenttool.GitHubToken{}, false, err
+	}
+
+	// A reviewer opens no pull request, and gets no token that writes (issue #2262).
+	if orchestration.Reviewer(task.Profile) || task.ReadOnly {
+		return agenttool.GitHubToken{}, false, nil
 	}
 
 	if !strings.EqualFold(run.RepoHost, Host) {
@@ -935,6 +963,16 @@ func (a *App) PRCreateTokenOfDispatch(ctx context.Context, dispatchID string) (a
 	}
 
 	return agenttool.GitHubToken{Token: token}, true, nil
+}
+
+// currentHead reads a pull request's head now, with the installation's token.
+func (a *App) currentHead(ctx context.Context, r githost.Request) (string, error) {
+	_, st, ok, err := a.FindRequest(ctx, githost.GitHub, r.Repo, "", &r)
+	if err != nil || !ok {
+		return "", err
+	}
+
+	return st.Head, nil
 }
 
 // FindRequest finds and reads a followed pull request (githost.FindRequest) with the App's token, when the App covers

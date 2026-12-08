@@ -33,6 +33,8 @@ func (a *fakeApp) FindRequest(_ context.Context, _ githost.Kind, _ githost.Repo,
 
 func (a *fakeApp) ReadMergedCI(_ context.Context) error { return nil }
 
+func (a *fakeApp) PostReview(_ context.Context, _ orchestration.ReviewComments) error { return nil }
+
 func TestReadPullRequestPrefersGitHubAppWhenCovered(t *testing.T) {
 	t.Parallel()
 

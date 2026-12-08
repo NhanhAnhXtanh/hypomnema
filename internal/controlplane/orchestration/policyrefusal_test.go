@@ -359,10 +359,10 @@ func TestThePolicyRefusalMigrationGoesDownAndUpKeepingTheRows(t *testing.T) {
 	require.NoError(t, err)
 
 	// Read by hand: the store's queries name the columns later migrations add, which the schema has not here.
-	var status, blocked string
-	require.NoError(t, w.db.QueryRowContext(ctx, "SELECT status, blocked_reason FROM tasks WHERE id = ?",
-		tasks[0].ID).Scan(&status, &blocked))
-	assert.Equal(t, "blocked:needs_auth", status+":"+blocked)
+	var status, reason string
+	require.NoError(t, w.db.QueryRowContext(ctx, "SELECT status, coalesce(blocked_reason, '') FROM tasks WHERE id = ?",
+		tasks[0].ID).Scan(&status, &reason))
+	assert.Equal(t, "blocked:needs_auth", status+":"+reason)
 	var failureClass string
 	require.NoError(t, w.db.QueryRowContext(ctx, "SELECT failure_class FROM dispatches WHERE id = ?", refused.ID).
 		Scan(&failureClass))

@@ -17,7 +17,8 @@ import (
 // at that SHA before it posts. GitHub requires hypomnema/review after the owner enables the branch
 // rule (issue #1937). An open worker head starts pending. A correct verdict passes it, an incorrect
 // verdict fails it, and a blocked review leaves it pending. Quick Tasks are exempt on the heads
-// they reported publishing. The GitHub App observes owner and worker PRs on open, push and reopen.
+// they reported publishing. The GitHub App observes every PR on open, push and reopen, and a PR no worker made is
+// reviewed too (issue #2262, reviewoutside.go).
 // reviewStatusWindow is how long a queued status is tried before it is dropped, as a branch without a pull
 // request is dropped after its lookup window (lookUpWindow; Coder's NoPRRetryWindow).
 const reviewStatusWindow = 24 * time.Hour
@@ -59,6 +60,9 @@ type ReviewStatusHost struct {
 	Find ReadPullRequest
 	Read func(ctx context.Context, kind githost.Kind, r githost.Request) (githost.RequestState, error)
 	Post func(ctx context.Context, s ReviewStatus) error
+	// Review posts a verdict's summary and line comments on a GitHub pull request (issue #2262), with the GitHub
+	// App's token; ErrCannotFollow when the App does not cover its repository. Nil posts none.
+	Review func(ctx context.Context, c ReviewComments) error
 }
 
 // fullSHA is a whole commit SHA, lowercase hex, as a host names a head.
@@ -447,6 +451,10 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		return statusUnfollowed, nil
 	}
 
+	// The comments go first: a status posted is not posted again, and comments that failed are tried on the next pass.
+	if err := postReviewComments(ctx, host, kind, row, request, head, task); err != nil {
+		return "", err
+	}
 	state, description := reviewStatusOf(kind, row.Reason, task)
 
 	err = host.Post(ctx, ReviewStatus{
@@ -472,7 +480,8 @@ func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.
 	case "quick":
 		return githost.StatusSuccess, "no review needed: quick Task " + task.ID
 	case "unreviewed":
-		return githost.StatusSuccess, "no review needed"
+		// No reviewer Task could be made for it (issue #2262): it waits, never passes unreviewed.
+		return githost.StatusPending, "waiting for review: none could start"
 	case "pending":
 		return githost.StatusPending, "waiting for review"
 	}
@@ -488,6 +497,30 @@ func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.
 	}
 
 	return state, reason + ": " + finding
+}
+
+// postReviewComments posts a verdict's comments on a GitHub pull request; a repository the GitHub App does not cover
+// gets none.
+func postReviewComments(ctx context.Context, host ReviewStatusHost, kind githost.Kind, row store.ReviewStatus,
+	request githost.Request, head string, task store.Task,
+) error {
+	switch {
+	case host.Review == nil || kind != githost.GitHub || !reviewerProfile(task.Profile):
+		return nil
+	case row.Reason != "correct" && row.Reason != "incorrect" && row.Reason != "blocked":
+		return nil
+	}
+
+	err := host.Review(ctx, reviewCommentsOf(row.PullRequest, request, head, row.Reason, task))
+	if errors.Is(err, ErrCannotFollow) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("posting the review of task %s: %w", task.ID, err)
+	}
+
+	return nil
 }
 
 // The fields a reviewer's summary starts with (deploy/profiles/reviewer.yaml), which are not findings.

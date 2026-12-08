@@ -118,6 +118,10 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 	path, managed := rt.path(o.Runtime)
 
 	switch {
+	case o.ReadOnly:
+		// Its agents run every tool they are given without asking (omp, opencode) or ask only some: none can be held
+		// to reading (issue #2262).
+		return runner.Launch{}, fmt.Errorf("%s cannot run a read-only review: no shell that only reads", o.Runtime)
 	case !known:
 		return runner.Launch{}, fmt.Errorf("%s is not an ACP agent this node knows", o.Runtime)
 	case path == "":
