@@ -64,6 +64,7 @@ const bot = (id: string): Bot => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   tool_display: "on",
   guaranteed_dispatches: 4,
@@ -79,6 +80,7 @@ const chat = (id: string, botId: string): Chat => ({
   coordinator: true,
   routine: false,
   channel: false,
+  work: false,
   created_at: "2026-11-13T09:00:00Z",
   updated_at: "2026-11-13T09:00:00Z",
 })

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -90,6 +91,9 @@ func TestReconnectedSessionWaitsForPreviousCleanup(t *testing.T) {
 
 func TestReconnectBackfillsOnlyConfirmedStoppedWorktrees(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("mount identity is unavailable on Windows: the node finds no worktree to clean")
+	}
 	root := t.TempDir()
 	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
 	require.NoError(t, err)
@@ -185,6 +189,9 @@ func TestReconnectBackfillsOnlyConfirmedStoppedWorktrees(t *testing.T) {
 
 func TestOversizedCleanupBatchRetriesWithoutDroppingSibling(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("mount identity is unavailable on Windows: the node finds no worktree to clean")
+	}
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()

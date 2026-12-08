@@ -953,6 +953,39 @@ func TestPiRunsAsTheChatsBotWithItsModel(t *testing.T) {
 	assert.NotContains(t, args, "--group")
 }
 
+// Scenario (issue #2250): the chat a Bot answers another Bot's question in starts pi with --consult, and no other chat
+// does.
+func TestBotArgsGiveAWorkChatConsult(t *testing.T) {
+	t.Parallel()
+
+	svc, sup := newSupervisor(t)
+	ctx := t.Context()
+
+	asker, err := svc.PutBot(ctx, orchestration.Bot{
+		Name: "asker", Peers: orchestration.PeerList{Every: true}, AgentSpec: orchestration.AgentSpec{Instructions: "Ask."},
+	})
+	require.NoError(t, err)
+
+	asked, err := svc.PutBot(ctx, orchestration.Bot{
+		Name: "asked", AgentSpec: orchestration.AgentSpec{Instructions: "Know."},
+	})
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, asker.ID, "")
+	require.NoError(t, err)
+
+	ask, _, err := svc.AskBot(ctx, chat.ID, asked.ID, "What is the revenue?")
+	require.NoError(t, err)
+
+	args, _, _, err := sup.botArgs(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--bot", asked.ID, "--consult"}, args)
+
+	args, _, _, err = sup.botArgs(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, args, "--consult", "the asking chat is no work chat")
+}
+
 // Scenario: the web watches a chat while pi answers: it sees pi start
 // working, its thinking and text as written, the tool start and end, and pi
 // going idle; of these only the finished messages are kept.

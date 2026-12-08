@@ -77,6 +77,15 @@ worker itself.
   0.70 memory, plus the new one's estimate. Stats 180 s old refuse the node; a node that never measured is placed by
   requests alone. A Conversation that continues keeps its node, as with the memory floor. The wait reason is
   `nodes_busy`, which resolves by itself.
+- **A failed start moves the retry; proven ones mark the node** (issue #2261). A first Dispatch that ended
+  `start_failed` with nothing in its Conversation closes it `never_started`, and for an hour the Task's retry skips
+  that node while another node could run it, waiting `nodes_full` for one that is full (`pickNode`). The failure counts
+  toward the breaker at once and is taken back when the Task starts on another node; only then does it count against
+  the node. `StartFailuresBeforeUnavailable` (3) such Tasks in a row, with no worker starting there in between, mark
+  the node unavailable with reason `start_failed` (`ReportStarted`, `startProves`); a hello, `nodes resume` or a
+  worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
+  (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
+  never marked.
 - **Named-only nodes and Tasks that name a node.** A Task may name a node (`tasks.node_id`, `tasks create --node`, by
   id or name, checked at create); a node may be `named_only` (`hypomnema nodes set <node> --named-only on|off`, the
   API's `named_only`, the Machines page menu). `nodeLoad.chooses` (`placement.go`) filters every new Conversation:

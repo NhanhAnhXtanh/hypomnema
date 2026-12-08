@@ -247,6 +247,23 @@ type Bot struct {
 	Department           sql.NullString
 	OwnerAccounts        string
 	MemoryDates          string
+	Peers                sql.NullString
+}
+
+type BotAsk struct {
+	ID        string
+	FromBot   string
+	FromChat  string
+	ToBot     string
+	WorkChat  string
+	Question  string
+	AskedSeq  int64
+	ChainSeq  int64
+	Answer    string
+	AnswerSeq sql.NullInt64
+	State     string
+	CreatedAt int64
+	SettledAt sql.NullInt64
 }
 
 type BotLookAround struct {
@@ -362,6 +379,7 @@ type Chat struct {
 	TurnAttempts   int64
 	TurnCutAt      sql.NullInt64
 	LastTurnAt     sql.NullInt64
+	Consult        int64
 }
 
 type ChatBackgroundCommand struct {
@@ -1175,6 +1193,7 @@ type Node struct {
 	MemoryLimitReason   string
 	BootID              string
 	NamedOnly           int64
+	UnavailableReason   sql.NullString
 	WorkersCpuPercent   sql.NullFloat64
 	WorkersMemoryBytes  sql.NullInt64
 	RecentStats         sql.NullString
@@ -1629,6 +1648,7 @@ type Task struct {
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
 	NodeID            sql.NullString
+	PushRepo          sql.NullString
 }
 
 type TaskDep struct {

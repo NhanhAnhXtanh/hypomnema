@@ -347,7 +347,9 @@ func toNode(n orchestration.Node) openapi.Node {
 		UnavailableAt: n.UnavailableAt, Connected: n.Connected, Active: n.Active, CreatedAt: n.CreatedAt,
 		Terminal: ptr(n.Terminal), Device: ptr(openapi.NodeDevice(n.Device)), Kvm: ptr(n.KVM),
 		GitHosts: gitHostsOf(n.GitHosts), Tools: nodeToolsOf(n.Tools), TempIsolation: toNodeTempIsolation(n.TempIsolation),
-		MemoryLimit: toNodeMemoryLimit(n.MemoryLimit), NamedOnly: n.NamedOnly,
+		MemoryLimit:       toNodeMemoryLimit(n.MemoryLimit),
+		UnavailableReason: ptr(openapi.NodeUnavailableReason(n.UnavailableReason)),
+		NamedOnly:         n.NamedOnly,
 	}
 }
 

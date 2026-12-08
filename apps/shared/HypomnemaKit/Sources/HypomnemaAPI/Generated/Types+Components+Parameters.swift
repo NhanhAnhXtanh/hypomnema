@@ -3,5 +3,8 @@
 import Foundation
 extension Components {
     /// Types generated from the `#/components/parameters` section of the OpenAPI document.
-    public enum Parameters {}
+    public enum Parameters {
+        /// - Remark: Generated from `#/components/parameters/NodeID`.
+        public typealias NodeID = Swift.String
+    }
 }

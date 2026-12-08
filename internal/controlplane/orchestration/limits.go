@@ -99,6 +99,10 @@ const (
 	// ExpiriesBeforeUnavailable within NodeExpiryWindow escalate node_unavailable (Nezha's windowed offline rule).
 	ExpiriesBeforeUnavailable = 3
 	NodeExpiryWindow          = 30 * time.Minute
+	// StartFailuresBeforeUnavailable: Tasks in a row whose start failed on a node and that then started on another
+	// mark the node (issue #2261; the number is ExpiriesBeforeUnavailable's, the proof Spark's HealthTracker counts
+	// only failures of task sets that then succeeded, HealthTracker.scala:264-286).
+	StartFailuresBeforeUnavailable = 3
 	// ReceiptRetention and ReceiptKeep bound the receipts kept (Orca).
 	ReceiptRetention = 30 * 24 * time.Hour
 	ReceiptKeep      = 10000

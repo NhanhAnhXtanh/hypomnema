@@ -75,6 +75,9 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// nodeMarks tells the owner a node was marked unavailable for failed starts, or that the mark cleared (issue
+	// #2261); nil tells no one.
+	nodeMarks func(context.Context, NodeMark)
 	// repoAccess verifies whether a git host Connection can read a repository before creating a Run (issue #2319).
 	repoAccess RepoAccess
 	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified
@@ -606,6 +609,7 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			Status: string(st), BlockedReason: nullString(string(reason)), Now: now,
 			Continues: nullString(branches.continues), PushBranch: nullString(branches.push),
 			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase), NodeID: nullString(nodeID),
+			PushRepo: nullString(branches.pushRepo),
 		}); err != nil {
 			return nil, fmt.Errorf("inserting task %q: %w", nt.Ref, err)
 		}
@@ -638,14 +642,21 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 // namedNode is the id of the node a new Task names, by its id or its name; "" when it names none. A node removed, or
 // a name two nodes share, is refused: the Task would wait for a node that never comes, or run on one it did not mean.
 func namedNode(ctx context.Context, q *store.Queries, nt NewTask) (string, error) {
+	if nt.Node == "" {
+		return "", nil
+	}
 	ref := strings.TrimSpace(nt.Node)
 	if ref == "" {
-		return "", nil
+		return "", fmt.Errorf("%w: task %q names a blank node", ErrInvalid, nt.Ref)
 	}
 
 	ids, err := q.FindLiveNode(ctx, ref)
 	if err != nil {
 		return "", fmt.Errorf("finding node %q: %w", ref, err)
+	}
+
+	if slices.Contains(ids, ref) {
+		return ref, nil
 	}
 
 	switch len(ids) {
@@ -984,7 +995,8 @@ func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error
 				ErrConflict, id, task.Status)
 		}
 
-		if err := branchFree(ctx, q, pushBranchOf(task), id); err != nil {
+		if err := branchFree(ctx, q, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String),
+			pushBranchOf(task), id); err != nil {
 			return err
 		}
 
@@ -1235,8 +1247,9 @@ func taskFromRow(t store.Task) Task {
 		CreatedAt: millis(t.CreatedAt), UpdatedAt: millis(t.UpdatedAt), FinishedAt: optionalTime(t.FinishedAt),
 		NotBefore: optionalTime(t.NotBefore), CancelRequestedAt: optionalTime(t.CancelRequestedAt),
 		WaitingReason: waitingReason(t),
-		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, StartFrom: t.StartFrom.String,
-		PRBase: t.PrBase.String, NodeID: t.NodeID.String,
+		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, PushRepo: t.PushRepo.String,
+		StartFrom: t.StartFrom.String,
+		PRBase:    t.PrBase.String, NodeID: t.NodeID.String,
 	}
 }
 

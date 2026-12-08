@@ -28,6 +28,7 @@ import { OnCard } from "./on-card"
 const stateDots: Record<MachineState, string> = {
   online: "bg-done",
   drained: "bg-needs-you",
+  starts_failing: "bg-failed",
   offline: "bg-failed",
   creating: "bg-running animate-pulse",
   create_failed: "bg-failed",

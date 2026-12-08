@@ -842,8 +842,20 @@ func (c *session) push(ctx context.Context) error {
 		}
 
 		// The token is read when the offer is sent and is kept nowhere in the control plane but the vault.
+		// For a fork fix round (PushRepo != ""), prefer a Connection scoped to the fork before falling back to
+		// the upstream repository's Connection (issue #2376).
 		if c.srv.hostToken != nil && o.RepoHost != "" {
-			if cred, ok := c.srv.hostToken(ctx, o.RepoHost, o.Repo); ok {
+			var (
+				cred HostCredential
+				ok   bool
+			)
+			if o.PushRepo != "" && !strings.EqualFold(o.PushRepo, o.Repo) {
+				cred, ok = c.srv.hostToken(ctx, o.RepoHost, o.PushRepo)
+			}
+			if !ok {
+				cred, ok = c.srv.hostToken(ctx, o.RepoHost, o.Repo)
+			}
+			if ok {
 				// The account it belongs to goes with it, so the worker commits as that account (issue #991): an
 				// offer whose account is being read waits for it, beside this loop.
 				if cred.Pending != nil && c.holdForIdentity(ctx, o.DispatchID, cred.Pending) {
@@ -857,9 +869,15 @@ func (c *session) push(ctx context.Context) error {
 			}
 		}
 
-		// App offers carry identities only. A node that can refresh App tokens asks for one at each use.
+		// App offers carry identities only. A node that can refresh App tokens asks for one at each use. For a fork
+		// fix round (PushRepo != ""), check the fork repository so we do not wipe RepoToken with an App token scoped
+		// only to the upstream repository (issue #2278).
+		appRepo := o.Repo
+		if o.PushRepo != "" {
+			appRepo = o.PushRepo
+		}
 		if c.srv.githubAppIdentity != nil && o.RepoHost != "" && c.srv.takesAppTokens(c.nodeID) {
-			bot, owner := c.srv.githubAppIdentity(ctx, o.RepoHost, o.Repo)
+			bot, owner := c.srv.githubAppIdentity(ctx, o.RepoHost, appRepo)
 			if bot.Known() {
 				o.RepoToken, o.GitHubApp = "", true
 				o.GitCommitterName, o.GitCommitterEmail = bot.Name, bot.Email

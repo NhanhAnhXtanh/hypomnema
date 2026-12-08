@@ -35,12 +35,14 @@ type proc struct {
 	// another model when the chat's choice changes (model.go).
 	keys gatewayKey
 	// model is the model and effort pi was started or last set with.
-	model      orchestration.ChatModel
-	working    bool
-	lastActive time.Time
-	nextID     int
-	waiting    map[string]chan response
-	stderr     []string
+	model   orchestration.ChatModel
+	working bool
+	// leftWorking says pi exited while it worked on a turn (issue #2250).
+	leftWorking bool
+	lastActive  time.Time
+	nextID      int
+	waiting     map[string]chan response
+	stderr      []string
 	// calls holds the arguments of running tool calls by id, until they end.
 	calls map[string]json.RawMessage
 	// streams mask the live text and thinking of the reply being written, one a block, so that a value an agent
@@ -353,6 +355,7 @@ func (p *proc) read(ctx context.Context, stdout io.Reader) {
 
 		// Exited before not working, so that a pi that exited during a turn never reads as Idle.
 		close(p.done)
+		p.noteLeftWorking()
 		p.setWorking(false)
 		p.s.exitedMidTurn(ctx, p)
 		p.s.revoke(ctx, p.chatID, p.gatewayKey())
@@ -474,6 +477,22 @@ func (p *proc) gatewayKey() gatewayKey {
 	defer p.mu.Unlock()
 
 	return p.keys
+}
+
+// noteLeftWorking records, as pi exits, that it was in the middle of a turn.
+func (p *proc) noteLeftWorking() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.leftWorking = p.working
+}
+
+// leftMidTurn says pi exited while it worked on a turn.
+func (p *proc) leftMidTurn() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.leftWorking
 }
 
 func (p *proc) isWorking() bool {

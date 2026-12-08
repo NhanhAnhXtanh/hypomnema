@@ -97,6 +97,7 @@ async function fakeServer(
   memoryLimits = false,
   clis = false,
   others = false,
+  startsFailing = false,
 ) {
   let nodes = [
     // This one runs agy beside Claude Code, as its workers can since issue #1956.
@@ -183,6 +184,17 @@ async function fakeServer(
       nodes[2],
     ]
   }
+  if (startsFailing) {
+    nodes = [
+      node("nod_1", "aioffice-app", {
+        active: 0,
+        unavailable_at: new Date(Date.now() - 60_000).toISOString(),
+        unavailable_reason: "start_failed",
+      }),
+      nodes[1],
+      nodes[2],
+    ]
+  }
   let on = false
   const calls: string[] = []
 
@@ -224,6 +236,16 @@ async function fakeServer(
         nodes = nodes.map((n) => (n.id === "nod_2" ? { ...n, status: "active" } : n))
 
         return json(nodes[1])
+      case "POST /nodes/nod_1/resume": {
+        const {
+          unavailable_at: _at,
+          unavailable_reason: _reason,
+          ...resumed
+        } = nodes[0] as Record<string, unknown>
+        nodes = [resumed as (typeof nodes)[number], ...nodes.slice(1)]
+
+        return json(nodes[0])
+      }
       case "PATCH /nodes/nod_3": {
         const { named_only } = request.postDataJSON() as { named_only: boolean }
         nodes = nodes.map((n) => (n.id === "nod_3" ? { ...n, named_only } : n))
@@ -347,6 +369,27 @@ for (const theme of ["light", "dark"] as const) {
     expect(calls).toEqual(["PUT /agent-clis"])
     await section.scrollIntoViewIfNeeded()
     await shot(page, `machines-clis-on-${theme}`)
+  })
+}
+
+// Scenario: issue #2261. Workers failed to start on aioffice-app for Tasks that then started on another machine, so
+// it was marked: it says "Starts failing" with a red dot, and the owner resumes it from its menu.
+for (const theme of ["light", "dark"] as const) {
+  test(`a machine whose starts fail says so and is resumed in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    const calls = await fakeServer(page, false, false, false, false, true)
+    await page.goto("/settings/machines")
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    const app = page.getByRole("article", { name: "aioffice-app" })
+    await expect(app).toContainText("Starts failing")
+    await expect(page.getByRole("article", { name: "gpu-box" })).toContainText("Drained")
+    await shot(page, `machines-starts-failing-${theme}`)
+
+    await page.getByRole("button", { name: "Actions for aioffice-app" }).click()
+    await page.getByRole("menuitem", { name: "Resume" }).click()
+    await expect(app).toContainText("Online")
+    expect(calls).toEqual(["POST /nodes/nod_1/resume"])
+    await shot(page, `machines-starts-failing-resumed-${theme}`)
   })
 }
 

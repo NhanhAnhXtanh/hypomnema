@@ -96,8 +96,11 @@ type Chat struct {
 	// titled "Lark: <name>" with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines
 	// (issue #923). Neither is ever a Bot's main chat, as OpenMausBot's main thread is never a routine's run nor a
 	// channel's thread (server/main-thread.ts, server/index.ts mainThreadTasks).
-	Routine   bool
-	Channel   bool
+	Routine bool
+	Channel bool
+	// Work says the chat answers another Bot's question (issue #2250): made for one ask, never a main chat, hidden
+	// from the sidebar and from search.
+	Work      bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -529,7 +532,7 @@ func (s *Service) GetChat(ctx context.Context, id string) (Chat, error) {
 	}
 
 	c := chatFromRow(row)
-	c.Routine, c.Channel = marks.Routine != 0, marks.Channel != 0
+	c.Routine, c.Channel, c.Work = marks.Routine != 0, marks.Channel != 0, marks.Work != 0
 
 	return c, nil
 }
@@ -568,6 +571,9 @@ func (s *Service) SetMainChat(ctx context.Context, bot, chatID string) (Bot, err
 				chatID)
 		case marks.Channel != 0:
 			return fmt.Errorf("%w: chat %s is a Lark chat, which is never a main chat", ErrInvalid, chatID)
+		case marks.Work != 0:
+			return fmt.Errorf("%w: chat %s answers another Bot's question; a work chat is never a main chat", ErrInvalid,
+				chatID)
 		}
 
 		if err := q.SetBotMainChat(ctx, store.SetBotMainChatParams{ChatID: nullString(chatID), Bot: bot}); err != nil {
@@ -600,7 +606,7 @@ func (s *Service) ListChats(ctx context.Context, bot string, limit, offset int) 
 	for _, r := range rows {
 		c := chatFromRow(r.Chat)
 		c.LastLine = lastLine(r.LastText)
-		c.Routine, c.Channel = r.Routine != 0, r.Channel != 0
+		c.Routine, c.Channel, c.Work = r.Routine != 0, r.Channel != 0, r.Work != 0
 		out = append(out, c)
 	}
 
@@ -670,6 +676,11 @@ func chatLive(ctx context.Context, q *store.Queries, id string) error {
 // outlast one another. A chat and a Bot removed with its chats (ForceDeleteBot) take the same steps, as
 // ForceDeleteBot's own did (issue #330).
 func (s *Service) deleteChatTx(ctx context.Context, tx *sql.Tx, q *store.Queries, id string, now int64) error {
+	// A work chat deleted while its ask is open fails the ask and tells the asking chat (issue #2250).
+	if err := failAskOfDeletedChat(ctx, q, id, now); err != nil {
+		return err
+	}
+
 	open, err := q.ChatHasOpenRuns(ctx, nullString(id))
 	if err != nil {
 		return fmt.Errorf("checking for open Runs in chat %s: %w", id, err)
@@ -923,6 +934,16 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		if _, err := q.GetChat(ctx, chatID); err != nil {
 			return notFound(err, "chat", chatID)
+		}
+
+		for _, m := range msgs {
+			if m.Role == ChatOwner {
+				if err := refuseWhileAsked(ctx, q, chatID); err != nil {
+					return err
+				}
+
+				break
+			}
 		}
 
 		for i, m := range msgs {
