@@ -389,6 +389,14 @@ func (s *Supervisor) put(w *Worker) bool {
 	return true
 }
 
+// Running is how many workers the node runs now, as the desktop app shows its node (issue #2363).
+func (s *Supervisor) Running() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return len(s.jobs)
+}
+
 func (s *Supervisor) get(id string) *Worker {
 	s.mu.Lock()
 	defer s.mu.Unlock()
