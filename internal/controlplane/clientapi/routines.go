@@ -9,6 +9,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 )
@@ -281,7 +282,7 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
 
-	deliver, err := s.routineDestinations(ctx, tok, b.Deliver)
+	deliver, err := s.routineDestinations(ctx, tok, req.BotId, b.Deliver)
 	if err != nil {
 		return nil, err
 	}
@@ -320,8 +321,9 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 // routineDestinations reads the list of destinations a request sets: only the owner's token sets one, since setting
 // it is his standing approval of what the Routine sends to exactly that list (issue #1890; OpenClaw takes delivery
 // fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31). A Bot's, a coordinator's and a
-// worker's are refused. Each names a Connection the owner has. nil keeps what the Routine has.
-func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Token, raw *[]string,
+// worker's are refused. Each names a Connection the owner has, or a Zalo Channel of the Routine's own Bot (issue
+// #2267, #2416). nil keeps what the Routine has.
+func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Token, bot string, raw *[]string,
 ) (*routinestore.Destinations, error) {
 	if raw == nil {
 		return nil, nil //nolint:nilnil // No destination asked is an answer: the Routine keeps its own.
@@ -337,6 +339,24 @@ func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Toke
 	}
 
 	for _, to := range list {
+		if to.Integration == routinestore.DeliverZaloChannel {
+			ch, err := s.svc.Channels().Channel(ctx, to.Label)
+			if err != nil {
+				return nil, err
+			}
+
+			switch {
+			case ch.Kind != channelstore.KindZalo:
+				return nil, fmt.Errorf("%w: no %s channel is named %q", orchestration.ErrNotFound,
+					channelstore.KindZalo, to.Label)
+			case ch.Bot != bot:
+				return nil, fmt.Errorf("%w: channel %s talks to bot %s, not to the routine's bot %s",
+					orchestration.ErrInvalid, to.Label, ch.Bot, bot)
+			}
+
+			continue
+		}
+
 		if _, err := s.svc.ConnectionOf(ctx, to.Integration, to.Label); err != nil {
 			return nil, err
 		}
