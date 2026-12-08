@@ -622,9 +622,10 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 		case !usable && p.accountGoneForGood(conv.Runtime, conv.AccountRef):
 			// Its account will not serve again by itself: the Task goes on under another account of its entry, in its
 			// worktree, as a session leaves its home account while that one rests (subscription.Token; issue #2401).
-			// With no other account free, it waits as it did on its own.
+			// With no other account free, it waits as a Task bound to no account does: for a busy or cooling one, or
+			// for none at all (placeNew).
 			spec, reason := placeHandoff(p, task, conv, r, host, avoided)
-			if spec == nil && reason == "" && !cooling {
+			if spec == nil && reason == "" && p.noAccountFor(r) {
 				reason = ReasonNoAccount
 			}
 			return spec, reason, nil

@@ -76,7 +76,8 @@ worker itself.
   tells the owner in the Inbox. It sets no rate-limit hold on the Task and counts toward no entry's rate-limit retries
   (`limited`). An account off or resting for `auth` or `billing` (`accountGoneForGood`) binds its Task's open
   Conversation no more: the Task hands off in its worktree to another account of the same entry (`placeHandoff`), and
-  with none free goes to the next entry as an unbound Task does.
+  with none free waits or goes down its chain as an unbound Task does: on busy accounts for `EntryFullWait`, on cooling
+  ones as they cool, and with no other account at once (`noAccountFor`).
 - **Placement by measured load (`load.go`, issue #2287 part 5).** Beside the declared-request fit and the 1 GiB
   memory floor, a new Conversation goes to a node only while its measured load stays under 65% CPU and 95% memory of
   its allocatable (Koordinator's LoadAware defaults): the average of its heartbeats of the last 60 s

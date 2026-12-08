@@ -932,6 +932,16 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
+// noAccountFor reports whether an entry has no account to serve it, not even one that is busy or cooling, as placeNew
+// tells ReasonNoAccount from a wait that ends by itself.
+func (p *placement) noAccountFor(r resolved) bool {
+	if r.gateway {
+		return !p.gatewayHasAccount(r.accounts)
+	}
+	account, cooling := p.pickAccount(r.runtime)
+	return account == "" && !cooling
+}
+
 // accountGoneForGood reports whether a worker account will not serve again until the owner acts: it is no longer an active
 // account (removed or disabled), or it rests for auth or billing (banned, signed out, unpaid), the codes
 // allCoolingOnUsageLimit counts as unable to recover on their own (issue #2401). A rate or usage limit ends by itself.
