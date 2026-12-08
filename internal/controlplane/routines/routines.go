@@ -38,6 +38,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 const (
@@ -822,8 +823,14 @@ func (r *Runner) secrets(ctx context.Context, s routinestore.StartedRun) ([]EnvS
 					"gives too, so the script did not run", name, e.Name)
 			}
 
-			mask.Add(e.Value)
 			env = append(env, e)
+		}
+
+		// A token set's scope is not secret and stays readable, as the control plane's own masker keeps it.
+		for key, v := range values {
+			if key != vault.KeyScope {
+				mask.Add(v)
+			}
 		}
 	}
 
