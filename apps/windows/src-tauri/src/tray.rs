@@ -181,7 +181,10 @@ pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
         return;
     };
     let rows = {
-        let mut state = handles.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = handles
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.update = status.clone();
         state.rows.clone()
     };
@@ -194,7 +197,10 @@ pub fn update(app: &AppHandle, rows: Vec<Row>) {
         return;
     };
     let update_status = {
-        let mut state = handles.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = handles
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.rows = rows.clone();
         state.update.clone()
     };
