@@ -202,8 +202,21 @@ extension Components {
             public var machine: Components.Schemas.NodeMachine?
             /// - Remark: Generated from `#/components/schemas/Node/last_seen_at`.
             public var lastSeenAt: Foundation.Date?
+            /// When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+            ///
             /// - Remark: Generated from `#/components/schemas/Node/unavailable_at`.
             public var unavailableAt: Foundation.Date?
+            /// Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Node/unavailable_reason`.
+            @frozen public enum UnavailableReasonPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case expired = "expired"
+                case startFailed = "start_failed"
+            }
+            /// Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Node/unavailable_reason`.
+            public var unavailableReason: Components.Schemas.Node.UnavailableReasonPayload?
             /// - Remark: Generated from `#/components/schemas/Node/connected`.
             public var connected: Swift.Bool
             /// The node said at its last connect that it opens a terminal when asked. Left out for a node whose version has none or whose own configuration turned it off.
@@ -254,7 +267,8 @@ extension Components {
             ///   - tools: What the node has of the tools the control plane told it to have, such as gws for Google. Absent for a node that has not said.
             ///   - machine:
             ///   - lastSeenAt:
-            ///   - unavailableAt:
+            ///   - unavailableAt: When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+            ///   - unavailableReason: Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
             ///   - connected:
             ///   - terminal: The node said at its last connect that it opens a terminal when asked. Left out for a node whose version has none or whose own configuration turned it off.
             ///   - device: The device the node said at its last connect that it holds, as its own configuration names it. Left out for a node that holds none.
@@ -282,6 +296,7 @@ extension Components {
                 machine: Components.Schemas.NodeMachine? = nil,
                 lastSeenAt: Foundation.Date? = nil,
                 unavailableAt: Foundation.Date? = nil,
+                unavailableReason: Components.Schemas.Node.UnavailableReasonPayload? = nil,
                 connected: Swift.Bool,
                 terminal: Swift.Bool? = nil,
                 device: Components.Schemas.Node.DevicePayload? = nil,
@@ -309,6 +324,7 @@ extension Components {
                 self.machine = machine
                 self.lastSeenAt = lastSeenAt
                 self.unavailableAt = unavailableAt
+                self.unavailableReason = unavailableReason
                 self.connected = connected
                 self.terminal = terminal
                 self.device = device
@@ -337,6 +353,7 @@ extension Components {
                 case machine
                 case lastSeenAt = "last_seen_at"
                 case unavailableAt = "unavailable_at"
+                case unavailableReason = "unavailable_reason"
                 case connected
                 case terminal
                 case device
