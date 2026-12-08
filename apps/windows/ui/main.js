@@ -131,18 +131,70 @@ function confirmRemove(item, server) {
   item.replaceChildren(confirm);
 }
 
+let updateKind = "idle";
+
 function renderUpdate(outcome) {
   const status = $("update-status");
-  const open = $("open-release");
-  if (!outcome) {
+  const progress = $("update-progress");
+  const checkBtn = $("check-updates");
+  const installBtn = $("install-update");
+  if (!outcome || outcome.kind === "idle") {
+    updateKind = "idle";
     status.hidden = true;
-    open.hidden = true;
+    progress.hidden = true;
+    checkBtn.hidden = false;
+    checkBtn.disabled = false;
+    checkBtn.textContent = "Check for updates";
+    installBtn.hidden = true;
     return;
   }
+  updateKind = outcome.kind;
   status.hidden = false;
   status.dataset.kind = outcome.kind;
-  status.textContent = outcome.message;
-  open.hidden = outcome.kind !== "update_available";
+  status.textContent = outcome.message ?? "";
+
+  if (outcome.kind === "checking") {
+    progress.hidden = true;
+    checkBtn.hidden = false;
+    checkBtn.disabled = true;
+    checkBtn.textContent = "Checking…";
+    installBtn.hidden = true;
+  } else if (outcome.kind === "available") {
+    progress.hidden = true;
+    checkBtn.hidden = false;
+    checkBtn.disabled = false;
+    checkBtn.textContent = "Check for updates";
+    installBtn.hidden = false;
+    installBtn.disabled = false;
+    installBtn.textContent = "Install";
+  } else if (outcome.kind === "downloading") {
+    progress.hidden = false;
+    if (typeof outcome.percent === "number") {
+      progress.value = outcome.percent;
+    } else {
+      progress.removeAttribute("value");
+    }
+    checkBtn.hidden = true;
+    installBtn.hidden = true;
+  } else if (outcome.kind === "ready_to_install") {
+    progress.hidden = true;
+    checkBtn.hidden = true;
+    installBtn.hidden = false;
+    installBtn.disabled = false;
+    installBtn.textContent = "Install and restart";
+  } else if (outcome.kind === "installing") {
+    progress.hidden = true;
+    checkBtn.hidden = true;
+    installBtn.hidden = false;
+    installBtn.disabled = true;
+    installBtn.textContent = "Installing…";
+  } else {
+    progress.hidden = true;
+    checkBtn.hidden = false;
+    checkBtn.disabled = false;
+    checkBtn.textContent = "Check for updates";
+    installBtn.hidden = true;
+  }
 }
 
 function render(next) {
@@ -244,21 +296,34 @@ $("connect").addEventListener("submit", async (event) => {
 });
 
 $("check-updates").addEventListener("click", async () => {
-  $("check-updates").disabled = true;
-  $("check-updates").textContent = "Checking…";
+  renderUpdate({ kind: "checking", message: "Checking for updates…" });
   try {
     renderUpdate(await invoke("check_for_updates"));
   } catch (problem) {
     renderUpdate({ kind: "error", message: `Couldn't check for updates: ${problem}` });
-  } finally {
-    $("check-updates").disabled = false;
-    $("check-updates").textContent = "Check for updates";
   }
 });
 
-$("open-release").addEventListener("click", async () => {
-  await invoke("open_release");
+$("install-update").addEventListener("click", async () => {
+  try {
+    if (updateKind === "ready_to_install") {
+      await invoke("install_update");
+    } else if (updateKind === "available") {
+      renderUpdate(await invoke("download_update"));
+    }
+  } catch (problem) {
+    renderUpdate({ kind: "error", message: `Couldn't install update: ${problem}` });
+  }
 });
 
-// The tray's Connection… opens this page with #connection: show it, do not reopen the server.
-load(location.hash === "#connection" ? "connection" : "resume");
+if (window.__TAURI__.event?.listen) {
+  window.__TAURI__.event.listen("update-status", (event) => renderUpdate(event.payload));
+}
+
+// The tray's Connection… opens #connection, and an update notice opens #about.
+if (location.hash === "#about") {
+  selectTab("about");
+  load("connection");
+} else {
+  load(location.hash === "#connection" ? "connection" : "resume");
+}

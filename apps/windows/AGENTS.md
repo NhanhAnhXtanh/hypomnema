@@ -4,8 +4,9 @@
   `ConnectionWindow.swift`), the saved servers and their sessions in the Windows credential store and the WebView2
   cookie, with every request to another port or scheme of the server's host refused so the cookie reaches its
   exact origin alone (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`), the tray (update
-  notice, Open, Connection…, Check for Updates…, Quit), and the notify-only update check (`src/updates.rs`, newest
-  stable `windows-v*` release across pages, never marked latest so the node feed keeps working).
+  notice/action, Open, Connection…, Check for Updates…, Quit), and in-app updates through the Tauri updater plugin
+  (`src/updates.rs`, `latest.json` on the fixed `windows-stable` tag, signed with `tauri signer generate`, never
+  marked latest so the node feed keeps working).
 - Known limit: an MCP OAuth server on another port or scheme of the control plane's host opens in the default
   browser, so its return to `/api/v1/integrations/mcp/oauth/callback` needs a session in that browser too; signed in
   only in the app, the callback answers 401.

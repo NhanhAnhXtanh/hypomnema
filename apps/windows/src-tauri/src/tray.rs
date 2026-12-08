@@ -1,7 +1,7 @@
-//! The tray icon: update notice, open the window, the Connection window, check for updates, quit
-//! (OpenClaw `apps/linux/src-tauri/src/tray.rs:21-23,168-183,227-258`).
+//! The tray icon: update notice/action, open the window, the Connection window, check for
+//! updates, quit (OpenClaw `apps/linux/src-tauri/src/tray.rs:21-23,168-183,227-258`).
 
-use crate::updates::Outcome;
+use crate::updates::UpdateStatus;
 use tauri::menu::{MenuBuilder, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager};
@@ -37,7 +37,7 @@ pub fn build(app: &App) -> tauri::Result<TrayHandles> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            UPDATE_NOTICE_ID => crate::open_available_release(app),
+            UPDATE_NOTICE_ID => handle_update_action(app),
             OPEN_ID => crate::show_main(app),
             CONNECTION_ID => crate::show_connection(app),
             CHECK_UPDATES_ID => crate::updates::spawn_check(app.clone(), true),
@@ -63,31 +63,56 @@ pub fn build(app: &App) -> tauri::Result<TrayHandles> {
     })
 }
 
-pub fn set_checking(app: &AppHandle) {
-    let handle = app.clone();
-    if let Err(error) = app.run_on_main_thread(move || {
-        if let Some(tray) = handle.try_state::<TrayHandles>() {
-            let _ = tray.update_notice.set_text("Checking for updates…");
-            let _ = tray.update_notice.set_enabled(false);
+fn handle_update_action(app: &AppHandle) {
+    match app.state::<crate::updates::UpdateState>().status() {
+        UpdateStatus::ReadyToInstall { .. } => {
+            if let Err(error) = crate::updates::install(app) {
+                eprintln!("Could not install update: {error}");
+            }
         }
-    }) {
-        eprintln!("Could not update tray status: {error}");
+        UpdateStatus::Available { .. } => crate::show_about(app),
+        _ => {}
     }
 }
 
-pub fn refresh_update(app: &AppHandle, outcome: &Outcome) {
-    let (label, enabled, tooltip) = match outcome {
-        Outcome::UpdateAvailable { version, .. } => (
-            format!("Hypomnema {version} is available…"),
-            true,
-            format!("Hypomnema — {version} available"),
+pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
+    let (label, enabled, tooltip) = match status {
+        UpdateStatus::Idle => ("Up to date".to_string(), false, "Hypomnema".to_string()),
+        UpdateStatus::Checking { .. } => (
+            "Checking for updates…".to_string(),
+            false,
+            "Hypomnema".to_string(),
         ),
-        Outcome::UpToDate { current, .. } => (
+        UpdateStatus::UpToDate { current, .. } => (
             format!("Hypomnema {current} is up to date"),
             false,
             "Hypomnema".to_string(),
         ),
-        Outcome::Error { .. } => (
+        UpdateStatus::Available { version, .. } => (
+            format!("Update to Hypomnema {version}…"),
+            true,
+            format!("Hypomnema — {version} available"),
+        ),
+        UpdateStatus::Downloading {
+            version, percent, ..
+        } => {
+            let text = match percent {
+                Some(pct) => format!("Downloading {version} ({pct}%)…"),
+                None => format!("Downloading {version}…"),
+            };
+            (text, false, "Hypomnema".to_string())
+        }
+        UpdateStatus::ReadyToInstall { version, .. } => (
+            format!("Install and Restart ({version})"),
+            true,
+            format!("Hypomnema — {version} ready to install"),
+        ),
+        UpdateStatus::Installing { version, .. } => (
+            format!("Installing {version}…"),
+            false,
+            "Hypomnema".to_string(),
+        ),
+        UpdateStatus::Error { .. } => (
             "Couldn't check for updates".to_string(),
             false,
             "Hypomnema".to_string(),

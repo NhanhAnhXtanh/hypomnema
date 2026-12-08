@@ -358,13 +358,19 @@ li span {
   color: var(--ok);
 }
 
-.update-status[data-kind="update_available"] {
+.update-status[data-kind="available"],
+.update-status[data-kind="ready_to_install"] {
   color: var(--text);
   font-weight: 600;
 }
 
 .update-status[data-kind="error"] {
   color: var(--bad);
+}
+
+#update-progress {
+  width: 240px;
+  height: 8px;
 }
 
 .update-actions {

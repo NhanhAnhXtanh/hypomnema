@@ -1,65 +1,52 @@
-//! Notify-only update check for the Windows app: reads GitHub Releases across pages (the `Link`
-//! header) for the newest stable `windows-v*` tag, at most once every 12 hours unless asked from
-//! the tray or About tab, and opens the release page in the browser. Nothing is downloaded or
-//! installed (learned from look `apps/macos/look-app/Support/UpdateChecker.swift:7-12,32`; desktop
-//! releases use their own tag prefix and are never marked latest, as OpenClaw keeps Windows off
-//! `/releases/latest`, `apps/linux/src-tauri/src/updater/builder.rs:9-10`).
+//! In-app updates for the Windows app through the Tauri updater plugin: checks `latest.json` on
+//! the fixed `windows-stable` GitHub Releases tag (never `/releases/latest`) at launch, every 12
+//! hours, or when asked from the tray or About tab; downloads with progress; then quits, installs
+//! and reopens on the new version (Orca `src/main/updater/updater-service.ts:80`; OpenClaw
+//! `apps/linux/src-tauri/src/updater/builder.rs:9-10,59-70`, `updater.rs:295-308`; issue #2366).
 
-use serde::{Deserialize, Serialize};
-use std::future::Future;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 use url::Url;
 
-pub const TAG_PREFIX: &str = "windows-v";
-pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/kl3inIT/hypomnema/releases?per_page=100";
+pub const UPDATE_STATUS_EVENT: &str = "update-status";
 pub const CHECK_INTERVAL_SECS: u64 = 12 * 60 * 60;
-const MAX_PAGES: usize = 20;
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Release {
-    pub tag_name: String,
-    pub html_url: String,
-    #[serde(default)]
-    pub draft: bool,
-    #[serde(default)]
-    pub prerelease: bool,
-}
-
-impl Release {
-    pub fn version(&self) -> &str {
-        self.tag_name
-            .strip_prefix(TAG_PREFIX)
-            .unwrap_or(&self.tag_name)
-    }
-
-    pub fn release_url(&self) -> Option<Url> {
-        let url = Url::parse(&self.html_url).ok()?;
-        matches!(url.scheme(), "https" | "http").then_some(url)
-    }
-}
-
-pub struct Page {
-    pub status: u16,
-    pub body: Vec<u8>,
-    pub link: Option<String>,
-}
+const PLACEHOLDER_PUBKEY: &str = "REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Outcome {
+pub enum UpdateStatus {
+    Idle,
+    Checking {
+        message: String,
+    },
     UpToDate {
         current: String,
         message: String,
     },
-    UpdateAvailable {
+    Available {
         current: String,
         version: String,
-        url: String,
+        notes: Option<String>,
+        message: String,
+    },
+    Downloading {
+        version: String,
+        downloaded: u64,
+        total: Option<u64>,
+        percent: Option<u8>,
+        message: String,
+    },
+    ReadyToInstall {
+        version: String,
+        message: String,
+    },
+    Installing {
+        version: String,
         message: String,
     },
     Error {
@@ -68,28 +55,61 @@ pub enum Outcome {
     },
 }
 
-impl Outcome {
+impl UpdateStatus {
+    pub fn checking() -> Self {
+        Self::Checking {
+            message: "Checking for updates…".to_string(),
+        }
+    }
+
     pub fn up_to_date(current: impl Into<String>) -> Self {
         let current = current.into();
         let message = format!("Hypomnema {current} is the latest version.");
         Self::UpToDate { current, message }
     }
 
-    pub fn update_available(
+    pub fn available(
         current: impl Into<String>,
         version: impl Into<String>,
-        url: impl Into<String>,
+        notes: Option<String>,
     ) -> Self {
         let current = current.into();
         let version = version.into();
-        let url = url.into();
         let message = format!("Hypomnema {version} is available. You have {current}.");
-        Self::UpdateAvailable {
+        Self::Available {
             current,
             version,
-            url,
+            notes,
             message,
         }
+    }
+
+    pub fn downloading(version: impl Into<String>, downloaded: u64, total: Option<u64>) -> Self {
+        let version = version.into();
+        let percent = download_percent(downloaded, total);
+        let message = match percent {
+            Some(pct) => format!("Downloading Hypomnema {version}… {pct}%"),
+            None => format!("Downloading Hypomnema {version}…"),
+        };
+        Self::Downloading {
+            version,
+            downloaded,
+            total,
+            percent,
+            message,
+        }
+    }
+
+    pub fn ready_to_install(version: impl Into<String>) -> Self {
+        let version = version.into();
+        let message = format!("Hypomnema {version} is ready to install.");
+        Self::ReadyToInstall { version, message }
+    }
+
+    pub fn installing(version: impl Into<String>) -> Self {
+        let version = version.into();
+        let message = format!("Installing Hypomnema {version}…");
+        Self::Installing { version, message }
     }
 
     pub fn error(detail: impl Into<String>) -> Self {
@@ -103,105 +123,51 @@ impl Outcome {
     }
 }
 
-#[derive(Default)]
-pub struct UpdateState {
-    checking: AtomicBool,
-    latest: Mutex<Option<Outcome>>,
+enum PendingUpdate {
+    Available(Update),
+    Ready { update: Update, bytes: Vec<u8> },
 }
 
-impl UpdateState {
-    pub fn latest(&self) -> Option<Outcome> {
-        self.latest.lock().expect("update state").clone()
-    }
+pub struct UpdateState {
+    busy: AtomicBool,
+    status: Mutex<UpdateStatus>,
+    pending: Mutex<Option<PendingUpdate>>,
+}
 
-    pub fn available_url(&self) -> Option<Url> {
-        match self.latest.lock().expect("update state").as_ref() {
-            Some(Outcome::UpdateAvailable { url, .. }) => {
-                let parsed = Url::parse(url).ok()?;
-                matches!(parsed.scheme(), "https" | "http").then_some(parsed)
-            }
-            _ => None,
+impl Default for UpdateState {
+    fn default() -> Self {
+        Self {
+            busy: AtomicBool::new(false),
+            status: Mutex::new(UpdateStatus::Idle),
+            pending: Mutex::new(None),
         }
     }
 }
 
-struct CheckingGuard<'a>(&'a AtomicBool);
+impl UpdateState {
+    pub fn status(&self) -> UpdateStatus {
+        self.status.lock().expect("update status").clone()
+    }
 
-impl Drop for CheckingGuard<'_> {
+    fn set_status(&self, app: &AppHandle, next: UpdateStatus) {
+        *self.status.lock().expect("update status") = next.clone();
+        let _ = app.emit(UPDATE_STATUS_EVENT, &next);
+        crate::tray::refresh_update(app, &next);
+    }
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+
+impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
 }
 
-/// Numeric dotted-version comparison, "1.10.0" > "1.9.0"; missing or non-numeric parts count as 0
-/// (look `UpdateChecker.swift`, `isVersion(_:newerThan:)`).
-pub fn is_version_newer(lhs: &str, rhs: &str) -> bool {
-    let parse = |version: &str| -> Vec<u64> {
-        version
-            .split('.')
-            .map(|part| {
-                let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-                digits.parse::<u64>().unwrap_or(0)
-            })
-            .collect()
-    };
-    let a = parse(lhs);
-    let b = parse(rhs);
-    let count = a.len().max(b.len());
-    for index in 0..count {
-        let x = a.get(index).copied().unwrap_or(0);
-        let y = b.get(index).copied().unwrap_or(0);
-        if x != y {
-            return x > y;
-        }
-    }
-    false
-}
-
-/// The newest stable `windows-v*` release newer than `current`, if any.
-pub fn newer<'a>(current: &str, releases: &'a [Release]) -> Option<&'a Release> {
-    let mut best: Option<&'a Release> = None;
-    for release in releases {
-        if !release.tag_name.starts_with(TAG_PREFIX) || release.draft || release.prerelease {
-            continue;
-        }
-        if release.release_url().is_none() {
-            continue;
-        }
-        if !is_version_newer(release.version(), current) {
-            continue;
-        }
-        if best.is_none_or(|prev| is_version_newer(release.version(), prev.version())) {
-            best = Some(release);
-        }
-    }
-    best
-}
-
-/// The `rel="next"` target from a GitHub Releases `Link` header, kept to the same origin.
-pub fn next_page_url(link_header: Option<&str>, current: &Url) -> Option<Url> {
-    let header = link_header?;
-    for entry in header.split(',') {
-        let mut parts = entry.split(';').map(str::trim);
-        let target = parts.next()?;
-        if !target.starts_with('<') || !target.ends_with('>') {
-            continue;
-        }
-        let is_next = parts.any(|param| {
-            let lower = param.to_ascii_lowercase();
-            lower == "rel=\"next\"" || lower == "rel=next"
-        });
-        if !is_next {
-            continue;
-        }
-        let raw = &target[1..target.len() - 1];
-        let parsed = Url::parse(raw).ok()?;
-        if matches!(parsed.scheme(), "https" | "http") && parsed.origin() == current.origin() {
-            return Some(parsed);
-        }
-        return None;
-    }
-    None
+pub fn download_percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
+    let total = total.filter(|total| *total > 0)?;
+    let pct = downloaded.saturating_mul(100) / total;
+    Some(pct.min(100) as u8)
 }
 
 pub fn should_check(last_check_epoch: Option<u64>, now_epoch: u64, force: bool) -> bool {
@@ -214,46 +180,9 @@ pub fn should_check(last_check_epoch: Option<u64>, now_epoch: u64, force: bool) 
     }
 }
 
-/// Checks GitHub Releases starting at `first_url`, following `Link` `rel="next"` headers across
-/// pages up to `max_pages`.
-pub async fn check_with<F, Fut>(
-    current: &str,
-    first_url: Url,
-    max_pages: usize,
-    mut fetch: F,
-) -> Outcome
-where
-    F: FnMut(Url) -> Fut,
-    Fut: Future<Output = Result<Page, String>>,
-{
-    let mut next_url = Some(first_url);
-    let mut pages = 0;
-    let mut all = Vec::new();
-
-    while let Some(url) = next_url {
-        if pages >= max_pages {
-            break;
-        }
-        pages += 1;
-        let page = match fetch(url.clone()).await {
-            Ok(page) => page,
-            Err(detail) => return Outcome::error(detail),
-        };
-        if page.status != 200 {
-            return Outcome::error(format!("HTTP {}", page.status));
-        }
-        let releases: Vec<Release> = match serde_json::from_slice(&page.body) {
-            Ok(releases) => releases,
-            Err(error) => return Outcome::error(error.to_string()),
-        };
-        all.extend(releases);
-        next_url = next_page_url(page.link.as_deref(), &url);
-    }
-
-    match newer(current, &all) {
-        Some(release) => Outcome::update_available(current, release.version(), &release.html_url),
-        None => Outcome::up_to_date(current),
-    }
+pub fn is_placeholder_pubkey(pubkey: &str) -> bool {
+    let trimmed = pubkey.trim();
+    trimmed.is_empty() || trimmed == PLACEHOLDER_PUBKEY
 }
 
 fn now_epoch() -> u64 {
@@ -281,21 +210,51 @@ fn write_last_check(path: &Path, epoch: u64) {
     let _ = std::fs::write(path, epoch.to_string());
 }
 
-fn releases_url() -> Result<Url, String> {
-    let raw = std::env::var("HYPOMNEMA_RELEASES_URL").unwrap_or_else(|_| RELEASES_URL.to_string());
-    Url::parse(&raw).map_err(|error| error.to_string())
+fn configured_pubkey(app: &AppHandle) -> Option<String> {
+    if let Ok(value) = std::env::var("HYPOMNEMA_UPDATER_PUBKEY") {
+        if !value.trim().is_empty() {
+            return Some(value);
+        }
+    }
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|value| value.get("pubkey"))
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
 }
 
-pub async fn check(app: &AppHandle, force: bool) -> Option<Outcome> {
+fn build_updater(app: &AppHandle) -> Result<Updater, String> {
+    let pubkey = configured_pubkey(app).unwrap_or_default();
+    if is_placeholder_pubkey(&pubkey) {
+        return Err(
+            "Updates are not configured yet (set plugins.updater.pubkey in tauri.conf.json)."
+                .to_string(),
+        );
+    }
+    let mut builder = app.updater_builder().pubkey(pubkey);
+    if let Ok(raw) = std::env::var("HYPOMNEMA_UPDATER_ENDPOINT") {
+        if !raw.trim().is_empty() {
+            let url = Url::parse(raw.trim()).map_err(|error| error.to_string())?;
+            builder = builder
+                .endpoints(vec![url])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    builder.build().map_err(|error| error.to_string())
+}
+
+pub async fn check(app: &AppHandle, force: bool) -> Option<UpdateStatus> {
     let state = app.state::<UpdateState>();
     if state
-        .checking
+        .busy
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return if force { state.latest() } else { None };
+        return if force { Some(state.status()) } else { None };
     }
-    let _guard = CheckingGuard(&state.checking);
+    let _guard = BusyGuard(&state.busy);
 
     let path = last_check_path(app);
     let now = now_epoch();
@@ -304,72 +263,145 @@ pub async fn check(app: &AppHandle, force: bool) -> Option<Outcome> {
         return None;
     }
 
+    let updater = match build_updater(app) {
+        Ok(updater) => updater,
+        Err(detail) => {
+            if force {
+                let status = UpdateStatus::error(detail);
+                state.set_status(app, status.clone());
+                return Some(status);
+            }
+            return None;
+        }
+    };
+
     if force {
-        crate::tray::set_checking(app);
+        state.set_status(app, UpdateStatus::checking());
     }
 
     let current = app.package_info().version.to_string();
-    let first_url = match releases_url() {
-        Ok(url) => url,
-        Err(detail) => {
-            let outcome = Outcome::error(detail);
-            *state.latest.lock().expect("update state") = Some(outcome.clone());
-            crate::tray::refresh_update(app, &outcome);
-            return Some(outcome);
+    let status = match updater.check().await {
+        Ok(Some(update)) => {
+            if let Some(path) = path.as_deref() {
+                write_last_check(path, now_epoch());
+            }
+            let version = update.version.clone();
+            let notes = update.body.clone();
+            *state.pending.lock().expect("pending update") = Some(PendingUpdate::Available(update));
+            UpdateStatus::available(current, version, notes)
         }
+        Ok(None) => {
+            if let Some(path) = path.as_deref() {
+                write_last_check(path, now_epoch());
+            }
+            *state.pending.lock().expect("pending update") = None;
+            UpdateStatus::up_to_date(current)
+        }
+        Err(error) => UpdateStatus::error(error.to_string()),
     };
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(format!("hypomnema-windows/{current}"))
-        .build()
+    state.set_status(app, status.clone());
+    Some(status)
+}
+
+pub async fn download(app: &AppHandle) -> Result<UpdateStatus, String> {
+    let state = app.state::<UpdateState>();
+    if state
+        .busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
     {
-        Ok(client) => client,
-        Err(error) => {
-            let outcome = Outcome::error(error.to_string());
-            *state.latest.lock().expect("update state") = Some(outcome.clone());
-            crate::tray::refresh_update(app, &outcome);
-            return Some(outcome);
+        return Err("Another update operation is already running.".to_string());
+    }
+    let _guard = BusyGuard(&state.busy);
+
+    let update = match state.pending.lock().expect("pending update").take() {
+        Some(PendingUpdate::Available(update)) => update,
+        Some(ready @ PendingUpdate::Ready { .. }) => {
+            let version = match &ready {
+                PendingUpdate::Ready { update, .. } => update.version.clone(),
+                PendingUpdate::Available(_) => unreachable!(),
+            };
+            *state.pending.lock().expect("pending update") = Some(ready);
+            let status = UpdateStatus::ready_to_install(version);
+            state.set_status(app, status.clone());
+            return Ok(status);
         }
+        None => return Err("No update is available to download.".to_string()),
     };
 
-    let outcome = check_with(&current, first_url, MAX_PAGES, |url| {
-        let client = client.clone();
-        async move {
-            let response = client
-                .get(url)
-                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-                .send()
-                .await
-                .map_err(|error| error.to_string())?;
-            let status = response.status().as_u16();
-            let link = response
-                .headers()
-                .get(reqwest::header::LINK)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_string);
-            let body = response
-                .bytes()
-                .await
-                .map_err(|error| error.to_string())?
-                .to_vec();
-            Ok(Page { status, body, link })
-        }
-    })
-    .await;
+    let version = update.version.clone();
+    state.set_status(app, UpdateStatus::downloading(&version, 0, None));
 
-    if matches!(
-        outcome,
-        Outcome::UpToDate { .. } | Outcome::UpdateAvailable { .. }
-    ) {
-        if let Some(path) = path.as_deref() {
-            write_last_check(path, now_epoch());
+    let mut downloaded: u64 = 0;
+    let progress_app = app.clone();
+    let progress_version = version.clone();
+    let result = update
+        .download(
+            |chunk_len, total| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let next = UpdateStatus::downloading(&progress_version, downloaded, total);
+                progress_app
+                    .state::<UpdateState>()
+                    .set_status(&progress_app, next);
+            },
+            || {},
+        )
+        .await;
+
+    match result {
+        Ok(bytes) => {
+            *state.pending.lock().expect("pending update") =
+                Some(PendingUpdate::Ready { update, bytes });
+            let status = UpdateStatus::ready_to_install(version);
+            state.set_status(app, status.clone());
+            Ok(status)
+        }
+        Err(error) => {
+            let detail = error.to_string();
+            *state.pending.lock().expect("pending update") = Some(PendingUpdate::Available(update));
+            let status = UpdateStatus::error(detail.clone());
+            state.set_status(app, status);
+            Err(detail)
         }
     }
+}
 
-    *state.latest.lock().expect("update state") = Some(outcome.clone());
-    crate::tray::refresh_update(app, &outcome);
-    Some(outcome)
+pub fn install(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<UpdateState>();
+    if state
+        .busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Another update operation is already running.".to_string());
+    }
+
+    let (update, bytes) = match state.pending.lock().expect("pending update").take() {
+        Some(PendingUpdate::Ready { update, bytes }) => (update, bytes),
+        other => {
+            *state.pending.lock().expect("pending update") = other;
+            state.busy.store(false, Ordering::SeqCst);
+            return Err("No downloaded update is ready to install.".to_string());
+        }
+    };
+
+    let version = update.version.clone();
+    state.set_status(app, UpdateStatus::installing(&version));
+
+    let handle = app.clone();
+    // Installation may block or ask the main thread for native platform work (OpenClaw updater.rs:298).
+    std::thread::spawn(move || match update.install(&bytes) {
+        Ok(()) => handle.restart(),
+        Err(error) => {
+            let state = handle.state::<UpdateState>();
+            *state.pending.lock().expect("pending update") =
+                Some(PendingUpdate::Ready { update, bytes });
+            state.busy.store(false, Ordering::SeqCst);
+            state.set_status(&handle, UpdateStatus::error(error.to_string()));
+        }
+    });
+    Ok(())
 }
 
 pub fn spawn_check(app: AppHandle, force: bool) {
@@ -378,223 +410,27 @@ pub fn spawn_check(app: AppHandle, force: bool) {
     });
 }
 
+pub fn start_background_loop(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let _ = check(&app, false).await;
+        loop {
+            std::thread::sleep(Duration::from_secs(CHECK_INTERVAL_SECS));
+            let _ = check(&app, false).await;
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
-    fn versions_compare_by_number() {
-        assert!(is_version_newer("1.10.0", "1.9.0"));
-        assert!(!is_version_newer("1.0", "1.0.0"));
-        assert!(!is_version_newer("0.9", "1.0"));
-        assert!(is_version_newer("0.2.0", "0.1.0"));
-    }
-
-    #[test]
-    fn newest_stable_release_chosen_across_pages() {
-        let base = "https://api.github.com/repos/kl3inIT/hypomnema/releases";
-        let page1 = Url::parse(&format!("{base}?per_page=100")).unwrap();
-        let page2 = Url::parse(&format!("{base}?per_page=100&page=2")).unwrap();
-        let page3 = Url::parse(&format!("{base}?per_page=100&page=3")).unwrap();
-
-        let mut pages = HashMap::new();
-        pages.insert(
-            page1.clone(),
-            (
-                200u16,
-                serde_json::json!([
-                    {
-                        "tag_name": "v0.9.183",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/v0.9.183",
-                        "draft": false,
-                        "prerelease": false
-                    },
-                    {
-                        "tag_name": "mac-v0.9.0",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/mac-v0.9.0",
-                        "draft": false,
-                        "prerelease": false
-                    },
-                    {
-                        "tag_name": "windows-v0.2.0",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.2.0",
-                        "draft": false,
-                        "prerelease": false
-                    }
-                ])
-                .to_string(),
-                Some(format!("<{page2}>; rel=\"next\", <{page3}>; rel=\"last\"")),
-            ),
-        );
-        pages.insert(
-            page2.clone(),
-            (
-                200u16,
-                serde_json::json!([
-                    {
-                        "tag_name": "windows-v0.10.0",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.10.0",
-                        "draft": false,
-                        "prerelease": false
-                    },
-                    {
-                        "tag_name": "windows-v0.99.0",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.99.0",
-                        "draft": false,
-                        "prerelease": true
-                    }
-                ])
-                .to_string(),
-                Some(format!("<{page1}>; rel=\"prev\", <{page3}>; rel=\"next\"")),
-            ),
-        );
-        pages.insert(
-            page3,
-            (
-                200u16,
-                serde_json::json!([
-                    {
-                        "tag_name": "windows-v0.50.0",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.50.0",
-                        "draft": true,
-                        "prerelease": false
-                    },
-                    {
-                        "tag_name": "windows-v0.1.0",
-                        "html_url": "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.1.0",
-                        "draft": false,
-                        "prerelease": false
-                    }
-                ])
-                .to_string(),
-                Some(format!("<{page2}>; rel=\"prev\"")),
-            ),
-        );
-
-        let fetch = |url: Url| {
-            let entry = pages.get(&url).cloned();
-            async move {
-                match entry {
-                    Some((status, body, link)) => Ok(Page {
-                        status,
-                        body: body.into_bytes(),
-                        link,
-                    }),
-                    None => Ok(Page {
-                        status: 404,
-                        body: Vec::new(),
-                        link: None,
-                    }),
-                }
-            }
-        };
-
-        let outcome =
-            tauri::async_runtime::block_on(check_with("0.1.0", page1.clone(), 20, fetch));
-        assert_eq!(
-            outcome,
-            Outcome::update_available(
-                "0.1.0",
-                "0.10.0",
-                "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.10.0",
-            )
-        );
-
-        let up_to_date = tauri::async_runtime::block_on(check_with("0.10.0", page1, 20, fetch));
-        assert_eq!(up_to_date, Outcome::up_to_date("0.10.0"));
-    }
-
-    #[test]
-    fn errors_are_reported() {
-        let url = Url::parse(RELEASES_URL).unwrap();
-
-        let http_err =
-            tauri::async_runtime::block_on(check_with("0.1.0", url.clone(), 20, |_| async {
-                Ok(Page {
-                    status: 503,
-                    body: Vec::new(),
-                    link: None,
-                })
-            }));
-        assert_eq!(http_err, Outcome::error("HTTP 503"));
-
-        let net_err =
-            tauri::async_runtime::block_on(check_with("0.1.0", url.clone(), 20, |_| async {
-                Err("offline".to_string())
-            }));
-        assert_eq!(net_err, Outcome::error("offline"));
-
-        let bad_json =
-            tauri::async_runtime::block_on(check_with("0.1.0", url.clone(), 20, |_| async {
-                Ok(Page {
-                    status: 200,
-                    body: b"not-json".to_vec(),
-                    link: None,
-                })
-            }));
-        assert!(matches!(bad_json, Outcome::Error { .. }));
-
-        let base = "https://api.github.com/repos/kl3inIT/hypomnema/releases";
-        let page2 = Url::parse(&format!("{base}?page=2")).unwrap();
-        let page2_err =
-            tauri::async_runtime::block_on(check_with("0.1.0", url.clone(), 20, |u| {
-                let page2 = page2.clone();
-                let first = url.clone();
-                async move {
-                    if u == first {
-                        Ok(Page {
-                            status: 200,
-                            body: b"[]".to_vec(),
-                            link: Some(format!("<{page2}>; rel=\"next\"")),
-                        })
-                    } else {
-                        Ok(Page {
-                            status: 500,
-                            body: Vec::new(),
-                            link: None,
-                        })
-                    }
-                }
-            }));
-        assert_eq!(page2_err, Outcome::error("HTTP 500"));
-    }
-
-    #[test]
-    fn next_page_url_keeps_same_origin_and_next_rel() {
-        let base = "https://api.github.com/repos/kl3inIT/hypomnema/releases";
-        let origin = Url::parse(RELEASES_URL).unwrap();
-        let prev_only = format!("<{base}?page=1>; rel=\"prev\"");
-        let both = format!("<{base}?page=1>; rel=\"prev\", <{base}?page=2>; rel=\"next\"");
-        let expected = Url::parse(&format!("{base}?page=2")).unwrap();
-        assert_eq!(next_page_url(None, &origin), None);
-        assert_eq!(next_page_url(Some(&prev_only), &origin), None);
-        assert_eq!(
-            next_page_url(
-                Some("<https://evil.example/releases?page=2>; rel=\"next\""),
-                &origin,
-            ),
-            None
-        );
-        assert_eq!(next_page_url(Some(&both), &origin), Some(expected));
-    }
-
-    #[test]
-    fn max_pages_caps_pagination() {
-        let base = "https://api.github.com/repos/kl3inIT/hypomnema/releases";
-        let page1 = Url::parse(&format!("{base}?page=1")).unwrap();
-        let page2 = Url::parse(&format!("{base}?page=2")).unwrap();
-        let outcome = tauri::async_runtime::block_on(check_with("0.1.0", page1, 1, |_| {
-            let page2 = page2.clone();
-            async move {
-                Ok(Page {
-                    status: 200,
-                    body: b"[]".to_vec(),
-                    link: Some(format!("<{page2}>; rel=\"next\"")),
-                })
-            }
-        }));
-        assert_eq!(outcome, Outcome::up_to_date("0.1.0"));
+    fn download_percent_handles_bounds_and_unknown_total() {
+        assert_eq!(download_percent(0, None), None);
+        assert_eq!(download_percent(10, Some(0)), None);
+        assert_eq!(download_percent(0, Some(200)), Some(0));
+        assert_eq!(download_percent(50, Some(200)), Some(25));
+        assert_eq!(download_percent(250, Some(200)), Some(100));
     }
 
     #[test]
@@ -611,5 +447,37 @@ mod tests {
             false
         ));
         assert!(should_check(Some(1_000), 1_001, true));
+    }
+
+    #[test]
+    fn placeholder_pubkey_is_detected() {
+        assert!(is_placeholder_pubkey(""));
+        assert!(is_placeholder_pubkey("   "));
+        assert!(is_placeholder_pubkey(PLACEHOLDER_PUBKEY));
+        assert!(!is_placeholder_pubkey(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWdu"
+        ));
+    }
+
+    #[test]
+    fn update_status_serializes_with_kind_and_message() {
+        let available = serde_json::to_value(UpdateStatus::available("0.1.0", "0.2.0", None))
+            .expect("serialize");
+        assert_eq!(available["kind"], "available");
+        assert_eq!(
+            available["message"],
+            "Hypomnema 0.2.0 is available. You have 0.1.0."
+        );
+
+        let downloading = serde_json::to_value(UpdateStatus::downloading("0.2.0", 50, Some(100)))
+            .expect("serialize");
+        assert_eq!(downloading["kind"], "downloading");
+        assert_eq!(downloading["percent"], 50);
+        assert_eq!(downloading["message"], "Downloading Hypomnema 0.2.0… 50%");
+
+        let ready =
+            serde_json::to_value(UpdateStatus::ready_to_install("0.2.0")).expect("serialize");
+        assert_eq!(ready["kind"], "ready_to_install");
+        assert_eq!(ready["message"], "Hypomnema 0.2.0 is ready to install.");
     }
 }
