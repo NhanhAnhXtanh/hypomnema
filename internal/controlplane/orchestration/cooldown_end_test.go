@@ -305,6 +305,41 @@ func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
 		assert.Equal(t, codexModel, d.Model, "the same entry, not a backup")
 	})
 
+	// The model answered a request: the gateway ended its wait (EndModelCooling) and says which account served it. The
+	// Task held by the same wait goes on with the next pick, not at the old reset.
+	t.Run("the model answered", func(t *testing.T) {
+		t.Parallel()
+		w, task := setup(t)
+		w.advance(time.Minute)
+		_, err := w.db.ExecContext(t.Context(), `DELETE FROM gateway_model_cooling WHERE model = ?`, codexModel)
+		require.NoError(t, err)
+
+		require.NoError(t, w.s.AccountServed(t.Context(), codexRef))
+
+		w.alive(w.node)
+		created := w.schedule().Created
+		require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+		assert.Equal(t, task.ID, w.dispatchOf(created[0]).TaskID)
+	})
+
+	// The model's wait ended already, and a reading then shows an account usable: the Task its wait held goes on.
+	t.Run("usable after the wait ended", func(t *testing.T) {
+		t.Parallel()
+		w, task := setup(t)
+		w.advance(time.Minute)
+		_, err := w.db.ExecContext(t.Context(), `DELETE FROM gateway_model_cooling WHERE model = ?`, codexModel)
+		require.NoError(t, err)
+
+		ended, err := w.s.AccountUsableAgain(t.Context(), "codex", codexRef, w.clock.Now(), servesCodex)
+		require.NoError(t, err)
+		assert.Equal(t, []string{task.ID}, ended.Tasks)
+
+		w.alive(w.node)
+		created := w.schedule().Created
+		require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+		assert.Equal(t, task.ID, w.dispatchOf(created[0]).TaskID)
+	})
+
 	t.Run("nothing ends", func(t *testing.T) {
 		t.Parallel()
 		w, _ := setup(t)

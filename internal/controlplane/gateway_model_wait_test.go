@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"log/slog"
@@ -55,6 +56,8 @@ type codexWaitWorld struct {
 	t *testing.T
 	// waits is the gateway's stored model-wide waits, by model, as the scheduler reads them.
 	waits   func() map[string]int64
+	// freedAt is when an account was last marked able to serve again, 0 if never.
+	freedAt func(name string) int64
 	exec    func(query string, args ...any)
 	clock   platform.Clock
 	orch    *orchestration.Service
@@ -95,6 +98,11 @@ func newCodexWaitWorld(t *testing.T, names ...string) *codexWaitWorld {
 		require.NoError(t, rows.Err())
 		return out
 	}
+	w.freedAt = func(name string) int64 {
+		var at sql.NullInt64
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT freed_at FROM accounts WHERE id = ?", w.ids[name]).Scan(&at))
+		return at.Int64
+	}
 	logger := slog.New(slog.DiscardHandler)
 	var nextID atomic.Int64
 	newID := func(prefix string) string { return fmt.Sprintf("%s_%03d", prefix, nextID.Add(1)) }
@@ -130,7 +138,8 @@ func newCodexWaitWorld(t *testing.T, names ...string) *codexWaitWorld {
 	w.vendor = &readingCodex{refusalVendor: &refusalVendor{runtime: "codex"}, readings: map[string][]subscription.Window{}}
 	w.subs = subscription.New(w.orch, secrets, w.clock, logger, w.vendor)
 	gateway := modelgateway.New(db, w.clock, newID, gatewayProviders(w.orch),
-		func(context.Context, string) (string, error) { return "", nil })
+		func(context.Context, string) (string, error) { return "", nil }).
+		WithModelServed(gatewayModelServed(w.orch, logger))
 	_, w.key, err = gateway.AddKey(ctx, "test", []string{"*"}, nil)
 	require.NoError(t, err)
 	w.mux = http.NewServeMux()
@@ -218,6 +227,7 @@ func TestAModelWideWaitEndsWhenARequestOnTheModelSucceeds(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"serving"}, bearers)
 	assert.Empty(t, w.waits(), "the model answered: no account-wide wait stands for it on any route")
+	assert.NotZero(t, w.freedAt("serving"), "the account that served it is able to serve again for the scheduler too")
 }
 
 // Scenario (issue #2401, row 4): a reading shows a Codex account's weekly window used up until its reset. The rest is
