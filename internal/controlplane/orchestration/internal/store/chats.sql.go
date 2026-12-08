@@ -423,7 +423,7 @@ func (q *Queries) DetachRunsFromChat(ctx context.Context, chatID string) error {
 }
 
 const getChat = `-- name: GetChat :one
-SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at, last_turn_at FROM chats WHERE id = ?1
+SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at, last_turn_at, consult FROM chats WHERE id = ?1
 `
 
 func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
@@ -447,6 +447,7 @@ func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
 		&i.TurnAttempts,
 		&i.TurnCutAt,
 		&i.LastTurnAt,
+		&i.Consult,
 	)
 	return i, err
 }
@@ -469,13 +470,15 @@ SELECT
             WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NULL
               AND substr(m.text, 1, length('[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'))
                   = '[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'
-        )) AS INTEGER) AS channel
+        )) AS INTEGER) AS channel,
+    c.consult AS work
 FROM chats c WHERE c.id = ?1
 `
 
 type GetChatMarksRow struct {
 	Routine int64
 	Channel int64
+	Work    int64
 }
 
 // What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
@@ -488,11 +491,12 @@ type GetChatMarksRow struct {
 // opens with the label the Channel put on another person's direct message then, "[Lark message from <name>, who is
 // not the owner. ...]" (channels/channels.go before commit 49050bf6, unchanged since issue #136). The label is asked
 // too, since the web titles a chat by its first line and the owner may begin one with "Lark: ". The label is
-// compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. ListChats reads the same marks by the same rules.
+// compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. work: the chat answers another
+// Bot's question (chats.consult, issue #2250), set when it was made. ListChats reads the same marks by the same rules.
 func (q *Queries) GetChatMarks(ctx context.Context, id string) (GetChatMarksRow, error) {
 	row := q.db.QueryRowContext(ctx, getChatMarks, id)
 	var i GetChatMarksRow
-	err := row.Scan(&i.Routine, &i.Channel)
+	err := row.Scan(&i.Routine, &i.Channel, &i.Work)
 	return i, err
 }
 
@@ -1264,7 +1268,7 @@ func (q *Queries) ListChatTurnHistory(ctx context.Context, arg ListChatTurnHisto
 }
 
 const listChats = `-- name: ListChats :many
-SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at, chats.last_turn_at,
+SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at, chats.last_turn_at, chats.consult,
        CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
            OR EXISTS (
                SELECT 1 FROM chat_messages m
@@ -1283,6 +1287,7 @@ SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, 
                  AND substr(m.text, 1, length('[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'))
                      = '[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'
            )) AS INTEGER) AS channel,
+       chats.consult AS work,
        CAST(coalesce((
            SELECT substr(m.text, 1, 400) FROM chat_messages m
            WHERE m.chat_id = chats.id AND m.role IN ('owner', 'coordinator') AND trim(m.text) <> ''
@@ -1304,6 +1309,7 @@ WHERE (CAST(?1 AS TEXT) = '' OR chats.bot_id = CAST(?1 AS TEXT))
             SELECT (
                 SELECT l.id FROM chats l
                 WHERE l.bot_id = b.id
+                  AND l.consult = 0
                   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
                   AND NOT EXISTS (
                       SELECT 1 FROM chat_messages m
@@ -1329,6 +1335,7 @@ type ListChatsRow struct {
 	Chat     Chat
 	Routine  int64
 	Channel  int64
+	Work     int64
 	LastText string
 }
 
@@ -1365,8 +1372,10 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListCha
 			&i.Chat.TurnAttempts,
 			&i.Chat.TurnCutAt,
 			&i.Chat.LastTurnAt,
+			&i.Chat.Consult,
 			&i.Routine,
 			&i.Channel,
+			&i.Work,
 			&i.LastText,
 		); err != nil {
 			return nil, err

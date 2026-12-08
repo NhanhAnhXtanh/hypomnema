@@ -37,7 +37,7 @@ fail() {
 }
 
 usage() {
-  echo "usage: hypomnema-pi <chat id> --bot B [--group] [--read-run] [--provider P] [--model M] [--thinking T]" \
+  echo "usage: hypomnema-pi <chat id> --bot B [--group] [--read-run] [--consult] [--provider P] [--model M] [--thinking T]" \
     "(pi's token on stdin)" >&2
   exit 2
 }
@@ -59,6 +59,7 @@ esac
 bot=""
 group=""
 read_run=""
+consult=""
 expect=flag
 left=$#
 while [ "$left" -gt 0 ]; do
@@ -71,6 +72,7 @@ while [ "$left" -gt 0 ]; do
         --bot) expect=bot ;;
         --group) group=--group ;;
         --read-run) read_run=1 ;;
+        --consult) consult=1 ;;
         --provider | --model | --thinking)
           expect=value
           set -- "$@" "$arg"
@@ -161,7 +163,17 @@ set -- "$@" --append-system-prompt "$prompt"
 # read-only. Without them pi would lack what the owner gave the Bot, so pi does not start.
 skills="$run/skills"
 work="$dir"
-if [ -n "$read_run" ]; then
+if [ -n "$consult" ]; then
+  # A work chat that answers another Bot's question (issue #2250): the read run's folder and refusals, with codemode,
+  # through which pi reaches the control plane's tools (its server lists them with codemode exposure, so pi does not
+  # declare them to the model), but not the Routine's files. The server lists and runs only the read set
+  # (agenttool.ConsultAllows), so codemode reaches nothing else.
+  [ -r "$read_files" ] || fail "pi's read-run extension is not installed"
+  mkdir -p "$run/notes"
+  work="$run/notes"
+  set -- "$@" --no-approve --no-extensions --no-skills --no-context-files --no-prompt-templates \
+    --extension builtin:mcp --extension builtin:codemode --extension "$read_files" --tools 'codemode,mcp__hypomnema__*'
+elif [ -n "$read_run" ]; then
   [ -r "$read_files" ] || fail "pi's read-run extension is not installed"
   mkdir -p "$run/notes"
   work="$run/notes"

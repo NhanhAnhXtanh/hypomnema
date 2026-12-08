@@ -484,7 +484,7 @@ export function BotAccess({ bot }: { bot: Bot }) {
         title="Bots it may ask"
         icon={<MessagesSquare className="size-4" aria-hidden />}
         limit="Limit bots"
-        all="Every other Bot. Each answers from its own memory and Connections."
+        all="Every other Bot. Each answers from its memory, Inbox, meetings, chat search, Superset dashboards and the web."
         none="No Bot: this Bot asks nobody until you switch one on."
         list={bot.bots}
         items={peers}
