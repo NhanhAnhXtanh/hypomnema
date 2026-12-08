@@ -63,16 +63,17 @@ func TestReadRequest(t *testing.T) {
 	assert.Equal(t, map[string]any{"owner": "kl3inIT", "name": "hypomnema", "number": float64(1054)}, sent.Variables)
 
 	host = &answering{body: `{"data":{"repository":{"pullRequest":{"state":"MERGED","mergeable":"UNKNOWN",
-		"headRefOid":"abc1234def","baseRefName":"main","createdAt":"2026-12-07T09:15:00Z","author":{"login":"kl3inIT"},
+		"headRefOid":"abc1234def","headRefName":"hyp/tsk_5h23","headRepository":{"nameWithOwner":"nhuxuanviet/hypomnema"},
+		"baseRefName":"main","createdAt":"2026-12-07T09:15:00Z","author":{"login":"kl3inIT"},
 		"mergeCommit":{"oid":"c124f205"},"commits":{"nodes":[]}}}}}`}
 	r.Repo.Host = "github.company.example"
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitHub, r, "the-token")
 	require.NoError(t, err)
 	assert.Equal(t, RequestState{
-		Status: RequestMerged, Head: "abc1234def", Base: "main", MergeCommit: "c124f205",
-		Author: "kl3inIT", CreatedAt: "2026-12-07T09:15:00Z",
+		Status: RequestMerged, Head: "abc1234def", Branch: "hyp/tsk_5h23", HeadRepo: "nhuxuanviet/hypomnema",
+		Base: "main", MergeCommit: "c124f205", Author: "kl3inIT", CreatedAt: "2026-12-07T09:15:00Z",
 	}, got,
-		"a merged pull request says the branch it merged into, its merge commit, author and creation time (issues #1780, #2278)")
+		"a merged pull request says its head branch, head repository, base, merge commit, author and creation time (issues #1780, #2278)")
 	assert.Equal(t, "https://github.company.example/api/graphql", host.asked.URL.String())
 
 	host = &answering{body: `{"state":"opened","has_conflicts":false,"sha":"0123abcd",

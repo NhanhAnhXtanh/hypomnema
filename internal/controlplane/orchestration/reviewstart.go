@@ -120,13 +120,13 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 
 	due := reviewDue(st, s.clock.Now())
 
-	plan, err := s.reviewPlan(ctx, s.read(), f, head, due)
+	plan, err := s.reviewPlan(ctx, s.read(), f, head, st.Branch, due)
 	if err != nil || (len(plan.supersede) == 0 && !plan.create && !plan.observe && plan.outcome != reviewHeld) {
 		return plan.outcome, err
 	}
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		if plan, err = s.reviewPlan(ctx, q, f, head, due); err != nil {
+		if plan, err = s.reviewPlan(ctx, q, f, head, st.Branch, due); err != nil {
 			return err
 		}
 
@@ -155,7 +155,8 @@ type reviewSuperseded struct {
 	head string
 }
 
-func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head string, due reviewStart,
+func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head, prBranch string,
+	due reviewStart,
 ) (reviewPlanned, error) {
 	plan := reviewPlanned{outcome: reviewNotDue}
 
@@ -202,7 +203,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	}
 
 	// A node reported pushing another head after the read: the read is stale too.
-	if pushed, err := pushedSinceRead(ctx, q, plan.author, f.readAt, head); err != nil || pushed {
+	if pushed, err := pushedSinceRead(ctx, q, plan.author, prBranch, f.readAt, head); err != nil || pushed {
 		return reviewPlanned{outcome: reviewNotDue}, err
 	}
 
@@ -279,7 +280,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		plan.outcome = due
 	default:
 		// Another Task pushes to the branch, or pushed to it after the author: its own read starts the review.
-		pushing, err := anotherTaskPushes(ctx, q, plan.author)
+		pushing, err := anotherTaskPushes(ctx, q, plan.author, prBranch)
 		if err != nil || pushing {
 			return plan, err
 		}
@@ -301,24 +302,42 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	return plan, nil
 }
 
-// pushedSinceRead says whether a node reported pushing author's branch to a commit other than head after readAt:
-// what was read is not its head then, and neither starts nor cancels a review (issue #1801, review round 2).
-func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, readAt int64, head string,
+// authorBranches are the branch names to check for pushes and other pushers of author's pull request: author's own
+// push branch, plus the pull request's real head branch when an author without continues pushed elsewhere (issue #2278).
+func authorBranches(author store.Task, prBranch string) []string {
+	own := pushBranchOf(author)
+	prBranch = strings.TrimSpace(prBranch)
+	if prBranch == "" || prBranch == own {
+		return []string{own}
+	}
+
+	return []string{own, prBranch}
+}
+
+// pushedSinceRead says whether a node reported pushing author's branch (or the pull request's real head branch) to a
+// commit other than head after readAt: what was read is not its head then, and neither starts nor cancels a review
+// (issue #1801, review round 2; issue #2278, case 4).
+func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, prBranch string, readAt int64,
+	head string,
 ) (bool, error) {
 	if readAt == 0 {
 		return false, nil
 	}
 
-	branch := pushBranchOf(author)
+	for _, branch := range authorBranches(author, prBranch) {
+		pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
+			Branch: branch, Sha: head, Since: readAt,
+		})
+		if err != nil {
+			return false, fmt.Errorf("reading the pushes of %s: %w", branch, err)
+		}
 
-	pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
-		Branch: branch, Sha: head, Since: readAt,
-	})
-	if err != nil {
-		return false, fmt.Errorf("reading the pushes of %s: %w", branch, err)
+		if pushed > 0 {
+			return true, nil
+		}
 	}
 
-	return pushed > 0, nil
+	return false, nil
 }
 
 // readOnlyProfile reports whether profile is a read-only role (reviewer, architect, explorer) that never pushes
@@ -330,23 +349,24 @@ func readOnlyProfile(profile string) bool {
 		profile == "explorer" || strings.HasPrefix(profile, "explorer-")
 }
 
-// anotherTaskPushes says whether another Task of an open Run pushes to author's branch: it has not ended, or it
-// succeeded after author did (its own read then starts the review of the head it pushed).
-func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task) (bool, error) {
-	branch := pushBranchOf(author)
+// anotherTaskPushes says whether another Task of an open Run pushes to author's branch (or the pull request's real
+// head branch): it has not ended, or it succeeded after author did (its own read then starts the review of the head
+// it pushed).
+func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task, prBranch string) (bool, error) {
+	for _, branch := range authorBranches(author, prBranch) {
+		pushers, err := q.TasksPushingToOfOpenRuns(ctx, branch)
+		if err != nil {
+			return false, fmt.Errorf("reading the tasks that push to %s: %w", branch, err)
+		}
 
-	pushers, err := q.TasksPushingToOfOpenRuns(ctx, branch)
-	if err != nil {
-		return false, fmt.Errorf("reading the tasks that push to %s: %w", branch, err)
-	}
-
-	for _, t := range pushers {
-		switch {
-		case t.ID == author.ID || readOnlyProfile(t.Profile):
-		case !TaskStatus(t.Status).terminal():
-			return true, nil
-		case t.Status == string(TaskSucceeded) && t.FinishedAt.Int64 > author.FinishedAt.Int64:
-			return true, nil
+		for _, t := range pushers {
+			switch {
+			case t.ID == author.ID || readOnlyProfile(t.Profile):
+			case !TaskStatus(t.Status).terminal():
+				return true, nil
+			case t.Status == string(TaskSucceeded) && t.FinishedAt.Int64 > author.FinishedAt.Int64:
+				return true, nil
+			}
 		}
 	}
 

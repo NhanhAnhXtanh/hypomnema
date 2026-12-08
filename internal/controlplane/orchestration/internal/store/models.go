@@ -1628,6 +1628,7 @@ type Task struct {
 	StartFrom         sql.NullString
 	PrBase            sql.NullString
 	NodeID            sql.NullString
+	PushRepo          sql.NullString
 }
 
 type TaskDep struct {

@@ -506,6 +506,43 @@ func TestPromptOfATaskThatContinuesAnotherBranch(t *testing.T) {
 	assert.Contains(t, p, "`glab ci status --live --branch hyp/tsk_old`")
 }
 
+// Scenario (issue #2278): a fix round continues a contributor's fork branch. The worktree clones the fork, so its
+// origin is the fork; gh commands without -R would act on the fork and open a new pull request there instead of
+// finding the upstream pull request.
+func TestPromptOfAForkContinuationTargetsUpstreamRepo(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/hypomnema", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+	d.Offer.PushRepo = "nhuxuanviet/hypomnema"
+	d.Offer.PushBranch, d.Offer.StartFrom = "hyp/tsk_5h23", "hyp/tsk_5h23"
+
+	p := Prompt(d)
+	for _, want := range []string{
+		"a git worktree of nhuxuanviet/hypomnema on branch hyp/tsk_1, started from hyp/tsk_5h23.",
+		"Find it with `gh pr list -R kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`",
+		"if none is open, open one with `gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`",
+	} {
+		assert.Contains(t, p, want)
+	}
+	assert.NotContains(t, p, "`gh pr list --head ")
+	assert.NotContains(t, p, "`gh pr create --base ")
+
+	d.Offer.RepoHost = "ghe.company.example"
+	p = Prompt(d)
+	assert.Contains(t, p,
+		"`gh pr list -R ghe.company.example/kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`")
+	assert.Contains(t, p,
+		"`gh pr create -R ghe.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`")
+
+	d.Offer.RepoHost = "github.com"
+	d.Offer.PushRepo = "KL3INIT/hypomnema"
+	p = Prompt(d)
+	assert.Contains(t, p, "`gh pr list --head hyp/tsk_5h23 --state open`")
+	assert.Contains(t, p, "`gh pr create --base main --head hyp/tsk_5h23`")
+}
+
 // Scenario (issue #690, case b): stacked work. The Task starts from its parent's branch and opens its pull request
 // against it, or against the Run's base when the coordinator chose that.
 func TestPromptOfAStackedTask(t *testing.T) {

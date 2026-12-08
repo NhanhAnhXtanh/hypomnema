@@ -734,7 +734,7 @@ func taskHost(ctx context.Context, q *store.Queries, task store.Task) (where, er
 func hostOf(run store.Run, task store.Task) where {
 	return where{
 		host: run.RepoHost.String, tools: toolsOf(splitUses(run.Uses)),
-		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid,
+		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid || task.PushRepo.Valid,
 		node:         task.NodeID.String,
 	}
 }
