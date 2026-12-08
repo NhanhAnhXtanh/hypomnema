@@ -27,6 +27,7 @@ const bot = (name: string, instructions: string) => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   created_at: now,
   updated_at: now,

@@ -294,6 +294,7 @@ async function serve(page: Page, kind: "log" | "split") {
               tools_off: [],
               connections: { limited: false, names: [] },
               workers: { limited: false, names: [] },
+              bots: { limited: true, names: [] },
               scopes: {},
               created_at: at(-hour),
               updated_at: at(-hour),

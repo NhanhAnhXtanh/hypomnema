@@ -13673,7 +13673,7 @@ components:
       type: object
       description: What a Bot has that a Profile does not.
       required:
-        [id, name, main, position, memory, memory_limit, connections, workers, scopes, tool_display,
+        [id, name, main, position, memory, memory_limit, connections, workers, bots, scopes, tool_display,
          guaranteed_dispatches, created_at, updated_at]
       properties:
         id:
@@ -13740,6 +13740,11 @@ components:
             claim on room as room frees, not a cap: the Bot may use any free room the others do not need, and
             nothing running is stopped for it.
         owner_accounts: { $ref: "#/components/schemas/OwnerAccounts" }
+        bots:
+          $ref: "#/components/schemas/AllowList"
+          description: >-
+            The Bots this Bot may ask (issue #2250), by id. Limited with no name, the default, is none; not limited,
+            every other Bot. Only the owner changes it.
         repos:
           type: array
           items: { type: string }
@@ -14419,6 +14424,11 @@ components:
         workers:
           $ref: "#/components/schemas/AllowList"
           description: The worker profiles the Bot may give work to; left out, the Bot keeps its list.
+        bots:
+          $ref: "#/components/schemas/AllowList"
+          description: >-
+            The Bots the Bot may ask, by id: not limited, every other Bot; limited, only those named, none when no
+            name is. Only the owner changes it; left out, the Bot keeps its list, none for a new one.
         scopes:
           type: object
           additionalProperties: { $ref: "#/components/schemas/ConnectionScope" }

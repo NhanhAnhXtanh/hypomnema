@@ -34,6 +34,7 @@ const bot = (name: string, m: Partial<Bot> = {}): Bot => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   tool_display: "on",
   guaranteed_dispatches: 4,
@@ -408,6 +409,8 @@ async function fakeServer(
         return json({ id: "usr_1", name: "admin", kind: "owner" })
       case "GET /bots":
         return json({ data: bots })
+      case "GET /departments":
+        return json({ data: [{ id: "dep_ops", name: "Operations", position: 0 }] })
       case "GET /models":
         return json({ data: models })
       case "GET /skills":
@@ -993,6 +996,51 @@ test("a Bot's Connections and workers are limited on its page", async ({ page })
       body: {
         instructions: "You find sources and say where they are.",
         workers: { limited: true, names: ["reviewer"] },
+      },
+    },
+  ])
+})
+
+// Scenario: the owner chooses which Bots a Bot may ask (issue #2250). It starts with none: the card says so and
+// lists the other Bots, each by name and department, with every switch off. A switch saves at once as the Bot's
+// bots list, with its model and instructions only; "Limit bots" off lets it ask every other Bot. The Bot itself is
+// not offered.
+test("a Bot asks no Bot until the owner switches some on", async ({ page }) => {
+  const researcher = bot("researcher", { instructions: "You find sources and say where they are." })
+  const writer = bot("writer", { department: "dep_ops" })
+  const calls = await fakeServer(page, [coordinator, researcher, writer])
+  await page.goto("/bots/researcher")
+
+  const peers = page.getByRole("region", { name: "Bots it may ask" })
+  await peers.scrollIntoViewIfNeeded()
+  await expect(peers).toContainText("No Bot: this Bot asks nobody until you switch one on.")
+  await expect(peers.getByRole("switch", { name: "Bots it may ask: writer" })).not.toBeChecked()
+  await expect(peers).toContainText("Operations")
+  await expect(peers.getByRole("switch", { name: "Bots it may ask: researcher" })).toHaveCount(0)
+  expect(await fits(page)).toBe(true)
+  await shot(page, "bot-peers")
+
+  await peers.getByRole("switch", { name: "Bots it may ask: writer" }).click()
+  await expect(peers).toContainText("1 of 2 on")
+  await peers.scrollIntoViewIfNeeded()
+  await shot(page, "bot-peers-on")
+
+  await peers.getByRole("switch", { name: "Limit bots" }).click()
+  await expect(peers).toContainText("Every other Bot.")
+
+  expect(calls.slice(-2)).toEqual([
+    {
+      call: "PUT /bots/researcher",
+      body: {
+        instructions: "You find sources and say where they are.",
+        bots: { limited: true, names: ["writer"] },
+      },
+    },
+    {
+      call: "PUT /bots/researcher",
+      body: {
+        instructions: "You find sources and say where they are.",
+        bots: { limited: false, names: [] },
       },
     },
   ])

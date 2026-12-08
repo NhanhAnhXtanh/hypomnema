@@ -247,6 +247,7 @@ type Bot struct {
 	Department           sql.NullString
 	OwnerAccounts        string
 	MemoryDates          string
+	Peers                sql.NullString
 }
 
 type BotLookAround struct {

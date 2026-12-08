@@ -99,7 +99,7 @@ func (q *Queries) ForgetRemovedBotName(ctx context.Context, id string) error {
 }
 
 const getBot = `-- name: GetBot :one
-SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts, memory_dates FROM bots WHERE id = ?1
+SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts, memory_dates, peers FROM bots WHERE id = ?1
 `
 
 func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
@@ -131,6 +131,7 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.Department,
 		&i.OwnerAccounts,
 		&i.MemoryDates,
+		&i.Peers,
 	)
 	return i, err
 }
@@ -201,10 +202,10 @@ func (q *Queries) GetSetupChange(ctx context.Context, id string) (SetupChange, e
 const insertBot = `-- name: InsertBot :exec
 INSERT INTO bots (id, name, provider, model, effort, instructions, skills, skills_off, tools, tools_off, connections,
                   workers, tool_display, position, connection_scopes, guaranteed_dispatches, preset, created_at, updated_at, fallbacks,
-                  owner_accounts)
+                  owner_accounts, peers)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
         ?12, ?13, (SELECT coalesce(max(position) + 1, 0) FROM bots), ?14,
-        ?15, ?16, ?17, ?17, ?18, ?19)
+        ?15, ?16, ?17, ?17, ?18, ?19, ?20)
 `
 
 type InsertBotParams struct {
@@ -227,6 +228,7 @@ type InsertBotParams struct {
 	Now                  int64
 	Fallbacks            string
 	OwnerAccounts        string
+	Peers                sql.NullString
 }
 
 // A new Bot goes last in the order (issue #470).
@@ -251,6 +253,7 @@ func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 		arg.Now,
 		arg.Fallbacks,
 		arg.OwnerAccounts,
+		arg.Peers,
 	)
 	return err
 }
@@ -533,7 +536,7 @@ func (q *Queries) ListBotVersions(ctx context.Context, botID string) ([]BotVersi
 }
 
 const listBots = `-- name: ListBots :many
-SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts, memory_dates FROM bots ORDER BY created_at, name
+SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts, memory_dates, peers FROM bots ORDER BY created_at, name
 `
 
 func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
@@ -571,6 +574,7 @@ func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
 			&i.Department,
 			&i.OwnerAccounts,
 			&i.MemoryDates,
+			&i.Peers,
 		); err != nil {
 			return nil, err
 		}
@@ -750,6 +754,17 @@ func (q *Queries) OwnerOfRepo(ctx context.Context, arg OwnerOfRepoParams) (Owner
 	return i, err
 }
 
+const pruneBotPeer = `-- name: PruneBotPeer :exec
+UPDATE bots SET peers = trim(replace(',' || peers || ',', ',' || CAST(?1 AS TEXT) || ',', ','), ',')
+WHERE peers IS NOT NULL AND instr(',' || peers || ',', ',' || CAST(?1 AS TEXT) || ',') > 0
+`
+
+// A removed Bot leaves every list that names it; a list it empties stays empty, never every Bot (issue #2250).
+func (q *Queries) PruneBotPeer(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, pruneBotPeer, id)
+	return err
+}
+
 const renameBot = `-- name: RenameBot :execrows
 UPDATE bots SET name = ?1, updated_at = ?2 WHERE id = ?3
 `
@@ -838,6 +853,23 @@ type SetBotOwnerAccountsParams struct {
 // Bot's change and its undo use, never does.
 func (q *Queries) SetBotOwnerAccounts(ctx context.Context, arg SetBotOwnerAccountsParams) error {
 	_, err := q.db.ExecContext(ctx, setBotOwnerAccounts, arg.OwnerAccounts, arg.Now, arg.ID)
+	return err
+}
+
+const setBotPeers = `-- name: SetBotPeers :exec
+UPDATE bots SET peers = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetBotPeersParams struct {
+	Peers sql.NullString
+	Now   int64
+	ID    string
+}
+
+// The Bots a Bot may ask (issue #2250); only the owner sets it, so UpdateBot, which a Bot's change and its undo use,
+// never does. NULL is every Bot, ” none.
+func (q *Queries) SetBotPeers(ctx context.Context, arg SetBotPeersParams) error {
+	_, err := q.db.ExecContext(ctx, setBotPeers, arg.Peers, arg.Now, arg.ID)
 	return err
 }
 
