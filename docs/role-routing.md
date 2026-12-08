@@ -6,6 +6,9 @@ replace it with `hypomnema roles routing-apply <file>`: every entry is validated
 catalog before the whole mapping is stored. The built-in mapping can refer to models that a server has not yet
 discovered; an unavailable model is reported on the Task, not silently substituted.
 
+The shipped mapping is the owner's own routing (issue #2440), so a new deployment starts from it. Tests pin
+their scenarios to `profilestore/testdata/role_routing.yaml` in `TestMain` instead of the shipped file.
+
 Each entry may name the effort it runs with (issue #2155), as every rung of an oh-my-opencode chain names its own
 reasoning level:
 
