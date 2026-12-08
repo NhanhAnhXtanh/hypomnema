@@ -186,6 +186,24 @@ func (q *Queries) CountFallbacksOfRun(ctx context.Context, arg CountFallbacksOfR
 	return count, err
 }
 
+const countProvenStartFailuresInARow = `-- name: CountProvenStartFailuresInARow :one
+SELECT CAST(count(DISTINCT d.task_id) AS INTEGER) FROM dispatches d
+WHERE d.node_id = ?1 AND d.status = 'failed' AND d.failure_class = 'start_failed'
+  AND d.settled_at > coalesce((SELECT max(s.started_at) FROM dispatches s
+                               WHERE s.node_id = ?1 AND s.started_at IS NOT NULL), -1)
+  AND EXISTS (SELECT 1 FROM dispatches o
+              WHERE o.task_id = d.task_id AND o.node_id <> d.node_id AND o.started_at >= d.settled_at)
+`
+
+// The Tasks whose start failed on the node since a worker last started there, and that then started on another node
+// (issue #2261): a failure the same Task did not get past elsewhere proves nothing about the node.
+func (q *Queries) CountProvenStartFailuresInARow(ctx context.Context, nodeID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countProvenStartFailuresInARow, nodeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countRecentNodeExpiries = `-- name: CountRecentNodeExpiries :one
 SELECT count(*) FROM dispatches
 WHERE node_id = ?1 AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(?2 AS INTEGER)
@@ -256,6 +274,49 @@ func (q *Queries) DeleteReceiptsBefore(ctx context.Context, createdBefore int64)
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const failedStartsOnOtherNodes = `-- name: FailedStartsOnOtherNodes :many
+SELECT d.id, d.node_id FROM dispatches d
+WHERE d.task_id = ?1 AND d.status = 'failed' AND d.failure_class = 'start_failed' AND d.node_id <> ?2
+  AND d.settled_at >= coalesce((SELECT max(s.started_at) FROM dispatches s
+                              WHERE s.task_id = ?1 AND s.id <> ?3 AND s.started_at IS NOT NULL), 0)
+`
+
+type FailedStartsOnOtherNodesParams struct {
+	TaskID string
+	NodeID string
+	ID     string
+}
+
+type FailedStartsOnOtherNodesRow struct {
+	ID     string
+	NodeID string
+}
+
+// The Task's starts that failed on nodes other than @node_id since its last Dispatch that started before @id: the
+// failures the start of @id on @node_id takes back from the Task and proves against their nodes (issue #2261).
+func (q *Queries) FailedStartsOnOtherNodes(ctx context.Context, arg FailedStartsOnOtherNodesParams) ([]FailedStartsOnOtherNodesRow, error) {
+	rows, err := q.db.QueryContext(ctx, failedStartsOnOtherNodes, arg.TaskID, arg.NodeID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FailedStartsOnOtherNodesRow{}
+	for rows.Next() {
+		var i FailedStartsOnOtherNodesRow
+		if err := rows.Scan(&i.ID, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getConversation = `-- name: GetConversation :one
@@ -550,6 +611,19 @@ func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispat
 		&i.CpuSystemUsec,
 	)
 	return i, err
+}
+
+const lastFailedStartOfNode = `-- name: LastFailedStartOfNode :one
+SELECT result FROM dispatches
+WHERE node_id = ?1 AND status = 'failed' AND failure_class = 'start_failed'
+ORDER BY created_at DESC, rowid DESC LIMIT 1
+`
+
+func (q *Queries) LastFailedStartOfNode(ctx context.Context, nodeID string) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, lastFailedStartOfNode, nodeID)
+	var result sql.NullString
+	err := row.Scan(&result)
+	return result, err
 }
 
 const latestConversationOfTask = `-- name: LatestConversationOfTask :one
@@ -1253,30 +1327,31 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64
 	return result.RowsAffected()
 }
 
-const nodesWithRecentExpiriesOfTasks = `-- name: NodesWithRecentExpiriesOfTasks :many
-SELECT task_id, node_id FROM dispatches
-WHERE settled_at >= CAST(?1 AS INTEGER) AND task_id IN (/*SLICE:task_ids*/?) AND +status = 'expired'
-  AND declined_low_disk = 0
+const nodesToAvoidForTasks = `-- name: NodesToAvoidForTasks :many
+SELECT task_id, node_id, CAST(status = 'failed' AS INTEGER) AS start_failed FROM dispatches
+WHERE settled_at >= CAST(?1 AS INTEGER) AND task_id IN (/*SLICE:task_ids*/?) AND +status IN ('expired', 'failed')
+  AND declined_low_disk = 0 AND (status = 'expired' OR failure_class = 'start_failed')
 `
 
-type NodesWithRecentExpiriesOfTasksParams struct {
+type NodesToAvoidForTasksParams struct {
 	Since   int64
 	TaskIds []string
 }
 
-type NodesWithRecentExpiriesOfTasksRow struct {
-	TaskID string
-	NodeID string
+type NodesToAvoidForTasksRow struct {
+	TaskID      string
+	NodeID      string
+	StartFailed int64
 }
 
-// The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586). @since comes
-// before the slice: sqlc numbers a parameter after a slice by its place in the query, which the slice's own
-// parameters take, so a later @since would be bound to the second Task's id (as ListKeysThatUsedAccounts orders them).
-// The unary + keeps the planner off dispatches_status, which would read every expired Dispatch there ever was, and
-// on each Task's own Dispatches (SQLite's query optimizer overview, "Disqualifying WHERE clause terms using unary-+").
-// A node may come twice for a Task; the caller makes a set of them.
-func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesWithRecentExpiriesOfTasksParams) ([]NodesWithRecentExpiriesOfTasksRow, error) {
-	query := nodesWithRecentExpiriesOfTasks
+// The nodes each of the Tasks expired on, or failed to start on, since (issue #2261), read once for a pass of the
+// scheduler (issue #1586). @since comes before the slice: sqlc numbers a parameter after a slice by its place in the
+// query, which the slice's own parameters take, so a later @since would be bound to the second Task's id (as
+// ListKeysThatUsedAccounts orders them). The unary + keeps the planner off dispatches_status, which would read every
+// expired Dispatch there ever was, and on each Task's own Dispatches (SQLite's query optimizer overview,
+// "Disqualifying WHERE clause terms using unary-+"). A node may come twice for a Task; the caller makes a set of them.
+func (q *Queries) NodesToAvoidForTasks(ctx context.Context, arg NodesToAvoidForTasksParams) ([]NodesToAvoidForTasksRow, error) {
+	query := nodesToAvoidForTasks
 	var queryParams []interface{}
 	queryParams = append(queryParams, arg.Since)
 	if len(arg.TaskIds) > 0 {
@@ -1292,10 +1367,10 @@ func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesW
 		return nil, err
 	}
 	defer rows.Close()
-	items := []NodesWithRecentExpiriesOfTasksRow{}
+	items := []NodesToAvoidForTasksRow{}
 	for rows.Next() {
-		var i NodesWithRecentExpiriesOfTasksRow
-		if err := rows.Scan(&i.TaskID, &i.NodeID); err != nil {
+		var i NodesToAvoidForTasksRow
+		if err := rows.Scan(&i.TaskID, &i.NodeID, &i.StartFailed); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -56,11 +56,12 @@ export function MachineActions({ node }: { node: Node }) {
   const [removing, setRemoving] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [limiting, setLimiting] = useState(false)
-  const drained = node.status === "drained"
+  // A node marked for expiries or failed starts is resumed as a drained one is (nodes resume clears both marks).
+  const resumable = node.status === "drained" || machineState(node) === "starts_failing"
 
   const toggle = useMutation({
     mutationFn: async () =>
-      drained
+      resumable
         ? await resumeNode({ path: { node_id: node.id } })
         : await drainNode({ path: { node_id: node.id } }),
     onSettled: refresh,
@@ -98,7 +99,7 @@ export function MachineActions({ node }: { node: Node }) {
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onClick={() => toggle.mutate()}>
-                {drained ? (
+                {resumable ? (
                   <>
                     <CirclePlay />
                     Resume

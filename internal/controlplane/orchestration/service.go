@@ -75,6 +75,9 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// nodeMarks tells the owner a node was marked unavailable for failed starts, or that the mark cleared (issue
+	// #2261); nil tells no one.
+	nodeMarks func(context.Context, NodeMark)
 	// repoAccess verifies whether a git host Connection can read a repository before creating a Run (issue #2319).
 	repoAccess RepoAccess
 	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified

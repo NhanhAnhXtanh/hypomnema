@@ -199,8 +199,10 @@ type Node struct {
 	// Machine is set for a node created at a provider; nil for one the owner installed.
 	Machine    *Machine
 	LastSeenAt *time.Time
-	// UnavailableAt is set when the node let Dispatches expire in a row.
-	UnavailableAt *time.Time
+	// UnavailableAt is set when the node let Dispatches expire in a row, or its starts failed for Tasks that then
+	// started elsewhere; UnavailableReason says which (issue #2261).
+	UnavailableAt     *time.Time
+	UnavailableReason UnavailableReason
 	// Connected: heard from within NodeOfflineAfter.
 	Connected bool
 	// Active counts its Dispatches that have not settled.
@@ -667,7 +669,14 @@ func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, 
 	}
 
 	rebooted := false
+	var cleared NodeMark
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		// Any hello clears the mark (queries/nodes.sql NodeHello): the repair of a node restarts its daemon.
+		var err error
+		if cleared, err = startFailedMark(ctx, q, nodeID, ClearedByHello); err != nil {
+			return err
+		}
+
 		var terminal, kvm int64
 		if h.Terminal {
 			terminal = 1
@@ -705,6 +714,9 @@ func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, 
 
 		return err
 	})
+	if err == nil {
+		s.tellNodeMark(ctx, cleared)
+	}
 
 	return rebooted && err == nil, err
 }
@@ -910,11 +922,91 @@ func (s *Service) DrainNode(ctx context.Context, nodeID string) error {
 
 // ResumeNode lets a node take new work again and clears its unavailable mark.
 func (s *Service) ResumeNode(ctx context.Context, nodeID string) error {
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	var cleared NodeMark
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		var err error
+		if cleared, err = startFailedMark(ctx, q, nodeID, ClearedByResume); err != nil {
+			return err
+		}
+
 		n, err := q.ResumeNode(ctx, store.ResumeNodeParams{Now: now, ID: nodeID})
 
 		return oneRow(n, err, "node", nodeID)
 	})
+	if err == nil {
+		s.tellNodeMark(ctx, cleared)
+	}
+
+	return err
+}
+
+// UnavailableReason is why a node is marked unavailable (issue #2261).
+type UnavailableReason string
+
+const (
+	// UnavailableExpired: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow.
+	UnavailableExpired UnavailableReason = "expired"
+	// UnavailableStartFailed: the starts of StartFailuresBeforeUnavailable Tasks in a row failed on the node, and each
+	// of them then started on another node.
+	UnavailableStartFailed UnavailableReason = "start_failed"
+)
+
+// How a mark for failed starts cleared (issue #2261).
+const (
+	ClearedByHello  = "hello"
+	ClearedByResume = "resume"
+	ClearedByStart  = "start"
+)
+
+// NodeMark is a node marked unavailable for failed starts, or that mark cleared, as the owner is told of it (issue
+// #2261). The mark for expiries is not told, as before.
+type NodeMark struct {
+	NodeID string
+	// Node is the node's name.
+	Node   string
+	Reason UnavailableReason
+	// Cleared is a mark that ended, By says how: a hello, the owner's resume, or a worker that started on the node.
+	Cleared bool
+	By      string
+	// Tasks counts the Tasks in a row whose start failed there and then started elsewhere, and LastError is what the
+	// last failed start said; both are set when the node is marked.
+	Tasks     int
+	LastError string
+}
+
+// WithNodeMarks sets how the owner is told of a node marked for failed starts and of the mark clearing.
+func (s *Service) WithNodeMarks(tell func(context.Context, NodeMark)) *Service {
+	s.nodeMarks = tell
+
+	return s
+}
+
+// tellNodeMark tells the owner of each mark, once their transaction committed; a zero mark is nothing to tell.
+func (s *Service) tellNodeMark(ctx context.Context, marks ...NodeMark) {
+	for _, m := range marks {
+		if m.NodeID != "" && s.nodeMarks != nil {
+			s.nodeMarks(ctx, m)
+		}
+	}
+}
+
+// startFailedMark is the clearing, by, of the node's mark for failed starts; zero when the node has no such mark.
+func startFailedMark(ctx context.Context, q *store.Queries, nodeID, by string) (NodeMark, error) {
+	n, err := q.GetNode(ctx, nodeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NodeMark{}, nil // the caller's own write says the node is missing
+	}
+
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("reading node %s: %w", nodeID, err)
+	}
+
+	if !n.UnavailableAt.Valid || UnavailableReason(n.UnavailableReason.String) != UnavailableStartFailed {
+		return NodeMark{}, nil
+	}
+
+	return NodeMark{NodeID: n.ID, Node: n.Name, Reason: UnavailableStartFailed, Cleared: true, By: by}, nil
 }
 
 // GetNode returns one node, with whether it is connected and its load.

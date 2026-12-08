@@ -1176,6 +1176,7 @@ type Node struct {
 	MemoryLimitReason   string
 	BootID              string
 	NamedOnly           int64
+	UnavailableReason   sql.NullString
 }
 
 type NodeToken struct {
