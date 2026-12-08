@@ -237,6 +237,8 @@ func TestOnlyAUsageLimitAndItsOwnWaitsEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, ended.Tasks, "the first account free at another time is another's")
 		assert.Equal(t, other, *w.task(task.ID).NotBefore)
+		assert.Empty(t, w.coolingRows(), "an account serving the model is usable again, whatever the wait's time "+
+			"(issue #2401)")
 	})
 }
 
@@ -263,4 +265,63 @@ func TestCooldownRevisionMigrationKeepsCooldowns(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT until, code FROM account_cooldowns").Scan(&until, &code))
 	assert.Equal(t, int64(5), until)
 	assert.Equal(t, "usage_limit", code)
+}
+
+// Scenario (issue #2401, row 1, seen on zm on 2026-12-08): the gateway wrote that its Codex model rests on every
+// account until two days from now, and a chain Task waits on it. Then a Codex account reads as usable again (every
+// window below 100 %) with no cooldown of its own to end, as a weekly quota that came back early: the wait is gone for
+// the next pick, which places the Task on the same entry. A reading older than the wait, an account still resting for
+// another cause, and a model the account does not serve end nothing.
+func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*world, Task) {
+		t.Helper()
+		w := roleWorld(t)
+		task := w.waitOnTheGateway(NewTask{Ref: "role", Kind: "narrow", Spec: "work"}, "/v1/responses", codexModel,
+			t0.Add(50*time.Hour))
+		w.alive(w.node)
+		require.Empty(t, w.schedule().Created, "every account rests")
+		return w, task
+	}
+
+	t.Run("usable again", func(t *testing.T) {
+		t.Parallel()
+		w, task := setup(t)
+		w.advance(time.Minute)
+
+		ended, err := w.s.AccountUsableAgain(t.Context(), "codex", codexRef, w.clock.Now(), servesCodex)
+		require.NoError(t, err)
+		assert.Equal(t, []string{codexModel}, ended.Models)
+		assert.Empty(t, w.coolingRows())
+
+		w.alive(w.node)
+		created := w.schedule().Created
+		require.Len(t, created, 1, "the wait is gone for the next pick")
+		d := w.dispatchOf(created[0])
+		assert.Equal(t, task.ID, d.TaskID)
+		assert.Equal(t, codexModel, d.Model, "the same entry, not a backup")
+	})
+
+	t.Run("nothing ends", func(t *testing.T) {
+		t.Parallel()
+		w, _ := setup(t)
+		ctx := t.Context()
+		older := w.clock.Now().Add(-time.Minute)
+		w.advance(time.Minute)
+
+		ended, err := w.s.AccountUsableAgain(ctx, "codex", codexRef, older, servesCodex)
+		require.NoError(t, err)
+		assert.Empty(t, ended.Models, "a reading from before the wait says nothing of it")
+
+		ended, err = w.s.AccountUsableAgain(ctx, "codex", codexRef, w.clock.Now(), func(string) bool { return false })
+		require.NoError(t, err)
+		assert.Empty(t, ended.Models, "another account's model")
+
+		require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, w.clock.Now().Add(time.Hour), CoolingAuth, "refused"))
+		ended, err = w.s.AccountUsableAgain(ctx, "codex", codexRef, w.clock.Now(), servesCodex)
+		require.NoError(t, err)
+		assert.Empty(t, ended.Models, "an account resting for another cause is not usable")
+		assert.Len(t, w.coolingRows(), 1)
+	})
 }
