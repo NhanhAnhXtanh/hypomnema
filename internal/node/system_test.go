@@ -93,3 +93,28 @@ func TestWorkersMeterReadsTheSlice(t *testing.T) {
 	assert.Nil(t, none.WorkersCPUPercent)
 	assert.Nil(t, none.WorkersMemoryBytes)
 }
+
+// Scenario: when the workers' slice holds more page cache (13 GiB) than the host's non-cache memory use (4 GiB),
+// WorkersMeter reports only the slice's non-cache memory (1 GiB), so host minus workers stays 3 GiB instead of
+// clamping to 0 and inflating placement load (issue #2287 part 5, review round 1).
+func TestWorkersMeterExcludesPageCache(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cpu.stat"), []byte("usage_usec 5000000\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "memory.current"), []byte("15032385536\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "memory.stat"), []byte(
+		"file 13958643712\n"+
+			"inactive_anon 734003200\n"+
+			"active_anon 314572800\n"+
+			"inactive_file 8589934592\n"+
+			"active_file 5368709120\n"+
+			"unevictable 25165824\n",
+	), 0o600))
+
+	st := &nodeproto.SystemStats{MemoryUsedBytes: 4 << 30}
+	(&WorkersMeter{Dir: dir, CPUs: 4}).Measure(st)
+	require.NotNil(t, st.WorkersMemoryBytes)
+	assert.Equal(t, int64(1<<30), *st.WorkersMemoryBytes)
+	assert.Equal(t, int64(3<<30), st.MemoryUsedBytes-*st.WorkersMemoryBytes)
+}

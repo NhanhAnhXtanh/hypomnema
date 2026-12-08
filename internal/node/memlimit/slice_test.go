@@ -46,3 +46,30 @@ func TestSliceUsageReadsCPUAndMemoryNow(t *testing.T) {
 	_, _, err = SliceUsage(dir)
 	require.Error(t, err)
 }
+
+// Scenario: page cache charged to the workers' slice stays in memory.current even after a worker exits, while host
+// memory (Total − Available) leaves cache out. SliceUsage reports only non-cache memory (inactive_anon + active_anon +
+// unevictable from memory.stat, as Koordinator's MemoryStatRaw.Usage does) so 13 GiB of file cache does not inflate
+// workers' memory or clamp "Others" to 0 (issue #2287 part 5, review round 1).
+func TestSliceUsageExcludesPageCache(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cpu.stat"), []byte("usage_usec 9000\n"), 0o600))
+	// 14 GiB memory.current = 1 GiB anon+unevictable + 13 GiB file cache.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "memory.current"), []byte("15032385536\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "memory.stat"), []byte(
+		"anon 1048576000\n"+
+			"file 13958643712\n"+
+			"inactive_anon 734003200\n"+
+			"active_anon 314572800\n"+
+			"inactive_file 8589934592\n"+
+			"active_file 5368709120\n"+
+			"unevictable 25165824\n",
+	), 0o600))
+
+	cpu, memory, err := SliceUsage(dir)
+	require.NoError(t, err)
+	assert.Equal(t, int64(9000), cpu)
+	assert.Equal(t, int64(1<<30), memory, "13 GiB page cache must be excluded from workers' memory")
+}
