@@ -76,8 +76,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Which price a request is counted at (issue #2405, `priceOf` in `attributes.go`).** A request's `cost_micros` is
   fixed when it is recorded (no repricing of old rows), at the first of: the model's own price (`price:` in a gateway
   model's YAML, dollars per million tokens, `0` included; a cache price left out is the input's); `0` when the
-  target's provider is marked free (`providers.free`, kept apart from its YAML) or is OpenCode Free; the book's price
-  for the public name, then the upstream model; `0` for a model whose name says it is free (`opencode-free/…`, or
+  target's provider is marked free (the `free_providers` table, kept apart from its YAML, shown as `Provider.free` in
+  the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for a model whose
+  name says it is free (`opencode-free/…`, or
   ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
   `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
   a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
