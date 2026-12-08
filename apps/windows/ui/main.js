@@ -131,6 +131,20 @@ function confirmRemove(item, server) {
   item.replaceChildren(confirm);
 }
 
+function renderUpdate(outcome) {
+  const status = $("update-status");
+  const open = $("open-release");
+  if (!outcome) {
+    status.hidden = true;
+    open.hidden = true;
+    return;
+  }
+  status.hidden = false;
+  status.dataset.kind = outcome.kind;
+  status.textContent = outcome.message;
+  open.hidden = outcome.kind !== "update_available";
+}
+
 function render(next) {
   state = next;
   $("version").textContent = `Version ${state.version}`;
@@ -140,6 +154,7 @@ function render(next) {
     $("name").value = state.current.name;
   }
   renderServers();
+  renderUpdate(state.update);
 }
 
 async function load(command) {
@@ -226,6 +241,23 @@ $("connect").addEventListener("submit", async (event) => {
     $("submit").disabled = false;
     $("submit").textContent = "Sign in";
   }
+});
+
+$("check-updates").addEventListener("click", async () => {
+  $("check-updates").disabled = true;
+  $("check-updates").textContent = "Checking…";
+  try {
+    renderUpdate(await invoke("check_for_updates"));
+  } catch (problem) {
+    renderUpdate({ kind: "error", message: `Couldn't check for updates: ${problem}` });
+  } finally {
+    $("check-updates").disabled = false;
+    $("check-updates").textContent = "Check for updates";
+  }
+});
+
+$("open-release").addEventListener("click", async () => {
+  await invoke("open_release");
 });
 
 // The tray's Connection… opens this page with #connection: show it, do not reopen the server.

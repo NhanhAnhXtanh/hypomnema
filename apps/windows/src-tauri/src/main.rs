@@ -11,6 +11,7 @@ mod navigation;
 mod server;
 mod session;
 mod tray;
+mod updates;
 #[cfg(target_os = "windows")]
 mod webview2;
 
@@ -215,6 +216,7 @@ struct Overview {
     status: Status,
     /// The window is on its way to the server.
     opened: bool,
+    update: Option<updates::Outcome>,
 }
 
 async fn overview(app: &AppHandle, open: bool) -> Result<Overview, String> {
@@ -256,6 +258,7 @@ async fn overview(app: &AppHandle, open: bool) -> Result<Overview, String> {
         servers,
         status,
         opened,
+        update: app.state::<updates::UpdateState>().latest(),
     })
 }
 
@@ -340,6 +343,31 @@ async fn remove_server(app: AppHandle, origin: String) -> Result<Overview, Strin
     overview(&app, false).await
 }
 
+/// Checks GitHub Releases now for a newer stable `windows-v*` release.
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<updates::Outcome, String> {
+    updates::check(&app, true)
+        .await
+        .ok_or_else(|| "An update check is already running.".to_string())
+}
+
+/// Opens the available release's page in the default browser.
+#[tauri::command]
+fn open_release(app: AppHandle) -> Result<(), String> {
+    let url = app
+        .state::<updates::UpdateState>()
+        .available_url()
+        .ok_or_else(|| "No update release page is available.".to_string())?;
+    open_external(&app, &url);
+    Ok(())
+}
+
+pub fn open_available_release(app: &AppHandle) {
+    if let Some(url) = app.state::<updates::UpdateState>().available_url() {
+        open_external(app, &url);
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.show();
@@ -371,6 +399,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .manage(updates::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             connection,
             resume,
@@ -378,7 +407,9 @@ fn main() {
             sign_in,
             open_server,
             sign_out,
-            remove_server
+            remove_server,
+            check_for_updates,
+            open_release
         ])
         .setup(|app| {
             let window = window_builder(app.handle(), MAIN, WebviewUrl::App("index.html".into()))
@@ -388,7 +419,9 @@ fn main() {
                 .center()
                 .build()?;
             guard(app.handle(), &window)?;
-            tray::build(app)?;
+            let tray_handles = tray::build(app)?;
+            app.manage(tray_handles);
+            updates::spawn_check(app.handle().clone(), false);
             Ok(())
         })
         .on_window_event(|window, event| match event {

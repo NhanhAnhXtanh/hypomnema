@@ -8,6 +8,7 @@
 //     <control plane exe> <web dir>
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -88,9 +89,83 @@ async function stopProcess(child) {
   await sleep(1000);
 }
 
+let releasesMode = "up_to_date";
+let releasesRequests = [];
+const releasesServer = createHttpServer((req, res) => {
+  const url = new URL(req.url, "http://127.0.0.1");
+  releasesRequests.push(`${url.pathname}${url.search}`);
+  if (releasesMode === "error") {
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ message: "simulated error" }));
+    return;
+  }
+  const page = url.searchParams.get("page") ?? "1";
+  const port = releasesServer.address().port;
+  if (page !== "2") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      Link: `<http://127.0.0.1:${port}/releases?page=2>; rel="next"`,
+    });
+    res.end(
+      JSON.stringify([
+        {
+          tag_name: "v0.9.183",
+          html_url: "https://github.com/kl3inIT/hypomnema/releases/tag/v0.9.183",
+          draft: false,
+          prerelease: false,
+        },
+        {
+          tag_name: "mac-v0.9.0",
+          html_url: "https://github.com/kl3inIT/hypomnema/releases/tag/mac-v0.9.0",
+          draft: false,
+          prerelease: false,
+        },
+      ]),
+    );
+    return;
+  }
+  const body =
+    releasesMode === "available"
+      ? [
+          {
+            tag_name: "windows-v0.2.0",
+            html_url: "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.2.0",
+            draft: false,
+            prerelease: false,
+          },
+          {
+            tag_name: "windows-v0.99.0",
+            html_url: "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.99.0",
+            draft: false,
+            prerelease: true,
+          },
+        ]
+      : [
+          {
+            tag_name: "windows-v0.1.0",
+            html_url: "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.1.0",
+            draft: false,
+            prerelease: false,
+          },
+          {
+            tag_name: "windows-v0.99.0",
+            html_url: "https://github.com/kl3inIT/hypomnema/releases/tag/windows-v0.99.0",
+            draft: false,
+            prerelease: true,
+          },
+        ];
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+});
+await new Promise((resolve) => releasesServer.listen(0, "127.0.0.1", resolve));
+const RELEASES_URL = `http://127.0.0.1:${releasesServer.address().port}/releases`;
+
 function launch() {
   // CI opens WebView2's DevTools port with the machine's WebView2 policy key (ci.yml, Windows app).
-  const app = spawn(exe, [], { stdio: "inherit" });
+  const app = spawn(exe, [], {
+    stdio: "inherit",
+    env: { ...process.env, HYPOMNEMA_RELEASES_URL: RELEASES_URL },
+  });
   app.on("exit", (code) => console.log(`app exited with ${code}`));
   return app;
 }
@@ -315,11 +390,59 @@ await page.locator("#server-list li").nth(1).waitFor();
 check((await page.locator("#server-list li").count()) === 2, "two saved servers");
 await shot(page, "12-servers-two-saved");
 
-// 10. About: the logo and the version.
+// 10. About: the logo, the version, and the notify-only update check (up to date, update available, error).
 await page.click("#tab-about");
 check((await page.locator("#version").textContent()) === "Version 0.1.0", "About shows the version");
 check(await page.locator("#about img").evaluate((img) => img.naturalWidth > 0), "About shows the logo");
 await shot(page, "13-about");
+
+releasesMode = "up_to_date";
+releasesRequests = [];
+await page.click("#check-updates");
+await page.locator('#update-status[data-kind="up_to_date"]').waitFor({ timeout: 20_000 });
+check(
+  (await page.locator("#update-status").textContent()) === "Hypomnema 0.1.0 is the latest version.",
+  "update check reports up to date",
+);
+check(releasesRequests.includes("/releases?page=2"), "update check followed Link header to page 2");
+await shot(page, "20-update-up-to-date");
+try {
+  trayMenuShot("21-tray-update-up-to-date");
+} catch (error) {
+  console.log(`warning: no tray menu picture for up_to_date: ${error.message}`);
+}
+
+releasesMode = "available";
+releasesRequests = [];
+await page.click("#check-updates");
+await page.locator('#update-status[data-kind="update_available"]').waitFor({ timeout: 20_000 });
+check(
+  (await page.locator("#update-status").textContent()) === "Hypomnema 0.2.0 is available. You have 0.1.0.",
+  "update check reports newer windows-v0.2.0 across pages",
+);
+check(await page.locator("#open-release").isVisible(), "Open release page button is shown");
+check(releasesRequests.includes("/releases?page=2"), "update-available check followed Link header to page 2");
+await shot(page, "22-update-available");
+try {
+  trayMenuShot("23-tray-update-available");
+} catch (error) {
+  console.log(`warning: no tray menu picture for available: ${error.message}`);
+}
+
+releasesMode = "error";
+await page.click("#check-updates");
+await page.locator('#update-status[data-kind="error"]').waitFor({ timeout: 20_000 });
+check(
+  (await page.locator("#update-status").textContent()) === "Couldn't check for updates: HTTP 500",
+  "update check reports HTTP error",
+);
+await shot(page, "24-update-error");
+try {
+  trayMenuShot("25-tray-update-error");
+} catch (error) {
+  console.log(`warning: no tray menu picture for error: ${error.message}`);
+}
+releasesMode = "up_to_date";
 
 // 11. Sign out: signed out.
 await page.click("#tab-connection");
@@ -396,4 +519,5 @@ await stopProcess(lab);
 await stopProcess(second);
 await stopProcess(controlPlaneProcess);
 await stopProcess(github);
+releasesServer.close();
 console.log("smoke passed");
