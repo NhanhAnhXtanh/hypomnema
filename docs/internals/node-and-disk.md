@@ -52,7 +52,7 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   owner stops it or the app quits. Workers' shims outlive it as under systemd or launchd.
 - **The Windows app (issue #2365)** pairs the same way (token name `windows-app`, the node named after
   `COMPUTERNAME`) from its tray, carries `hypomnema-node.exe` as a Tauri `externalBin`, and keeps the home in
-  `%LOCALAPPDATA%\Hypomnema\Node`. It runs every Node in one Job Object of its own that kills on close and allows no
+  `%LOCALAPPDATA%\Hypomnema\Node`; pairing again with a node that takes any work makes it named-only (`UpdateNode`). It runs every Node in one Job Object of its own that kills on close and allows no
   breakaway (`apps/windows/src-tauri/src/job.rs`), so a shim stays in it (`startDetached` falls back): workers outlive
   a Node that ends or that the owner stops, and the next Node takes them back; Quit, or the app's crash, ends the
   Node and every worker. Stop ends the Node alone with `TerminateProcess`, as Windows has no SIGTERM for it; the

@@ -3,7 +3,8 @@
 //! the architect's answer 2 on #2266, after OpenClaw's administrator-minted enrollment,
 //! `docs/gateway/pairing.md:81-103`): a new node taking only the work that names it (`CreateNode` with `named_only`),
 //! or, when a node of the computer's name is there already, as after a reinstall, a new token for it
-//! (`CreateNodeToken`), since node names are unique. The token goes to the Node's process and is never shown.
+//! (`CreateNodeToken`), since node names are unique, made named-only again when it is not (`UpdateNode`). The token
+//! goes to the Node's process and is never shown.
 
 use crate::session::Session;
 use serde::Deserialize;
@@ -21,6 +22,8 @@ pub struct Paired {
 struct Node {
     id: String,
     name: String,
+    #[serde(default)]
+    named_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +95,21 @@ pub async fn pair(session: &Session, name: &str) -> Result<Paired, String> {
     )
     .await?;
     if let Some(node) = nodes.data.iter().find(|node| node.name == name) {
+        // A node that takes any work, as one paired before the setting or changed on the Machines page, is made
+        // named-only again (`UpdateNode`), so the computer still takes only the work that names it (review of #2373).
+        if !node.named_only {
+            let _: serde_json::Value = answer(
+                send(
+                    client
+                        .patch(api(&format!("nodes/{}", node.id))?)
+                        .json(&serde_json::json!({ "named_only": true })),
+                )
+                .await
+                .map_err(unreachable)?,
+                reqwest::StatusCode::OK,
+            )
+            .await?;
+        }
         let created: CreatedToken = answer(
             send(
                 client
@@ -210,7 +228,10 @@ mod tests {
     #[test]
     fn a_computer_paired_before_gets_a_new_token_for_its_node() {
         let (origin, requests) = serve(vec![
-            (200, r#"{"data":[{"id":"node_2","name":"DESK","named_only":true}]}"#),
+            (
+                200,
+                r#"{"data":[{"id":"node_2","name":"DESK","named_only":true}]}"#,
+            ),
             (
                 201,
                 r#"{"id":"ntk_1","name":"windows-app","token":"again"}"#,
@@ -229,15 +250,24 @@ mod tests {
     #[test]
     fn pairing_again_makes_the_node_named_only() {
         let (origin, requests) = serve(vec![
-            (200, r#"{"data":[{"id":"node_2","name":"DESK","named_only":false}]}"#),
+            (
+                200,
+                r#"{"data":[{"id":"node_2","name":"DESK","named_only":false}]}"#,
+            ),
             (200, r#"{"id":"node_2","name":"DESK","named_only":true}"#),
-            (201, r#"{"id":"ntk_1","name":"windows-app","token":"again"}"#),
+            (
+                201,
+                r#"{"id":"ntk_1","name":"windows-app","token":"again"}"#,
+            ),
         ]);
         let paired = tauri::async_runtime::block_on(pair(&session(&origin), "DESK")).unwrap();
         assert_eq!(paired.token, "again");
         requests.recv().unwrap();
         let change = requests.recv().unwrap();
-        assert!(change.starts_with("PATCH /api/v1/nodes/node_2 "), "{change}");
+        assert!(
+            change.starts_with("PATCH /api/v1/nodes/node_2 "),
+            "{change}"
+        );
         assert!(change.ends_with(r#"{"named_only":true}"#), "{change}");
         assert!(requests
             .recv()
