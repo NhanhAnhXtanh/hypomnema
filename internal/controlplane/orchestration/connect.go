@@ -355,6 +355,9 @@ type Offer struct {
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile version's limits.memory (issue
 	// #1313); 0 for none.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
+	// ReadOnly says the Task reviews a fork's pull request and runs none of its code (issue #2262): the node gives
+	// its worker no shell that writes or reaches the network, and refuses it on a runtime that cannot.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // StopRequest is a stop asked of a Dispatch on the node.
@@ -530,7 +533,7 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
 		Model: d.Model.String, Effort: d.Effort.String, Uses: uses, Skills: skills,
 		Memory: datedMemory(memory.Entries), OwnerMemory: datedMemory(owner.Entries), MemoryNotes: notes,
-		MemoryLimit: limit,
+		MemoryLimit: limit, ReadOnly: task.ReadOnly == 1,
 	}, nil
 }
 

@@ -109,7 +109,13 @@ type Task struct {
 	// NodeID is the node the Task names, empty for none: a Task that names a node runs only there, and one that
 	// names none never runs on a NamedOnly node (issue #2297).
 	NodeID string
+	// ReadOnly says it reviews a fork's pull request and runs none of its code (issue #2262).
+	ReadOnly bool
 }
+
+// Reviewer says whether a Task of the profile is a reviewer, whose worker gets a token that writes nothing (issue
+// #2262).
+func Reviewer(profile string) bool { return reviewerProfile(profile) }
 
 // NewTask describes a Task to create. Ref names it within one CreateTasks
 // call; DependsOn lists Refs of earlier Tasks in the same call or ids of

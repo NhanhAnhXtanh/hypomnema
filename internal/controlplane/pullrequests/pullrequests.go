@@ -27,6 +27,8 @@ type App interface {
 	FindRequest(ctx context.Context, kind githost.Kind, repo githost.Repo, branch string, hint *githost.Request,
 	) (githost.Request, githost.RequestState, bool, error)
 	ReadMergedCI(ctx context.Context) error
+	// PostReview posts a review's summary and line comments with the App's token (issue #2262).
+	PostReview(ctx context.Context, c orchestration.ReviewComments) error
 }
 
 // RepoClient returns the HTTP client and token to reach repo's host with: its Connection's token and route. A
@@ -182,10 +184,17 @@ func (f *Follower) ReadPullRequest(ctx context.Context, req orchestration.Follow
 // Connection (issue #1279); a branch's pull request is found as ReadPullRequest finds it, with the GitHub App's
 // token where the App covers the repository. The App asks only to read statuses (githubapp.Permissions), so the
 // status is posted with the Connection's token; a repository without one gets none. A status links its Task on
-// the control plane's Team page when publicURL is set.
+// the control plane's Team page when publicURL is set. A review's comments go with the GitHub App's token, which
+// writes pull requests; a repository it does not cover gets none (issue #2262).
 func (f *Follower) ReviewStatusHost() orchestration.ReviewStatusHost {
+	var review func(ctx context.Context, c orchestration.ReviewComments) error
+	if f.app != nil {
+		review = f.app.PostReview
+	}
+
 	return orchestration.ReviewStatusHost{
-		Find: f.ReadPullRequest,
+		Review: review,
+		Find:   f.ReadPullRequest,
 		Read: func(ctx context.Context, kind githost.Kind, r githost.Request) (githost.RequestState, error) {
 			client, token, err := f.repoClient(ctx, r.Repo)
 			if err != nil {

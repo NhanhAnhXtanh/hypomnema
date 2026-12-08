@@ -909,6 +909,15 @@ func stillFollowed(ctx context.Context, q *store.Queries, f FollowedRequest) (bo
 	return settled == 0, nil
 }
 
+// What the author is asked to do about a conflict or a failed required check, by settling's follow-up and by the
+// Task a red pull request without auto-merge gets (reviewrounds.go, issue #2370).
+const (
+	conflictFix = "Merge the base into your branch, resolve the conflict keeping the intent of both sides, and rerun " +
+		"the checks the merge affects."
+	failedFix = "Fix a failure your diff causes; a failure outside your diff gets one rerun and an issue, as your " +
+		"rules say for a flake."
+)
+
 // settling decides, from what was read: the outcome, a short reason, and the follow-up's note when the author
 // has work to do.
 func settling(f FollowedRequest, st githost.RequestState) (PullRequestOutcome, string, string) {
@@ -926,22 +935,21 @@ func settling(f FollowedRequest, st githost.RequestState) (PullRequestOutcome, s
 	case st.Status == githost.RequestClosed:
 		return PullRequestClosed, "closed without a merge", ""
 	case !st.AutoMerge:
-		// Open without auto-merge: a review or the owner merges it, and its merge or close wakes the coordinator.
+		// Open without auto-merge: a review or the owner merges it, and its merge or close wakes the coordinator. A
+		// conflict or a failed check gets its Task from the review round step (redWithoutAutoMerge, issue #2370).
 		return PullRequestPending, "", ""
 	case st.Conflict:
 		return PullRequestConflict, "conflicts with its base at " + short(head),
 			fmt.Sprintf("Your pull request %s conflicts with its base at %s, after you finished with auto-merge on, "+
-				"so it cannot merge. Merge the base into your branch, resolve the conflict keeping the intent of "+
-				"both sides, and rerun the checks the merge affects.%s", f.URL, short(head), again)
+				"so it cannot merge. %s%s", f.URL, short(head), conflictFix, again)
 	case len(st.Failed) > 0:
 		checks := strings.Join(st.Failed, ", ")
 
 		return PullRequestFailed, "required checks failed at " + short(head) + ": " + checks,
 			fmt.Sprintf("The required checks of your pull request %s failed at %s, after you finished with "+
-				"auto-merge on: %s. Fix a failure your diff causes; a failure outside your diff gets one rerun "+
-				"and an issue, as your rules say for a flake.%s If the rerun is green and nothing else changed, "+
+				"auto-merge on: %s. %s%s If the rerun is green and nothing else changed, "+
 				"auto-merge is still on: call `finish` again, saying \"auto-merge on at %s\".",
-				f.URL, short(head), checks, again, short(head))
+				f.URL, short(head), checks, failedFix, again, short(head))
 	default:
 		return PullRequestPending, "", ""
 	}

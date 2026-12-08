@@ -31,7 +31,8 @@ import (
 //     reviewer Task of another head was made after it, and no push of another head was reported after it (a stale
 //     read changes nothing);
 //   - its CI is green at that head, as a wait for it judges (githost.ciOf; `gh pr checks --watch`), CodeRabbit's
-//     check and the review status left aside;
+//     check and the review status left aside, and it does not conflict with its base (a conflicting or red head
+//     gets a Task continuing its author instead, reviewrounds.go, issue #2370);
 //   - no verdict covers that head, and no reviewer Task of an open Run reviews it: one reviewer Task per head,
 //     across the open Runs (a Task may continue a branch from another Run). Orca reports one CI result per head,
 //     deduplicated by each check's run id (src/main/github/pr-watch/pr-check-occurrence.ts:72-117,
@@ -80,7 +81,8 @@ const (
 )
 
 // reviewDue says whether st is a head whose review may start now: open, at a full SHA, its CI green but for
-// CodeRabbit, and CodeRabbit not reviewing it, or reviewing it for longer than codeRabbitWait.
+// CodeRabbit, no conflict with its base, and CodeRabbit not reviewing it, or reviewing it for longer than
+// codeRabbitWait.
 func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 	others := func(names []string) []string {
 		return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == codeRabbitCheck })
@@ -90,6 +92,9 @@ func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 	case st.Status != githost.RequestOpen || !fullSHA.MatchString(strings.ToLower(st.Head)):
 		return reviewNotDue
 	case st.Checks == 0 || len(st.Failed) > 0 || len(others(st.Failing)) > 0 || len(others(st.Pending)) > 0:
+		return reviewNotDue
+	case st.Conflict:
+		// Its fix makes a new head, which is the one to review (issue #2370).
 		return reviewNotDue
 	case !slices.Contains(st.Pending, codeRabbitCheck):
 		return reviewDueNow

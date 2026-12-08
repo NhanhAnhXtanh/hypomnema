@@ -1654,6 +1654,7 @@ type Task struct {
 	PrBase            sql.NullString
 	NodeID            sql.NullString
 	PushRepo          sql.NullString
+	ReadOnly          int64
 }
 
 type TaskDep struct {
