@@ -38,6 +38,13 @@ public struct NavigationPolicy: Sendable {
         return components.url ?? server
     }
 
+    /// The web client's Machines page on server, where the owner sees the node a computer was paired as (issue #2363).
+    public static func machines(on server: URL) -> URL {
+        var components = URLComponents(url: server, resolvingAgainstBaseURL: false) ?? URLComponents()
+        components.path = "/settings/machines"
+        return components.url ?? server
+    }
+
     public let server: URL
     /// Whether a flow that returns to the server has left it and not come back yet.
     public private(set) var returning: Bool

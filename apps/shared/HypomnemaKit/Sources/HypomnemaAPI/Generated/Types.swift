@@ -20,6 +20,21 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /session`.
     /// - Remark: Generated from `#/paths//session/delete(DeleteSession)`.
     func deleteSession(_ input: Operations.DeleteSession.Input) async throws -> Operations.DeleteSession.Output
+    /// The machines that run workers
+    ///
+    /// - Remark: HTTP `GET /nodes`.
+    /// - Remark: Generated from `#/paths//nodes/get(ListNodes)`.
+    func listNodes(_ input: Operations.ListNodes.Input) async throws -> Operations.ListNodes.Output
+    /// Add a node (owner only). Without a provider its token is in this answer and nowhere else; with one, a machine is created at the provider and installs the node itself
+    ///
+    /// - Remark: HTTP `POST /nodes`.
+    /// - Remark: Generated from `#/paths//nodes/post(CreateNode)`.
+    func createNode(_ input: Operations.CreateNode.Input) async throws -> Operations.CreateNode.Output
+    /// One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+    ///
+    /// - Remark: HTTP `POST /nodes/{node_id}/tokens`.
+    /// - Remark: Generated from `#/paths//nodes/{node_id}/tokens/post(CreateNodeToken)`.
+    func createNodeToken(_ input: Operations.CreateNodeToken.Input) async throws -> Operations.CreateNodeToken.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -52,6 +67,41 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//session/delete(DeleteSession)`.
     public func deleteSession(headers: Operations.DeleteSession.Input.Headers = .init()) async throws -> Operations.DeleteSession.Output {
         try await deleteSession(Operations.DeleteSession.Input(headers: headers))
+    }
+    /// The machines that run workers
+    ///
+    /// - Remark: HTTP `GET /nodes`.
+    /// - Remark: Generated from `#/paths//nodes/get(ListNodes)`.
+    public func listNodes(headers: Operations.ListNodes.Input.Headers = .init()) async throws -> Operations.ListNodes.Output {
+        try await listNodes(Operations.ListNodes.Input(headers: headers))
+    }
+    /// Add a node (owner only). Without a provider its token is in this answer and nowhere else; with one, a machine is created at the provider and installs the node itself
+    ///
+    /// - Remark: HTTP `POST /nodes`.
+    /// - Remark: Generated from `#/paths//nodes/post(CreateNode)`.
+    public func createNode(
+        headers: Operations.CreateNode.Input.Headers = .init(),
+        body: Operations.CreateNode.Input.Body
+    ) async throws -> Operations.CreateNode.Output {
+        try await createNode(Operations.CreateNode.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+    ///
+    /// - Remark: HTTP `POST /nodes/{node_id}/tokens`.
+    /// - Remark: Generated from `#/paths//nodes/{node_id}/tokens/post(CreateNodeToken)`.
+    public func createNodeToken(
+        path: Operations.CreateNodeToken.Input.Path,
+        headers: Operations.CreateNodeToken.Input.Headers = .init(),
+        body: Operations.CreateNodeToken.Input.Body
+    ) async throws -> Operations.CreateNodeToken.Output {
+        try await createNodeToken(Operations.CreateNodeToken.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
     }
 }
 

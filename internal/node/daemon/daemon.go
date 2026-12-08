@@ -173,6 +173,9 @@ type Config struct {
 	Checkpoints Checkpoints
 	// WorktreeDiff computes branch or working-tree diffs for a worktree (issue #1981); nil: unsupported.
 	WorktreeDiff WorktreeDiff
+	// Connection is told after each hello the control plane answered (true) and when a connection ends or fails,
+	// with why (false), as the desktop app shows its node (issue #2363); nil: nobody is.
+	Connection func(connected bool, err error)
 }
 
 // Checkpoints performs hidden Git checkpoint diff and restore operations on a worktree (worktree.Maker).
@@ -339,6 +342,9 @@ func (d *Daemon) run(ctx context.Context) error {
 
 	for {
 		healthy, err := d.connectOnce(ctx)
+		if d.cfg.Connection != nil && ctx.Err() == nil {
+			d.cfg.Connection(false, err)
+		}
 
 		switch {
 		case ctx.Err() != nil:
@@ -391,6 +397,10 @@ func (d *Daemon) connectOnce(ctx context.Context) (bool, error) {
 	resp, err := d.hello(ctx, claims, ids)
 	if err != nil {
 		return false, err
+	}
+
+	if d.cfg.Connection != nil {
+		d.cfg.Connection(true, nil)
 	}
 
 	// Said before the dispositions, which queue reattaches and let the adopted workers relay their questions.
