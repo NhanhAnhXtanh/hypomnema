@@ -283,13 +283,21 @@ func Prompt(d statedb.Dispatch) string {
 // openCommand is the host's command to open a pull request. An offer with a
 // repository of a kind this node does not know never starts a worker
 // (worktree.SourceOf); GitHub's command only keeps this total.
-func openCommand(kind, base, branch string) string {
-	adapter, ok := githost.For(githost.Kind(kind))
+func openCommand(o nodeproto.Offer, base, branch string) string {
+	adapter, ok := githost.For(githost.Kind(o.RepoKind))
 	if !ok {
 		adapter, _ = githost.For(githost.GitHub)
 	}
+	if !isFork(o) || githost.Kind(o.RepoKind) == githost.GitLab || o.Repo == "" {
+		return adapter.OpenCommand(base, branch)
+	}
 
-	return adapter.OpenCommand(base, branch)
+	head := branch
+	if owner, _, ok := strings.Cut(o.PushRepo, "/"); ok && owner != "" {
+		head = owner + ":" + branch
+	}
+
+	return strings.Replace(adapter.OpenCommand(base, head), "gh pr create ", "gh pr create -R "+ghRepoSpec(o)+" ", 1)
 }
 
 // autoMerge tells the worker how the host merges its pull request by itself
@@ -569,7 +577,7 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 		fmt.Fprintf(&b, "%s is the branch of an earlier Task whose work this Task continues, and of its pull request: "+
 			"commit your work and %s, which updates that pull request. Do not open a new one. Find it with `%s`; "+
 			"if none is open, open one with `%s`.\n",
-			push, publish, listCommand(o.RepoKind, push), openCommand(o.RepoKind, base, push))
+			push, publish, listCommand(o, push), openCommand(o, base, push))
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, push, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp))
 	default:
@@ -579,7 +587,7 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 		}
 
 		fmt.Fprintf(&b, "Commit your work, %s, and open a pull request with `%s`.\n",
-			publish, openCommand(o.RepoKind, base, own))
+			publish, openCommand(o, base, own))
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, own, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp))
 	}
@@ -592,10 +600,21 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 }
 
 // listCommand is the host's command that lists the open pull requests of a branch.
-func listCommand(kind, branch string) string {
-	if githost.Kind(kind) == githost.GitLab {
+func listCommand(o nodeproto.Offer, branch string) string {
+	if githost.Kind(o.RepoKind) == githost.GitLab {
 		return "glab mr list --source-branch " + branch
+	}
+	if isFork(o) && o.Repo != "" {
+		return "gh pr list -R " + ghRepoSpec(o) + " --head " + branch + " --state open"
 	}
 
 	return "gh pr list --head " + branch + " --state open"
+}
+
+func ghRepoSpec(o nodeproto.Offer) string {
+	if o.RepoHost != "" && !strings.EqualFold(o.RepoHost, githost.GitHubHost) {
+		return o.RepoHost + "/" + o.Repo
+	}
+
+	return o.Repo
 }

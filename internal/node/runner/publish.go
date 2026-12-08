@@ -54,8 +54,13 @@ func targetRepo(o nodeproto.Offer) string {
 	return o.Repo
 }
 
+// isFork reports whether the Task's worktree clones and pushes to a different repository than the Run's own Repo.
+func isFork(o nodeproto.Offer) bool {
+	return o.PushRepo != "" && !strings.EqualFold(o.PushRepo, o.Repo)
+}
+
 func githubPushRemote(o nodeproto.Offer) bool {
-	if o.RepoSSHURL == "" || (o.PushRepo != "" && !strings.EqualFold(o.PushRepo, o.Repo)) {
+	if o.RepoSSHURL == "" || isFork(o) {
 		return true
 	}
 	remote := o.RepoSSHURL

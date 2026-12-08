@@ -531,8 +531,10 @@ func TestPromptOfAForkContinuationTargetsUpstreamRepo(t *testing.T) {
 
 	d.Offer.RepoHost = "ghe.company.example"
 	p = Prompt(d)
-	assert.Contains(t, p, "`gh pr list -R ghe.company.example/kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`")
-	assert.Contains(t, p, "`gh pr create -R ghe.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`")
+	assert.Contains(t, p,
+		"`gh pr list -R ghe.company.example/kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`")
+	assert.Contains(t, p,
+		"`gh pr create -R ghe.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`")
 
 	d.Offer.RepoHost = "github.com"
 	d.Offer.PushRepo = "KL3INIT/hypomnema"
