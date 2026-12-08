@@ -685,6 +685,14 @@ jobs:
       - name: Node tests
         shell: bash
         run: go test -count=1 -p 2 -timeout 30m ./cmd/hypomnema-node/... ./internal/node/... ./internal/shared/... ./internal/e2e/...
+      # The scenarios of acceptance 2 and of the nested Jobs, by name, so the log shows that they ran and did not skip:
+      # a node downloads its agent CLI and runs a Task with it to the end, and a shim leaves the node's Job.
+      - name: Windows scenarios
+        shell: bash
+        run: |
+          go test -count=1 -v -run 'TestANodeRunsATaskWithTheAgentCLIItDownloaded|TestTheShimLeavesTheNodesJobWhenItMay' \
+            ./internal/e2e ./internal/node/shim | tee "$RUNNER_TEMP/scenarios.log"
+          ! grep -- '--- SKIP' "$RUNNER_TEMP/scenarios.log"
 
   required:
     name: Required
