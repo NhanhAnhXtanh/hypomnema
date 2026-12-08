@@ -184,7 +184,8 @@ export function workspaceOff(account: Account) {
 }
 
 // accountRefused reports whether the provider refused the account for good (issue #1763): Anthropic revoked its token
-// or disabled its organization. It is off, alone, until the owner turns it on.
+// or disabled its organization, or Google banned an Antigravity account (issue #2401). It is off, alone, until the
+// owner turns it on.
 export function accountRefused(account: Account) {
   return account.off_code === "account_refused"
 }

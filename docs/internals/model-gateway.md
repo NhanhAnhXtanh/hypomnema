@@ -34,6 +34,24 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`fallback_sticky.go`) only when its primary refused this request for a rate or usage limit; the pin ends 10 minutes
   idle or 30 minutes after it was made, and its use never moves that time (OpenClaw's sticky rate-limit fallback,
   issue #2282). Without a pin each request tries the primary first, which cooling skips until its rest ends.
+- **A model-wide wait ends when the model can serve again** (issue #2401). `gateway_model_cooling`, which the
+  scheduler reads to hold work on a model, is written when every account of the model rests, until the first is free.
+  It ends early when a request on the model is answered (`recordUsage`, `EndModelCooling`, as CLIProxyAPI's
+  `clearAuthStateOnSuccess`), or when an account serving it becomes usable again: its usage-limit rest ended by the
+  owner, a reset or a fresh limits reading (`orchestration.EndUsageCooldown`), or a fresh reading with every window
+  below 100 % while it rests for nothing (`orchestration.AccountUsableAgain`). The Tasks the wait held through their
+  own Dispatch's reset go on too: the answering account (`WithModelServed`, `orchestration.AccountServed`), or the
+  usable one while a Task is still held, is marked freed, which makes their wait stale (`placement.freedSince`). A
+  wrong release costs one refused request, which writes the wait again.
+- **One store for an account's rest** (issue #2401). A limits reading, an answer's rate-limit headers (`NoteAnswer`)
+  or the history read back at startup (`LoadLimitHistory`) with the 5-hour or weekly window used up writes a
+  `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window
+  (`subscription.keepExhaustedRest`), so the scheduler and `accounts list` show what the page and the gateway use.
+  A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
+  now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
+- **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
+  (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
+  taken off rests a day.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
@@ -70,7 +88,22 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `deleted_chat_id = NULL` and are intentionally left unbackfilled (each chat key carries its own random `chat-*` name
   from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
-  from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.
+  from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables. Refresh it with
+  `curl -sSo "$TMPDIR/api.json" https://models.dev/api.json` and `go run ./internal/controlplane/modelgateway/prices/gen
+  "$TMPDIR/api.json" > internal/controlplane/modelgateway/prices/prices.json`; a model models.dev drops leaves the book.
+- **Which price a request is counted at (issue #2405, `priceOf` in `attributes.go`).** A request's `cost_micros` is
+  fixed when it is recorded (no repricing of old rows), at the first of: the model's own price (`price:` in a gateway
+  model's YAML, dollars per million tokens, `0` included; a cache price left out is the input's); `0` when the
+  target's provider is marked free (the `free_providers` table, kept apart from its YAML, shown as `Provider.free` in
+  the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for a model whose
+  name says it is free (`opencode-free/…`, or
+  ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
+  `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
+  a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
+  audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:
+  `hypomnema models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`,
+  `hypomnema models price <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the
+  model's Edit dialog and the "Free" switch on an API provider's page.
 - **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill) and `gateway_usage_daily.effort`
   (empty string for rows without one) hold the level an Antigravity variant's name states (which wins over any body
   field; `prices.AntigravityVariant`, shared with role routing, strips any `provider/` prefix and matches `-low`,

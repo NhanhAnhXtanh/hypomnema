@@ -281,6 +281,14 @@ WHERE accounts.id = @id AND accounts.runtime = @runtime AND accounts.off_code IS
   AND EXISTS (SELECT 1 FROM secrets JOIN secret_versions v ON v.id = secrets.current_version_id
               WHERE secrets.name = @secret_name AND v.version_number = @version);
 
+-- name: TakeAccountOffSince :execrows
+-- A worker's run found its account refused for good (issue #2401): it alone is taken out of use with why, unless a
+-- cause already took it off, or the owner signed it in again or turned it on since the run began (freed_at).
+UPDATE accounts
+SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @off_reason, off_at = @now
+WHERE accounts.id = @id AND accounts.runtime = @runtime AND accounts.off_code IS NULL AND accounts.status = 'active'
+  AND (accounts.freed_at IS NULL OR accounts.freed_at <= @since);
+
 -- name: ListAccountsOff :many
 -- The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
 SELECT id, label, off_at FROM accounts

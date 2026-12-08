@@ -771,6 +771,53 @@ func (q *Queries) ListFirstPromptTimedOut(ctx context.Context, startedBefore int
 	return items, nil
 }
 
+const listGatewayTasksHeld = `-- name: ListGatewayTasksHeld :many
+SELECT t.id AS task_id, d.model
+FROM tasks t
+JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+                             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
+JOIN conversations c ON c.id = d.conversation_id
+WHERE t.status = 'ready' AND c.account_ref = ?1 AND d.failure_class = 'rate_limited'
+  AND d.settled_at < ?2 AND (d.resets_at > ?3 OR t.not_before > ?3)
+ORDER BY t.id
+`
+
+type ListGatewayTasksHeldParams struct {
+	AccountRef string
+	Before     sql.NullInt64
+	Now        sql.NullInt64
+}
+
+type ListGatewayTasksHeldRow struct {
+	TaskID string
+	Model  sql.NullString
+}
+
+// Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit settled before @before that still
+// holds them after @now (resolve's gatewayUntil, afterSettle's not_before).
+func (q *Queries) ListGatewayTasksHeld(ctx context.Context, arg ListGatewayTasksHeldParams) ([]ListGatewayTasksHeldRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayTasksHeld, arg.AccountRef, arg.Before, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGatewayTasksHeldRow{}
+	for rows.Next() {
+		var i ListGatewayTasksHeldRow
+		if err := rows.Scan(&i.TaskID, &i.Model); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGatewayTasksWaitingUntil = `-- name: ListGatewayTasksWaitingUntil :many
 SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
 FROM tasks t

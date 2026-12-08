@@ -38,7 +38,7 @@ func TestAWeeklyExhaustedClaudeAccountGetsNoModelCallBeforeItsReset(t *testing.T
 	now := w.clock.Now()
 
 	weekReset := now.Add(4 * 24 * time.Hour)
-	w.subs.NoteAnswer("claude", account.ID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", account.ID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
 
 	var calls atomic.Int32
 
@@ -87,7 +87,7 @@ func TestAWeeklyExhaustedCodexAccountGetsNoModelCallBeforeItsReset(t *testing.T)
 	h.Set("X-Codex-Secondary-Used-Percent", "100")
 	h.Set("X-Codex-Secondary-Window-Minutes", "10080")
 	h.Set("X-Codex-Secondary-Reset-At", fmt.Sprint(now.Add(19*24*time.Hour).Unix()))
-	w.subs.NoteAnswer("codex", account.ID, h)
+	w.subs.NoteAnswer(t.Context(), "codex", account.ID, h)
 
 	var calls atomic.Int32
 
@@ -231,8 +231,8 @@ func (g gatewaySubs) Quota(ctx context.Context, accountID string) (map[string]fl
 
 func (g gatewaySubs) NoteQuota(accountID string, left float64) { g.subs.NoteQuota(accountID, left) }
 
-func (g gatewaySubs) NoteAnswer(runtime, accountID string, h http.Header) {
-	g.subs.NoteAnswer(runtime, accountID, h)
+func (g gatewaySubs) NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header) {
+	g.subs.NoteAnswer(ctx, runtime, accountID, h)
 }
 
 func gatewayToken(token subscription.Token, err error) (modelgateway.AccountToken, error) {

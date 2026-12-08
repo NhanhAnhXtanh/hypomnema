@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -794,7 +795,11 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		return fmt.Errorf("encoding the result: %w", err)
 	}
 
-	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
+	var refused string
+
+	err = nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
+		refused = ""
+
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
@@ -867,6 +872,15 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return err
 		}
 
+		if o.Class == FailureRateLimited && o.Result.CoolingCode == CoolingAuth {
+			conv, err := q.GetConversation(ctx, d.ConversationID)
+			if err != nil {
+				return notFound(err, "conversation", d.ConversationID)
+			}
+
+			refused = conv.AccountRef
+		}
+
 		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new
 		// Conversation. The failure still counts toward the breaker, so a Task that overflows each time stops.
 		if o.ContextOverflow && o.Class == FailureWorkerError {
@@ -877,6 +891,19 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 
 		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
+	if err != nil || refused == "" {
+		return err
+	}
+
+	// The owner hears of an account turned off as of one the gateway turned off (issue #1763); the Dispatch stands
+	// whatever comes of the notice.
+	if err := s.tellAccountOff(ctx, refused); err != nil {
+		slog.WarnContext(ctx, "the owner was not told of an account turned off",
+			slog.String("event", "orchestration.account_off_untold"), slog.String("account_id", refused),
+			slog.String("error", err.Error()))
+	}
+
+	return nil
 }
 
 func validOutcome(o Outcome) error {
@@ -1232,9 +1259,14 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
-		code := CoolingRateLimit
+		code, reason := CoolingRateLimit, string(FailureRateLimited)
 		if result != nil && result.CoolingCode != "" {
 			code = result.CoolingCode
+		}
+		// The worker's words say what the vendor refused, as sub2api keeps an account's error message
+		// (backend/internal/service/ratelimit_service.go, SetError; issue #2401).
+		if result != nil && strings.TrimSpace(result.Summary) != "" {
+			reason = OffReason(result.Summary)
 		}
 
 		until := now + coolingFor(code).Milliseconds()
@@ -1242,8 +1274,17 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			until = max(resetsAt.UnixMilli(), now)
 		}
 
-		if err := coolAccount(ctx, q, now, d.ID, conv, until, code); err != nil {
+		if err := coolAccount(ctx, q, now, d.ID, conv, until, code, reason); err != nil {
 			return err
+		}
+
+		// A ban is no rate limit: the one account is off until the owner turns it on, and the Task goes on at once
+		// under another (accountGoneForGood), with no hold.
+		refused := code == CoolingAuth && conv.AccountRef != profilestore.GatewayAccountRef
+		if refused {
+			if err := takeRefusedAccountOff(ctx, q, now, d, conv, reason); err != nil {
+				return err
+			}
 		}
 
 		// A Task a backup may take over is not held until the reset: the
@@ -1258,7 +1299,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return err
 		}
 
-		if !may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "") {
+		if !refused && (!may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "")) {
 			if err := q.SetTaskNotBefore(ctx, store.SetTaskNotBeforeParams{
 				NotBefore: sql.NullInt64{Int64: until, Valid: true}, Now: now, ID: d.TaskID,
 			}); err != nil {
@@ -1348,7 +1389,7 @@ func coolingFor(code string) time.Duration {
 // The account of a worker that signs in itself is the control plane's, under
 // its own runtime: the gateway rests it too (agy, issue #1956).
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
-	until int64, code string,
+	until int64, code, reason string,
 ) error {
 	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
@@ -1357,8 +1398,7 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 	runtime, _ := accountsOf(conv.Runtime)
 
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code,
-		Reason: string(FailureRateLimited),
+		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code, Reason: reason,
 	}); err != nil {
 		return fmt.Errorf("cooling down %s/%s: %w", runtime, conv.AccountRef, err)
 	}
@@ -1380,6 +1420,26 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 	return emitEscalation(ctx, q, now, Escalation{
 		Kind: EscalationAccountCooling, DispatchID: dispatchID, AccountRef: conv.AccountRef,
 	})
+}
+
+// takeRefusedAccountOff turns off the one worker account a Dispatch's vendor refused for good (cooling code auth: a
+// ban, a disabled or unverified account), with the vendor's words, as CLIProxyAPI disables an auth on a ToS violation
+// until the operator turns it on (sdk/cliproxy/auth/conductor_cooldown.go, tos_violation) and sub2api stops scheduling
+// an account it keeps the error of (backend/internal/service/ratelimit_service.go:980-987; issue #2401). An account the
+// owner signed in again or turned on since the Dispatch began stays on; one already off keeps its cause.
+func takeRefusedAccountOff(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
+	conv store.Conversation, reason string,
+) error {
+	runtime, _ := accountsOf(conv.Runtime)
+
+	if _, err := q.TakeAccountOffSince(ctx, store.TakeAccountOffSinceParams{
+		Now: now, OffCode: nullString(OffAccountRefused), OffReason: nullString(reason), ID: conv.AccountRef,
+		Runtime: runtime, Since: sql.NullInt64{Int64: d.CreatedAt, Valid: true},
+	}); err != nil {
+		return fmt.Errorf("taking account %s out of use: %w", conv.AccountRef, err)
+	}
+
+	return nil
 }
 
 // countFailure records a failure that counts toward the breaker: the Task is

@@ -460,16 +460,7 @@ func (s *Supervisor) deliver(ctx context.Context, chatID string) error {
 		text = s.withRecall(ctx, chatID, msgs, seqs, text)
 	}
 
-	read, err := p.send(ctx, text, seqs)
-	if err != nil || !read {
-		return err
-	}
-
-	if !working {
-		s.recallRead(chatID)
-	}
-
-	return s.svc.MarkDeliveredSeqs(ctx, chatID, seqs)
+	return p.send(ctx, text, seqs)
 }
 
 // nextTurn is what an idle pi is given next, of one kind only (issue #1172): the owner's messages, or the control

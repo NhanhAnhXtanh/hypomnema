@@ -153,7 +153,7 @@ type Subscriptions interface {
 	NoteQuota(accountID string, left float64)
 	// NoteAnswer gives the headers of an answer served under an account, for
 	// what they say of its limits (issue #199).
-	NoteAnswer(runtime, accountID string, h http.Header)
+	NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header)
 }
 
 // LimitRefresher is Subscriptions that can read an account's subscription
@@ -327,7 +327,7 @@ func (s *Server) codexPost(
 	}
 
 	s.noteQuota(token, resp.Header, codexQuotaLeft)
-	s.accounts.NoteAnswer(codexRuntime, token.AccountID, resp.Header)
+	s.accounts.NoteAnswer(ctx, codexRuntime, token.AccountID, resp.Header)
 
 	return resp, nil
 }

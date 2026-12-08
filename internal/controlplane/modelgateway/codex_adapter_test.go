@@ -290,7 +290,7 @@ func (a *accounts) Quota(_ context.Context, id string) (map[string]float64, erro
 }
 
 // NoteAnswer keeps the 5-hour window an answer's headers named, by account.
-func (a *accounts) NoteAnswer(runtime, id string, h http.Header) {
+func (a *accounts) NoteAnswer(_ context.Context, runtime, id string, h http.Header) {
 	if a.onAnswer != nil {
 		a.onAnswer()
 	}

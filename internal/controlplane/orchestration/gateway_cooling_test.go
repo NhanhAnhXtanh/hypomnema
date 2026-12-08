@@ -42,7 +42,7 @@ func (a *roleGatewayAccounts) Token(
 	return modelgateway.AccountToken{AccountID: "account", AccessToken: "test-token"}, nil
 }
 
-func (*roleGatewayAccounts) NoteAnswer(string, string, http.Header) {}
+func (*roleGatewayAccounts) NoteAnswer(context.Context, string, string, http.Header) {}
 
 func (a *roleGatewayAccounts) CoolDown(
 	_ context.Context, runtime, id string, until time.Time, _ modelgateway.CoolingCode, _ string,

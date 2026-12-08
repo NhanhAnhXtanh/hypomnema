@@ -4286,7 +4286,7 @@ export type Account = {
    */
   cooling_reason?: string;
   /**
-   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
    */
   off_code?: 'workspace_deactivated' | 'account_refused';
   /**
@@ -5286,11 +5286,17 @@ export type GatewayModelEfforts = {
  * What its tokens cost at the vendor's API, in dollars per million tokens, as the gateway counts its usage; a cache price the vendor does not give is absent.
  */
 export type GatewayModelPrice = {
+  source: GatewayModelPriceSource;
   input: number;
   output: number;
   cache_read?: number;
   cache_write?: number;
 };
+
+/**
+ * Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+ */
+export type GatewayModelPriceSource = 'set' | 'free_provider' | 'models_dev' | 'free_model';
 
 /**
  * The attributes the model's YAML sets; one left out comes from models.dev.
@@ -5301,6 +5307,17 @@ export type GatewayModelSettings = {
   input?: Array<GatewayModelInputKind>;
   reasoning?: boolean;
   efforts?: Array<GatewayModelEffort>;
+  price?: GatewayModelPriceSettings;
+};
+
+/**
+ * The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+ */
+export type GatewayModelPriceSettings = {
+  input: number;
+  output: number;
+  cache_read?: number;
+  cache_write?: number;
 };
 
 export type GatewayModelList = {
@@ -6407,8 +6424,16 @@ export type Provider = {
    * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
    */
   hidden_models: Array<string>;
+  /**
+   * The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every model it serves at 0, unless the model sets its own price.
+   */
+  free: boolean;
   source: string;
   updated_at: string;
+};
+
+export type ProviderFree = {
+  free: boolean;
 };
 
 export type ProviderList = {
@@ -17293,6 +17318,33 @@ export type DiscoverProviderModelsResponses = {
 };
 
 export type DiscoverProviderModelsResponse = DiscoverProviderModelsResponses[keyof DiscoverProviderModelsResponses];
+
+export type SetProviderFreeData = {
+  body: ProviderFree;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/providers/{name}/free';
+};
+
+export type SetProviderFreeErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetProviderFreeError = SetProviderFreeErrors[keyof SetProviderFreeErrors];
+
+export type SetProviderFreeResponses = {
+  /**
+   * The provider, marked.
+   */
+  200: Provider;
+};
+
+export type SetProviderFreeResponse = SetProviderFreeResponses[keyof SetProviderFreeResponses];
 
 export type ShowProviderModelData = {
   body?: never;
