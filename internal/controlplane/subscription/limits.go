@@ -320,13 +320,34 @@ func (s *Service) readLimits(ctx context.Context, id string, fresh bool) (_ Limi
 	return limits, true, nil
 }
 
+// endAfterReading ends the usage-limit rest an account had when a reading showed its quota back. A limit met since
+// (orchestration.ErrCooldownChanged) stays.
+func (s *Service) endAfterReading(ctx context.Context, a Account, seen orchestration.Cooldown) {
+	ended, err := s.accounts.EndUsageCooldown(ctx, seen, s.servesUpstream(a))
+	if err != nil {
+		s.logger.InfoContext(ctx, "an account stays out of use after a reading",
+			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	s.logEnded(ctx, a, "reading", ended)
+}
+
 // orElse is a reading given in place of the vendor's answer: not read now.
 func orElse(limits Limits, err error) (Limits, bool, error) { return limits, false, err }
 
 // afterReading acts on a reading the vendor gave now of an account of a runtime whose windows keep it out of use
-// (exhaustedWindow): with every window below 100 %, the account is usable again, and the gateway's waits that say
-// every account of a model it serves rests end (orchestration.AccountUsableAgain; issue #2401). What it could not do
-// is logged: the reading stands.
+// (exhaustedWindow). With every window below 100 %, the account is usable again (issue #2401):
+//
+//   - a rest on a used-up limit ends by itself, as the owner's "Use again now" ends it (EndUsageLimit, issue #1438),
+//     as omp drops a usage-limit block a live report shows healthy (packages/ai/src/auth/blocks.ts, canHeal) and
+//     OpenClaw clears a profile's cooldown once its usage is back (src/agents/auth-profiles/usage.ts);
+//   - otherwise the gateway's waits that say every account of a model it serves rests end
+//     (orchestration.AccountUsableAgain).
+//
+// What it could not do is logged: the reading stands.
 func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 	a, err := s.Get(ctx, id)
 	if err != nil || (a.Runtime != claudeRuntime && a.Runtime != codexRuntime) {
@@ -334,6 +355,21 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 	}
 
 	if quotaBack(limits, nil) != nil {
+		return
+	}
+
+	seen, cooling, err := s.accounts.AccountCooldown(ctx, a.Runtime, a.ID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "an account's rest was not read after a reading",
+			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	if cooling && seen.Code == usageLimitCode && a.OffCode == "" {
+		s.endAfterReading(ctx, a, seen)
+
 		return
 	}
 
@@ -562,8 +598,11 @@ func (s *Service) exhaustedWindow(id string, now time.Time) (Window, bool) {
 // reading names an exhausted window's reset, an active usage_limit cooldown is
 // updated to end at that reset so a shorter exact reset replaces a one-hour
 // fallback (issue #1835).
+//
+// Its reading does not end the rest the refusal just wrote (afterReading): a refusal for a limit while every window has
+// quota left is of a limit the windows do not show.
 func (s *Service) RefreshLimits(ctx context.Context, id string) error {
-	limits, err := s.Limits(ctx, id, false)
+	limits, _, err := s.readLimits(ctx, id, false)
 	if err != nil || limits.Stale != nil {
 		return err
 	}
