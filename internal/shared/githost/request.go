@@ -63,6 +63,10 @@ type RequestState struct {
 	Checks  int
 	Pending []string
 	Failing []string
+	// Canceled names every check of the head, required or not, whose newest run was canceled (gh's cancel bucket,
+	// aggregate.go:70-84): a canceled job a required check waits for fails that check without failing itself
+	// (issue #2370, PR #2352). On GitLab, the head pipeline when it was canceled.
+	Canceled []string
 	// Completed is when the last of those checks ended, as GitHub says it (a check run's completedAt, a status's
 	// createdAt), RFC 3339 in UTC; "" while none ended. A rerun on the same head ends later (issue #1262, review round
 	// 4).
@@ -303,6 +307,7 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 	checks = slices.DeleteFunc(checks, func(c githubCheck) bool { return c.Context == ReviewStatusContext })
 	state.Failed = failedRequired(checks)
 	state.Checks, state.Pending, state.Failing, state.Completed = ciOf(checks, runs)
+	state.Canceled = canceledChecks(checks)
 
 	return state, nil
 }
@@ -723,6 +728,21 @@ func ciOf(checks []githubCheck, running []string) (int, []string, []string, stri
 	return len(looked), pending, failing, completed
 }
 
+// canceledChecks names the checks whose newest run ended canceled, sorted.
+func canceledChecks(checks []githubCheck) []string {
+	var out []string
+
+	for _, c := range newestRuns(checks) {
+		if c.Context == "" && c.Status == "COMPLETED" && c.Conclusion == canceledState {
+			out = append(out, checkName(c))
+		}
+	}
+
+	slices.Sort(out)
+
+	return slices.Compact(out)
+}
+
 // checkName is a check's name: a check run's, or a status's context.
 func checkName(c githubCheck) string {
 	if c.Name == "" {
@@ -837,6 +857,10 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 			state.Failed = []string{"pipeline"}
 			state.Failing = []string{"pipeline"}
 			state.Completed = cmp.Or(mr.HeadPipeline.FinishedAt, mr.HeadPipeline.UpdatedAt)
+
+			if mr.HeadPipeline.Status == "canceled" {
+				state.Canceled = []string{"pipeline"}
+			}
 		default:
 			state.Pending = []string{"pipeline"}
 		}
