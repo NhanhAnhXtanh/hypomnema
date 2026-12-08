@@ -7,7 +7,7 @@ import Sparkle
 /// (OpenClaw `apps/macos/Package.swift:21`; without OpenClaw's Developer ID gate so ad-hoc signed builds update too,
 /// issue #2366).
 @MainActor
-final class UpdateChecker: NSObject, SPUUpdaterDelegate {
+final class UpdateChecker: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     enum State: Equatable {
         case idle
         case available(version: String)
@@ -28,7 +28,7 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate {
         controller = SPUStandardUpdaterController(
             startingUpdater: false,
             updaterDelegate: self,
-            userDriverDelegate: nil
+            userDriverDelegate: self
         )
     }
 
@@ -61,6 +61,22 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate {
         }
         controller.checkForUpdates(sender)
     }
+
+    // MARK: SPUStandardUserDriverDelegate
+
+    // A regular app's scheduled update alert would wait until the app is re-activated (SPUStandardUserDriver.m:
+    // setUpActiveUpdateAlertForScheduledUpdate), so the menu bar item announces the update and opens the alert.
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _: SUAppcastItem, andInImmediateFocus _: Bool
+    ) -> Bool {
+        false
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _: Bool, forUpdate _: SUAppcastItem, state _: SPUUserUpdateState
+    ) {}
 
     // MARK: SPUUpdaterDelegate
 

@@ -441,7 +441,18 @@ try {
 
 // 16. Quit and reopen with WebView2's own data removed: the session comes from the credential store alone.
 await stopProcess(app);
-rmSync(join(process.env.LOCALAPPDATA, "dev.hypomnema.windows", "EBWebView"), { recursive: true, force: true });
+// WebView2's helper processes outlive the app for a moment and keep files of its data folder open.
+powershell(
+  "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | " +
+    "Where-Object { $_.CommandLine -like '*dev.hypomnema.windows*' } | " +
+    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+);
+rmSync(join(process.env.LOCALAPPDATA, "dev.hypomnema.windows", "EBWebView"), {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 500,
+});
 app = launch();
 ({ browser, page } = await attach());
 await onServer(page, LAB);

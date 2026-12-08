@@ -159,14 +159,22 @@ final class HypomnemaUITests: XCTestCase {
         let connection = app.windows["connection-window"]
         XCTAssertTrue(connection.waitForExistence(timeout: 20), "build N did not open")
 
-        triggerCheckForUpdates(app)
-
-        // 1. Update available: Sparkle's update sheet/window with "Install Update".
+        // 1. Update available: the launch check finds it and announces it in the menu bar item, whose item opens
+        // Sparkle's update alert with "Install Update".
+        let updateItem = app.menuItems["status-update"]
+        let deadline1 = Date().addingTimeInterval(45)
+        while !updateItem.exists, Date() < deadline1 {
+            statusItem(of: app).click()
+            if updateItem.waitForExistence(timeout: 3) { break }
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        XCTAssertTrue(updateItem.exists, "the menu bar item never announced the update")
+        screenshot("19-mac-update-announced", of: nil)
+        updateItem.click()
         let installButton = app.buttons["Install Update"]
         if !installButton.waitForExistence(timeout: 30) {
             screenshot("99-mac-debug-failure", of: nil)
-            let titles = app.buttons.allElementsBoundByIndex.map(\.title)
-            XCTFail("Sparkle update-available window did not appear; buttons=\(titles)")
+            XCTFail("Sparkle update-available window did not appear")
         }
         screenshot("20-mac-update-available", of: nil)
         installButton.click()
@@ -211,14 +219,6 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 10), "no Connection item in the menu bar item's menu")
         item.click()
         XCTAssertTrue(app.windows["connection-window"].waitForExistence(timeout: 10))
-    }
-
-    @MainActor
-    private func triggerCheckForUpdates(_ app: XCUIApplication) {
-        app.menuBars.menuBarItems["Hypomnema"].click()
-        let item = app.menuItems["Check for Updates…"]
-        XCTAssertTrue(item.waitForExistence(timeout: 10), "no Check for Updates item in the main menu")
-        item.click()
     }
 
     @MainActor
