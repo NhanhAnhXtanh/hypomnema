@@ -135,10 +135,8 @@ type Config struct {
 	// Antigravity subscription from, from HYPOMNEMA_ANTIGRAVITY_BASE_URL;
 	// empty: Google's daily host. Tests name their own.
 	AntigravityBaseURL string
-	// Antigravity configures the Antigravity login: the OAuth secret of the
-	// IDE's client, from HYPOMNEMA_ANTIGRAVITY_CLIENT_SECRET, which is never
-	// in the source; empty: no Antigravity account can be logged in or
-	// refreshed. Tests set its addresses.
+	// Antigravity are the addresses of the Antigravity login; zero: Google's.
+	// Tests set them.
 	Antigravity subscription.AntigravityOptions
 	// Qoder are the origins Qoder is reached at (issue #1736); zero: its international deployment. Tests name their
 	// own, since adding a Qoder account reads its list at once (issue #1752).
@@ -210,9 +208,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			AuthBase:    env.String(envPrefix+"_CLAUDE_AUTH_BASE", ""),
 			TokenBase:   env.String(envPrefix+"_CLAUDE_TOKEN_BASE", ""),
 			ProfileBase: env.String(envPrefix+"_CLAUDE_PROFILE_BASE", ""),
-		},
-		Antigravity: subscription.AntigravityOptions{
-			ClientSecret: env.String(envPrefix+"_ANTIGRAVITY_CLIENT_SECRET", ""),
 		},
 		BrowserDir:       env.String(envPrefix+"_BROWSER_DIR", ""),
 		MeetingsDir:      env.String(envPrefix+"_MEETINGS_DIR", ""),
