@@ -58,6 +58,21 @@ func TestTheOfferNamesTheTasksBranches(t *testing.T) {
 	stacked := nodeproto.Offer{TaskID: "tsk_3", Base: "main", StartFrom: "hyp/tsk_1", PRBase: "hyp/tsk_1"}
 	assert.Equal(t, [3]string{"hyp/tsk_1", "hyp/tsk_3", "hyp/tsk_1"},
 		[3]string{startBranch(stacked), pushBranch(stacked), prBase(stacked)})
+
+	fork := nodeproto.Offer{
+		TaskID: "tsk_4", Repo: "kl3inIT/hypomnema", RepoHost: "github.com", RepoKind: "github",
+		RepoSSHURL: "git@github.com:kl3inIT/hypomnema.git", Base: "main",
+		PushRepo: "nhuxuanviet/hypomnema", PushBranch: "hyp/tsk_5h23", StartFrom: "hyp/tsk_5h23",
+	}
+	assert.Equal(t, "nhuxuanviet/hypomnema", targetRepo(fork))
+	assert.True(t, githubPushRemote(fork), "a fork push bypasses upstream RepoSSHURL")
+	sup := newTestSupervisor(t, &Supervisor{})
+	src, err := sup.repoSourceWith(fork, "ghp_tok")
+	require.NoError(t, err)
+	assert.Equal(t, "nhuxuanviet/hypomnema", src.Repo.Path)
+	assert.Equal(t, "https://github.com/nhuxuanviet/hypomnema.git", src.URL)
+	brief := repoBrief(fork, false, "/srv/wt/tsk_4")
+	assert.Contains(t, brief, "a git worktree of nhuxuanviet/hypomnema on branch hyp/tsk_4, started from hyp/tsk_5h23")
 }
 
 const gitRunTimeout = 30 * time.Second

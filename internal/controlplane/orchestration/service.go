@@ -606,6 +606,7 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			Status: string(st), BlockedReason: nullString(string(reason)), Now: now,
 			Continues: nullString(branches.continues), PushBranch: nullString(branches.push),
 			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase), NodeID: nullString(nodeID),
+			PushRepo: nullString(branches.pushRepo),
 		}); err != nil {
 			return nil, fmt.Errorf("inserting task %q: %w", nt.Ref, err)
 		}
@@ -1235,8 +1236,9 @@ func taskFromRow(t store.Task) Task {
 		CreatedAt: millis(t.CreatedAt), UpdatedAt: millis(t.UpdatedAt), FinishedAt: optionalTime(t.FinishedAt),
 		NotBefore: optionalTime(t.NotBefore), CancelRequestedAt: optionalTime(t.CancelRequestedAt),
 		WaitingReason: waitingReason(t),
-		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, StartFrom: t.StartFrom.String,
-		PRBase: t.PrBase.String, NodeID: t.NodeID.String,
+		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, PushRepo: t.PushRepo.String,
+		StartFrom: t.StartFrom.String,
+		PRBase:    t.PrBase.String, NodeID: t.NodeID.String,
 	}
 }
 

@@ -553,7 +553,7 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 		b.WriteString(",")
 	}
 	fmt.Fprintf(&b, " a git worktree of %s on branch %s, started from %s. ",
-		o.Repo, own, startBranch(o))
+		targetRepo(o), own, startBranch(o))
 
 	// The command is the host's (internal/shared/githost): gh on GitHub, glab on GitLab.
 	switch {

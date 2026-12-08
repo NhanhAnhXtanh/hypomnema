@@ -445,7 +445,7 @@ func (g *fakeGitHubPR) RoundTrip(r *http.Request) (*http.Response, error) {
 // worker-named branch of the Run's repository or a contributor fork's branch — and its followed pull request gets an
 // incorrect verdict below the limit. The automatic fix round must start on and push back to the pull request's real
 // head branch (in the fork's repository when it is a fork), never on hyp/<author>. A normal author whose pull request
-// head is its own branch keeps today's behaviour.
+// head is its own branch keeps today's behavior.
 func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
 	t.Parallel()
 
@@ -475,6 +475,7 @@ func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
 		fix := fixes[0]
 		assert.Equal(t, workerBranch, fix.StartFrom, "fix round starts on the MR's real source branch")
 		assert.Equal(t, workerBranch, fix.PushBranch, "fix round pushes back to the MR's real source branch")
+		assert.Empty(t, fix.PushRepo, "same-repo MR keeps the Run's repository")
 		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.StartFrom)
 		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.PushBranch)
 
@@ -523,13 +524,21 @@ func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
 		fix := fixes[0]
 		assert.Equal(t, forkBranch, fix.StartFrom, "fix round starts on the fork PR's real head branch")
 		assert.Equal(t, forkBranch, fix.PushBranch, "fix round pushes back to the fork PR's real head branch")
+		assert.Equal(t, forkRepo, fix.PushRepo, "fix round targets the fork repository")
 		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.StartFrom)
 		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.PushBranch)
+
+		offer := w.offerOfTask(fix.ID)
+		assert.Equal(t, "kl3inIT/hypomnema", offer.Repo)
+		assert.Equal(t, forkRepo, offer.PushRepo, "offer carries the fork repository to the node")
+		assert.Equal(t, forkBranch, offer.StartFrom)
+		assert.Equal(t, forkBranch, offer.PushBranch)
 
 		// The fix round starts; a read of author's PR begins before fix pushes secondHead to forkBranch and is
 		// then canceled. Because the push on forkBranch happened after f.readAt, pushedSinceRead treats the read as
 		// stale and starts no review of the stale head.
-		_, fc := w.start(fix.ID)
+		fc := w.accept(Dispatch{ID: offer.DispatchID, NodeID: w.node.ID})
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(fc), "pid:42@1", "sess_fork"))
 		pushed := false
 		staleRead := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
 			r, st, err := githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, "gh-token")
@@ -565,5 +574,6 @@ func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
 		require.Len(t, fixes, 1, "one fix round")
 		assert.Equal(t, ownBranch, fixes[0].StartFrom)
 		assert.Equal(t, ownBranch, fixes[0].PushBranch)
+		assert.Empty(t, fixes[0].PushRepo)
 	})
 }

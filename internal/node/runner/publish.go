@@ -45,8 +45,17 @@ func prBase(o nodeproto.Offer) string {
 	return o.Base
 }
 
+// targetRepo is the repository the Task starts from and pushes to: PushRepo when the pull request lives on a fork,
+// else the Run's own Repo (issue #2278).
+func targetRepo(o nodeproto.Offer) string {
+	if o.PushRepo != "" {
+		return o.PushRepo
+	}
+	return o.Repo
+}
+
 func githubPushRemote(o nodeproto.Offer) bool {
-	if o.RepoSSHURL == "" {
+	if o.RepoSSHURL == "" || (o.PushRepo != "" && !strings.EqualFold(o.PushRepo, o.Repo)) {
 		return true
 	}
 	remote := o.RepoSSHURL
@@ -87,10 +96,11 @@ func (s *Supervisor) freshSource(ctx context.Context, o nodeproto.Offer) (worktr
 }
 
 func (s *Supervisor) repoSourceWith(o nodeproto.Offer, token string) (worktree.Source, error) {
-	src, err := worktree.SourceOf(o.RepoHost, o.RepoKind, o.Repo, token)
+	repo := targetRepo(o)
+	src, err := worktree.SourceOf(o.RepoHost, o.RepoKind, repo, token)
 	src.Identity = githost.Identity{Name: o.GitName, Email: o.GitEmail}
 	src.Committer = githost.Identity{Name: o.GitCommitterName, Email: o.GitCommitterEmail}
-	if err != nil || o.RepoSSHURL == "" {
+	if err != nil || o.RepoSSHURL == "" || !strings.EqualFold(repo, o.Repo) {
 		return src, err
 	}
 	if s.URL == "" || o.AgentKey == "" {

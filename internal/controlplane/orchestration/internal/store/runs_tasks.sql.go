@@ -157,7 +157,7 @@ func (q *Queries) GetRunWithBot(ctx context.Context, id string) (GetRunWithBotRo
 }
 
 const getTask = `-- name: GetTask :one
-SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id FROM tasks WHERE id = ?1
+SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id, push_repo FROM tasks WHERE id = ?1
 `
 
 func (q *Queries) GetTask(ctx context.Context, id string) (Task, error) {
@@ -189,6 +189,7 @@ func (q *Queries) GetTask(ctx context.Context, id string) (Task, error) {
 		&i.StartFrom,
 		&i.PrBase,
 		&i.NodeID,
+		&i.PushRepo,
 	)
 	return i, err
 }
@@ -259,9 +260,10 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO tasks (id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason,
-                   created_at, updated_at, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id)
+                   created_at, updated_at, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id,
+                   push_repo)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-        ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+        ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
 `
 
 type InsertTaskParams struct {
@@ -283,6 +285,7 @@ type InsertTaskParams struct {
 	StartFrom     sql.NullString
 	PrBase        sql.NullString
 	NodeID        sql.NullString
+	PushRepo      sql.NullString
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
@@ -305,6 +308,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.StartFrom,
 		arg.PrBase,
 		arg.NodeID,
+		arg.PushRepo,
 	)
 	return err
 }
@@ -324,7 +328,7 @@ func (q *Queries) InsertTaskDep(ctx context.Context, arg InsertTaskDepParams) er
 }
 
 const listBoardTasks = `-- name: ListBoardTasks :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id FROM tasks t
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo FROM tasks t
 WHERE t.id IN (
     SELECT t1.id FROM tasks t1 WHERE t1.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open')
     UNION ALL
@@ -376,6 +380,7 @@ func (q *Queries) ListBoardTasks(ctx context.Context, arg ListBoardTasksParams) 
 			&i.StartFrom,
 			&i.PrBase,
 			&i.NodeID,
+			&i.PushRepo,
 		); err != nil {
 			return nil, err
 		}
@@ -678,7 +683,7 @@ func (q *Queries) ListRunsWithBotByID(ctx context.Context, runIds []string) ([]L
 }
 
 const listTasksByRun = `-- name: ListTasksByRun :many
-SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id FROM tasks WHERE run_id = ?1 ORDER BY position
+SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id, push_repo FROM tasks WHERE run_id = ?1 ORDER BY position
 `
 
 func (q *Queries) ListTasksByRun(ctx context.Context, runID string) ([]Task, error) {
@@ -716,6 +721,7 @@ func (q *Queries) ListTasksByRun(ctx context.Context, runID string) ([]Task, err
 			&i.StartFrom,
 			&i.PrBase,
 			&i.NodeID,
+			&i.PushRepo,
 		); err != nil {
 			return nil, err
 		}
@@ -926,7 +932,7 @@ func (q *Queries) ResetTaskFailures(ctx context.Context, arg ResetTaskFailuresPa
 }
 
 const reviewerTasksOfOpenRuns = `-- name: ReviewerTasksOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
 ORDER BY t.created_at, t.id
 `
@@ -968,6 +974,7 @@ func (q *Queries) ReviewerTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
 			&i.StartFrom,
 			&i.PrBase,
 			&i.NodeID,
+			&i.PushRepo,
 		); err != nil {
 			return nil, err
 		}
@@ -1014,7 +1021,7 @@ func (q *Queries) SetTaskWaitingReason(ctx context.Context, arg SetTaskWaitingRe
 }
 
 const succeededTasksOfOpenRuns = `-- name: SucceededTasksOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position
 `
@@ -1056,6 +1063,7 @@ func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) 
 			&i.StartFrom,
 			&i.PrBase,
 			&i.NodeID,
+			&i.PushRepo,
 		); err != nil {
 			return nil, err
 		}
@@ -1071,7 +1079,7 @@ func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) 
 }
 
 const tasksPushingToOfOpenRuns = `-- name: TasksPushingToOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open'
   AND (t.push_branch = CAST(?1 AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(?1 AS TEXT)))
 ORDER BY t.created_at, t.id
@@ -1114,6 +1122,7 @@ func (q *Queries) TasksPushingToOfOpenRuns(ctx context.Context, branch string) (
 			&i.StartFrom,
 			&i.PrBase,
 			&i.NodeID,
+			&i.PushRepo,
 		); err != nil {
 			return nil, err
 		}
