@@ -1949,6 +1949,39 @@ func (q *Queries) TakeAccountOff(ctx context.Context, arg TakeAccountOffParams) 
 	return result.RowsAffected()
 }
 
+const takeAccountOffSince = `-- name: TakeAccountOffSince :execrows
+UPDATE accounts
+SET updated_at = ?1, status = 'disabled', off_code = ?2, off_reason = ?3, off_at = ?1
+WHERE accounts.id = ?4 AND accounts.runtime = ?5 AND accounts.off_code IS NULL AND accounts.status = 'active'
+  AND (accounts.freed_at IS NULL OR accounts.freed_at <= ?6)
+`
+
+type TakeAccountOffSinceParams struct {
+	Now       int64
+	OffCode   sql.NullString
+	OffReason sql.NullString
+	ID        string
+	Runtime   string
+	Since     sql.NullInt64
+}
+
+// A worker's run found its account refused for good (issue #2401): it alone is taken out of use with why, unless a
+// cause already took it off, or the owner signed it in again or turned it on since the run began (freed_at).
+func (q *Queries) TakeAccountOffSince(ctx context.Context, arg TakeAccountOffSinceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeAccountOffSince,
+		arg.Now,
+		arg.OffCode,
+		arg.OffReason,
+		arg.ID,
+		arg.Runtime,
+		arg.Since,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const takeWorkspaceOff = `-- name: TakeWorkspaceOff :many
 UPDATE accounts
 SET updated_at = ?1, status = 'disabled', off_code = ?2, off_reason = ?3, off_at = ?1

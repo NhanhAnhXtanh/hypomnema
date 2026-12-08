@@ -556,8 +556,7 @@ func TestAnAgyQuotaNoticeIsA429AndTheModelWaits(t *testing.T) {
 }
 
 // Scenario: Google banned the account. The account is turned off until the owner turns it on, with agy's own words,
-// as the direct path does with TOS_VIOLATION (issue #2401); the only account, the client gets the gateway's own 429
-// (#1794).
+// as the direct path does with TOS_VIOLATION (issue #2401); the only account off, the client gets its 503.
 func TestAnAgyBanTakesTheAccountOutOfUse(t *testing.T) {
 	t.Parallel()
 
@@ -567,13 +566,15 @@ func TestAnAgyBanTakesTheAccountOutOfUse(t *testing.T) {
 	g, _ := newAgyGateway(t, nodes, account)
 
 	status, _, body := g.call(t, g.key, askFlash+`}`)
-	assert.Equal(t, http.StatusTooManyRequests, status, body)
-	assert.NotContains(t, body, "data:")
+	assert.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Contains(t, body, "account_suspended")
 
 	off, reasons := account.accountsRefused()
 	assert.Equal(t, []string{"acc_1"}, off)
 	require.Len(t, reasons, 1)
 	assert.Contains(t, reasons[0], "disabled in this account for violation of Terms of Service", "agy's own words")
+	until, _ := account.parked()
+	assert.True(t, until.IsZero(), "nothing rests it for a time: it is off")
 }
 
 // Scenario: agy refuses the account's token. The gateway refreshes it once and sends the turn again with the fresh

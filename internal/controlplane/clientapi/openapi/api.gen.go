@@ -4431,7 +4431,7 @@ type Account struct {
 	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
 
-	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
 	OffCode *AccountOffCode `json:"off_code,omitempty"`
 
 	// OffReason The provider's code and short message for it, without secrets, with off_code.
@@ -4454,7 +4454,7 @@ type Account struct {
 	Workspace *string `json:"workspace,omitempty"`
 }
 
-// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
 type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.

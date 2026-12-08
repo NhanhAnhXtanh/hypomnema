@@ -512,10 +512,13 @@ func (s *Server) agyRefused(ctx context.Context, token AccountToken, model strin
 		// gateway's overflow as on any model's.
 		return openAIError(failure.Status, typeInvalidRequest, failure.Code, failure.Message, 0)
 	case nodeproto.AgyErrPolicy:
-		// agy reports a ban in words, with no typed TOS_VIOLATION detail and no appeal link: the account rests a day,
-		// as before issue #1841 took a typed one off until the owner turns it on (antigravitySuspended).
-		s.antigravityPark(ctx, token, s.svc.clock.Now().Add(antigravitySuspended),
-			"suspended by Google for its terms of service", failure)
+		// agy reports a ban in words, with no typed TOS_VIOLATION detail and no appeal link: the account is off until
+		// the owner turns it on, as a typed one is (antigravitySuspended), with agy's own words (issue #2401). Accounts
+		// that cannot be taken off rest a day.
+		if !s.takeAccountOff(ctx, antigravityRuntime, token, antigravity.ReasonTermsViolation, failure.Message) {
+			s.antigravityPark(ctx, token, s.svc.clock.Now().Add(antigravitySuspended),
+				"suspended by Google for its terms of service", failure)
+		}
 
 		return openAIError(http.StatusServiceUnavailable, typeServer, "account_suspended",
 			"Google has suspended the Antigravity account", 0)
