@@ -112,6 +112,13 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 	fakeBin, err := fakeAgyBinary()
 	require.NoError(t, err)
 
+	return newAgyE2EWorldWith(t, shortSocketTempDir(t), fakeBin, mode, env...)
+}
+
+// newAgyE2EWorldWith is newAgyE2EWorld with the node's home and the agy its workers run.
+func newAgyE2EWorldWith(t *testing.T, home, fakeBin, mode string, env ...string) *agyE2EWorld {
+	t.Helper()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -148,8 +155,6 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 		Runtime: "antigravity", ExternalID: "g-bg", Email: "worker@example.com",
 	}, func(id string) string { return "vault:account-" + id })
 	require.NoError(t, err)
-
-	home := shortSocketTempDir(t)
 
 	wtRoot := filepath.Join(t.TempDir(), "wt")
 	logPath := filepath.Join(t.TempDir(), "agy.log")
