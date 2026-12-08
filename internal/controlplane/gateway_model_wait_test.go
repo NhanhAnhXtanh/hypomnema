@@ -2,7 +2,6 @@ package controlplane
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"log/slog"
@@ -48,8 +47,10 @@ func (v *readingCodex) set(account string, windows ...subscription.Window) {
 // codexWaitWorld is a gateway with Codex accounts, each signed in here with its name as its access token, a vendor
 // whose limits each test sets, and a backend that answers every request.
 type codexWaitWorld struct {
-	t       *testing.T
-	db      *sql.DB
+	t *testing.T
+	// waits is the gateway's stored model-wide waits, by model, as the scheduler reads them.
+	waits   func() map[string]int64
+	exec    func(query string, args ...any)
 	clock   platform.Clock
 	orch    *orchestration.Service
 	subs    *subscription.Service
@@ -68,7 +69,25 @@ func newCodexWaitWorld(t *testing.T, names ...string) *codexWaitWorld {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	w := &codexWaitWorld{t: t, db: db, clock: platform.SystemClock{}, ids: map[string]string{}}
+	w := &codexWaitWorld{t: t, clock: platform.SystemClock{}, ids: map[string]string{}}
+	w.exec = func(query string, args ...any) {
+		_, err := db.ExecContext(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	w.waits = func() map[string]int64 {
+		rows, err := db.QueryContext(ctx, "SELECT model, resets_at FROM gateway_model_cooling")
+		require.NoError(t, err)
+		defer rows.Close() //nolint:errcheck // read only
+		out := map[string]int64{}
+		for rows.Next() {
+			var model string
+			var resets int64
+			require.NoError(t, rows.Scan(&model, &resets))
+			out[model] = resets
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
 	logger := slog.New(slog.DiscardHandler)
 	var nextID atomic.Int64
 	newID := func(prefix string) string { return fmt.Sprintf("%s_%03d", prefix, nextID.Add(1)) }
@@ -128,23 +147,6 @@ func (w *codexWaitWorld) ask() (*httptest.ResponseRecorder, []string) {
 	return rec, append([]string(nil), w.bearers...)
 }
 
-// waits is the gateway's stored model-wide waits, by model, as the scheduler reads them.
-func (w *codexWaitWorld) waits() map[string]int64 {
-	w.t.Helper()
-	rows, err := w.db.QueryContext(w.t.Context(), "SELECT model, resets_at FROM gateway_model_cooling")
-	require.NoError(w.t, err)
-	defer rows.Close() //nolint:errcheck // read only
-	out := map[string]int64{}
-	for rows.Next() {
-		var model string
-		var resets int64
-		require.NoError(w.t, rows.Scan(&model, &resets))
-		out[model] = resets
-	}
-	require.NoError(w.t, rows.Err())
-	return out
-}
-
 func (w *codexWaitWorld) read(name string) {
 	w.t.Helper()
 	_, err := w.subs.Limits(w.t.Context(), w.ids[name], true)
@@ -197,11 +199,10 @@ func TestAModelWideWaitEndsWhenARequestOnTheModelSucceeds(t *testing.T) {
 	w := newCodexWaitWorld(t, "serving")
 	model := "codex-subscription/" + codexRefusalModel
 	before := w.clock.Now().Add(-time.Minute).UnixMilli()
-	_, err := w.db.ExecContext(t.Context(), `INSERT INTO gateway_model_cooling (route, model, observed_at, resets_at)
+	w.exec(`INSERT INTO gateway_model_cooling (route, model, observed_at, resets_at)
 		VALUES ('/v1/responses', ?, ?, ?), ('/v1/chat/completions', ?, ?, ?)`,
 		model, before, w.clock.Now().Add(48*time.Hour).UnixMilli(),
 		model, before, w.clock.Now().Add(48*time.Hour).UnixMilli())
-	require.NoError(t, err)
 
 	rec, bearers := w.ask()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
