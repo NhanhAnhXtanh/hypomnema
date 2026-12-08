@@ -390,8 +390,7 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 		return
 	}
 
-	window, exhausted := s.exhaustedWindow(a.ID, s.clock.Now())
-	if !exhausted && quotaBack(limits, nil) != nil {
+	if s.keepExhaustedRest(ctx, a) || quotaBack(limits, nil) != nil {
 		return
 	}
 
@@ -400,12 +399,6 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 		s.logger.WarnContext(ctx, "an account's rest was not read after a reading",
 			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
 			slog.String("error", err.Error()))
-
-		return
-	}
-
-	if exhausted {
-		s.restUntilWindowReset(ctx, a, window, seen, cooling)
 
 		return
 	}
@@ -427,6 +420,45 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 
 	if len(ended.Models) > 0 {
 		s.logEnded(ctx, a, "reading", ended)
+	}
+}
+
+// keepExhaustedRest keeps an account whose latest reading, from a limits call, an answer's headers (NoteAnswer) or
+// the history at startup (LoadLimitHistory), has a 5-hour or weekly window used up as its rest in the store of
+// accounts until the window's reset (restUntilWindowReset), so the scheduler and `accounts list` see the rest the
+// gateway enforces (issue #2401). It says whether a window was used up.
+func (s *Service) keepExhaustedRest(ctx context.Context, a Account) bool {
+	if a.Runtime != claudeRuntime && a.Runtime != codexRuntime {
+		return false
+	}
+
+	window, exhausted := s.exhaustedWindow(a.ID, s.clock.Now())
+	if !exhausted {
+		return false
+	}
+
+	seen, cooling, err := s.accounts.AccountCooldown(ctx, a.Runtime, a.ID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "an account's rest was not read after a reading",
+			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
+			slog.String("error", err.Error()))
+
+		return true
+	}
+
+	s.restUntilWindowReset(ctx, a, window, seen, cooling)
+
+	return true
+}
+
+// keepExhaustedRestOf is keepExhaustedRest for an account known by its id; an account not found is left.
+func (s *Service) keepExhaustedRestOf(ctx context.Context, id string) {
+	if _, exhausted := s.exhaustedWindow(id, s.clock.Now()); !exhausted {
+		return
+	}
+
+	if a, err := s.Get(ctx, id); err == nil {
+		s.keepExhaustedRest(ctx, a)
 	}
 }
 
@@ -544,8 +576,9 @@ type LimitHeaders interface {
 
 // NoteAnswer keeps what the headers of an answer served under an account say
 // of its windows, for when the limits call cannot be made with the account's
-// token. An answer that names no window changes nothing.
-func (s *Service) NoteAnswer(runtime, accountID string, h http.Header) {
+// token. An answer that names no window changes nothing; one that says a 5-hour or weekly window is used up is the
+// account's rest in the store until its reset (keepExhaustedRest).
+func (s *Service) NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header) {
 	vendor, ok := s.vendors[runtime].(LimitHeaders)
 	if !ok {
 		return
@@ -568,6 +601,7 @@ func (s *Service) NoteAnswer(runtime, accountID string, h http.Header) {
 		}
 	})
 	s.noteLimitReading(accountID, windows, omitted, heard.ReadAt)
+	s.keepExhaustedRestOf(ctx, accountID)
 }
 
 // LimitsInHeaders implements LimitHeaders: Anthropic names each unified

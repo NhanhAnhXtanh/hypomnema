@@ -305,8 +305,8 @@ type claudeHistoryAccounts struct {
 	subs *subscription.Service
 }
 
-func (a claudeHistoryAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
-	a.subs.NoteAnswer(runtime, accountID, h)
+func (a claudeHistoryAccounts) NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header) {
+	a.subs.NoteAnswer(ctx, runtime, accountID, h)
 }
 
 func TestClaudeAnswersContinueWhileLimitHistoryWriteIsSlowOrFails(t *testing.T) {

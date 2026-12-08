@@ -89,7 +89,7 @@ func (a *imageAccounts) Quota(context.Context, string) (map[string]float64, erro
 	return map[string]float64{}, nil
 }
 func (a *imageAccounts) NoteQuota(string, float64)              {}
-func (a *imageAccounts) NoteAnswer(string, string, http.Header) {}
+func (a *imageAccounts) NoteAnswer(context.Context, string, string, http.Header) {}
 
 func (a *imageAccounts) cooled() []string {
 	a.mu.Lock()

@@ -41,9 +41,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   owner, a reset or a fresh limits reading (`orchestration.EndUsageCooldown`), or a fresh reading with every window
   below 100 % while it rests for nothing (`orchestration.AccountUsableAgain`). A wrong release costs one refused
   request, which writes the wait again.
-- **One store for an account's rest** (issue #2401). A limits reading with the 5-hour or weekly window used up writes
-  a `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window
-  (`subscription.restUntilWindowReset`), so the scheduler and `accounts list` show what the page and the gateway use.
+- **One store for an account's rest** (issue #2401). A limits reading, an answer's rate-limit headers (`NoteAnswer`)
+  or the history read back at startup (`LoadLimitHistory`) with the 5-hour or weekly window used up writes a
+  `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window
+  (`subscription.keepExhaustedRest`), so the scheduler and `accounts list` show what the page and the gateway use.
   A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
   now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off

@@ -140,8 +140,8 @@ func (g gatewayAccounts) NoteQuota(accountID string, left float64) {
 	g.subs.NoteQuota(accountID, left)
 }
 
-func (g gatewayAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
-	g.subs.NoteAnswer(runtime, accountID, h)
+func (g gatewayAccounts) NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header) {
+	g.subs.NoteAnswer(ctx, runtime, accountID, h)
 }
 
 // RefreshLimits reads an account's limits now, throttled, after a used-up
