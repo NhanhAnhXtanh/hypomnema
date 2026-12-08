@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn a_computer_paired_before_gets_a_new_token_for_its_node() {
         let (origin, requests) = serve(vec![
-            (200, r#"{"data":[{"id":"node_2","name":"DESK"}]}"#),
+            (200, r#"{"data":[{"id":"node_2","name":"DESK","named_only":true}]}"#),
             (
                 201,
                 r#"{"id":"ntk_1","name":"windows-app","token":"again"}"#,
@@ -222,6 +222,27 @@ mod tests {
         let create = requests.recv().unwrap();
         assert!(create.starts_with("POST /api/v1/nodes/node_2/tokens "));
         assert!(create.ends_with(r#"{"name":"windows-app"}"#));
+    }
+
+    // Review of #2373: a node of the computer's name that takes any work, as one paired before the setting or turned
+    // off on the Machines page, is made named-only again when the computer pairs with it.
+    #[test]
+    fn pairing_again_makes_the_node_named_only() {
+        let (origin, requests) = serve(vec![
+            (200, r#"{"data":[{"id":"node_2","name":"DESK","named_only":false}]}"#),
+            (200, r#"{"id":"node_2","name":"DESK","named_only":true}"#),
+            (201, r#"{"id":"ntk_1","name":"windows-app","token":"again"}"#),
+        ]);
+        let paired = tauri::async_runtime::block_on(pair(&session(&origin), "DESK")).unwrap();
+        assert_eq!(paired.token, "again");
+        requests.recv().unwrap();
+        let change = requests.recv().unwrap();
+        assert!(change.starts_with("PATCH /api/v1/nodes/node_2 "), "{change}");
+        assert!(change.ends_with(r#"{"named_only":true}"#), "{change}");
+        assert!(requests
+            .recv()
+            .unwrap()
+            .starts_with("POST /api/v1/nodes/node_2/tokens "));
     }
 
     #[test]
