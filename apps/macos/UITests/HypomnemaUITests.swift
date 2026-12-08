@@ -169,6 +169,11 @@ final class HypomnemaUITests: XCTestCase {
             app.typeKey(.escape, modifierFlags: [])
         }
         XCTAssertTrue(updateItem.exists, "the menu bar item never announced the update")
+        // The item may have appeared while the menu was open; reopen the menu so the click is not on a menu that
+        // changed under the pointer.
+        app.typeKey(.escape, modifierFlags: [])
+        statusItem(of: app).click()
+        XCTAssertTrue(updateItem.waitForExistence(timeout: 10), "the update item is gone from the reopened menu")
         screenshot("19-mac-update-announced", of: nil)
         updateItem.click()
         let installButton = app.buttons["Install Update"].firstMatch
