@@ -77,14 +77,15 @@ func TestACommandIsStoppedByClosingItsInput(t *testing.T) {
 	out, code, err := run(t.Context(), []string{sh, "-c", "echo 3 rows written; echo warned >&2; exit 3"}, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, code)
-	assert.Contains(t, out, "3 rows written")
-	assert.Contains(t, out, "warned", "what it printed as errors is kept with the rest")
+	assert.Contains(t, out.Text, "3 rows written")
+	assert.Contains(t, out.Text, "warned", "what it printed as errors is kept with the rest")
+	assert.False(t, out.Cut, "a short output is kept whole")
 
 	out, _, err = run(t.Context(), []string{sh, "-c", "IFS= read -r token; IFS= read -r s; IFS= read -r e; " +
 		"printf 'token=%s\\n%s\\n[%s]\\n' \"$token\" \"$s\" \"$e\""}, "hyp_bot_v1_run",
 		[]EnvSecret{{Name: "HYPOMNEMA_SECRET_SHOP", Value: "k\ney"}})
 	require.NoError(t, err)
-	assert.Equal(t, "token=hyp_bot_v1_run\nHYPOMNEMA_SECRET_SHOP awpleQ==\n[]\n", out,
+	assert.Equal(t, "token=hyp_bot_v1_run\nHYPOMNEMA_SECRET_SHOP awpleQ==\n[]\n", out.Text,
 		"each granted secret on a line after the token, in base64, and an empty line after them")
 
 	ctx, stop := context.WithCancel(t.Context())
@@ -112,4 +113,16 @@ func TestACommandIsStoppedByClosingItsInput(t *testing.T) {
 
 	_, _, err = run(t.Context(), []string{"/no/such/launcher"}, "hyp_bot_v1_run", nil)
 	require.Error(t, err, "a command that cannot be started is an error, not an exit code")
+}
+
+// The launcher's output says it was cut only once its start was dropped.
+func TestAnEndingSaysWhenItCut(t *testing.T) {
+	t.Parallel()
+
+	e := &ending{keep: 4}
+	_, _ = e.Write([]byte("12345678"))
+	assert.Equal(t, Output{Text: "12345678"}, e.output(), "up to twice what it keeps is whole")
+
+	_, _ = e.Write([]byte("9"))
+	assert.Equal(t, Output{Text: "6789", Cut: true}, e.output())
 }

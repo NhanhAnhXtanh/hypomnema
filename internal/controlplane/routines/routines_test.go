@@ -66,10 +66,12 @@ type script struct {
 	// tokens are the tokens it was given, one a run, and secrets the secrets.
 	tokens  []string
 	secrets [][]routines.EnvSecret
+	// cut says the launcher kept only the end of what the script printed.
+	cut bool
 }
 
 func (s *script) exec(ctx context.Context, argv []string, token string, secrets []routines.EnvSecret,
-) (string, int, error) {
+) (routines.Output, int, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, argv)
 	s.tokens = append(s.tokens, token)
@@ -79,13 +81,17 @@ func (s *script) exec(ctx context.Context, argv []string, token string, secrets 
 	if len(s.next) > 0 {
 		do, s.next = s.next[0], s.next[1:]
 	}
+
+	cut := s.cut
 	s.mu.Unlock()
 
 	if do == nil {
-		return "3 rows written\n", 0, nil
+		return routines.Output{Text: "3 rows written\n", Cut: cut}, 0, nil
 	}
 
-	return do(ctx)
+	text, code, err := do(ctx)
+
+	return routines.Output{Text: text, Cut: cut}, code, err
 }
 
 func (s *script) then(do answer) {

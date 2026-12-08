@@ -148,8 +148,14 @@ type Deliverer interface {
 // and after it the secrets granted to the run's script (EnvSecret).
 // It returns what the command printed, its exit code, and an error when it
 // could not be run at all.
-type Exec func(ctx context.Context, argv []string, token string, secrets []EnvSecret) (output string, exitCode int,
+type Exec func(ctx context.Context, argv []string, token string, secrets []EnvSecret) (output Output, exitCode int,
 	err error)
+
+// Output is what a run's command printed: its end only when Cut, the start dropped.
+type Output struct {
+	Text string
+	Cut  bool
+}
 
 // EnvSecret is one environment variable a run's script gets from a vault secret the owner granted its Routine
 // (issue #2422).
@@ -258,7 +264,7 @@ func New(store Store, routines Routines, cfg Config) *Runner {
 // user, whom the control plane's user cannot signal. It is given a pipe as
 // its standard input, the token first on it, and ends its script when the
 // pipe closes, as pi is stopped by closing its input.
-func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) (string, int, error) {
+func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) (Output, int, error) {
 	//nolint:gosec // The owner's configured command, with a Bot's name and a Routine's id the control plane made.
 	// It is ended by closing its input, below, not by the context.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), argv[0], argv[1:]...)
@@ -268,7 +274,7 @@ func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) 
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return "", 0, fmt.Errorf("opening the launcher's input: %w", err)
+		return Output{}, 0, fmt.Errorf("opening the launcher's input: %w", err)
 	}
 
 	out := &ending{keep: 4 * routinestore.MaxRunOutput}
@@ -277,7 +283,7 @@ func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) 
 	cmd.WaitDelay = stopGrace
 
 	if err := cmd.Start(); err != nil {
-		return "", 0, err
+		return Output{}, 0, err
 	}
 
 	// A secret given on stdin, never on a command line: sudo passes no environment (coordinator/proc.go). The token's
@@ -298,7 +304,7 @@ func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) 
 			_ = stdin.Close()
 			_ = cmd.Wait()
 
-			return out.String(), 0, fmt.Errorf("giving the launcher the run's token: %w", err)
+			return out.output(), 0, fmt.Errorf("giving the launcher the run's token: %w", err)
 		}
 	}
 
@@ -314,16 +320,16 @@ func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) 
 		select {
 		case err = <-done:
 		case <-time.After(stopGrace):
-			return out.String(), 0, errors.New("the script did not stop when it was told to")
+			return out.output(), 0, errors.New("the script did not stop when it was told to")
 		}
 	}
 
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return out.String(), exit.ExitCode(), nil
+		return out.output(), exit.ExitCode(), nil
 	}
 
-	return out.String(), 0, err
+	return out.output(), 0, err
 }
 
 // ending keeps the end of what is written to it: a script may print without
@@ -332,6 +338,7 @@ type ending struct {
 	mu   sync.Mutex
 	keep int
 	buf  bytes.Buffer
+	cut  bool
 }
 
 func (e *ending) Write(p []byte) (int, error) {
@@ -342,16 +349,17 @@ func (e *ending) Write(p []byte) (int, error) {
 
 	if over := e.buf.Len() - 2*e.keep; over > 0 {
 		e.buf.Next(e.buf.Len() - e.keep)
+		e.cut = true
 	}
 
 	return len(p), nil
 }
 
-func (e *ending) String() string {
+func (e *ending) output() Output {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	return strings.ToValidUTF8(e.buf.String(), "")
+	return Output{Text: strings.ToValidUTF8(e.buf.String(), ""), Cut: e.cut}
 }
 
 // Run starts the runs that are due every TickEvery and follows the live
@@ -735,9 +743,13 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	}
 
 	argv := append(append([]string{}, r.cfg.Command...), s.Routine.Bot, s.Routine.ID)
-	output, code, err := r.cfg.Exec(execCtx, argv, token, env)
-	// Only the end of what the script printed is kept: a value cut at its start is masked too.
-	output = mask.Tail(output)
+	printed, code, err := r.cfg.Exec(execCtx, argv, token, env)
+	// When only the end of what the script printed was kept, a value cut at its start is masked too; a whole output's
+	// first bytes are the script's own (orchestration/background.go masks a truncated output the same way).
+	output := mask.String(printed.Text)
+	if printed.Cut {
+		output = mask.Tail(printed.Text)
+	}
 	removeEventFile()
 	// The launcher gives the file the script left before it ends (Attach).
 	upload := r.takeAttachment(s.Run.ID)

@@ -165,3 +165,21 @@ func TestAWholeOutputIsNotMaskedAtItsStart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "MEDIA:/out/report.pdf\nDaily summary\n", w.ended(sync.ID, 2, routinestore.RunSucceeded).Output)
 }
+
+// An output the launcher cut keeps only its end, which may start with the end of a granted value: that part is
+// masked too.
+func TestACutOutputIsMaskedAtItsStart(t *testing.T) {
+	t.Parallel()
+
+	w := secretsWorld(t)
+	sync := w.grant(w.hourly("sync", w.chat()), "shop-admin")
+
+	w.script.mu.Lock()
+	w.script.cut = true
+	w.script.mu.Unlock()
+	w.script.then(exits("p-1234 then sk-shop-1234\n", 0))
+
+	_, err := w.runner.RunNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "*** then ***\n", w.ended(sync.ID, 1, routinestore.RunSucceeded).Output)
+}
