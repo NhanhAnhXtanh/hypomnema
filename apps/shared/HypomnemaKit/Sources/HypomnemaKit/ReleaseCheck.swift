@@ -31,16 +31,69 @@ public enum ReleaseCheck {
         public var version: String { String(tagName.dropFirst(ReleaseCheck.tagPrefix.count)) }
     }
 
+    public struct Page: Sendable {
+        public let statusCode: Int
+        public let body: Data
+        public let linkHeader: String?
+
+        public init(statusCode: Int, body: Data, linkHeader: String? = nil) {
+            self.statusCode = statusCode
+            self.body = body
+            self.linkHeader = linkHeader
+        }
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        case upToDate(current: String)
+        case updateAvailable(current: String, release: Release)
+        case error(String)
+
+        public var message: String {
+            switch self {
+            case .upToDate(let current):
+                "Hypomnema \(current) is the latest version."
+            case .updateAvailable(let current, let release):
+                "Hypomnema \(release.version) is available. You have \(current)."
+            case .error(let detail):
+                detail.isEmpty ? "Couldn't check for updates." : "Couldn't check for updates: \(detail)"
+            }
+        }
+    }
+
     /// The newest stable `mac-v*` release newer than current, if any.
     public static func newer(than current: String, in releases: [Release]) -> Release? {
         releases
             .filter { $0.tagName.hasPrefix(tagPrefix) && !$0.draft && !$0.prerelease }
+            .filter { $0.htmlURL.scheme == "https" || $0.htmlURL.scheme == "http" }
             .filter { isVersion($0.version, newerThan: current) }
             .max { isVersion($1.version, newerThan: $0.version) }
     }
 
     public static func newer(than current: String, json: Data) throws -> Release? {
         try newer(than: current, in: JSONDecoder().decode([Release].self, from: json))
+    }
+
+    /// Checks GitHub Releases starting at `firstURL` for a newer stable `mac-v*` release.
+    public static func check(
+        current: String,
+        firstURL: URL = releasesURL,
+        maxPages: Int = 20,
+        fetch: @Sendable (URL) async throws -> Page
+    ) async -> Outcome {
+        _ = maxPages
+        do {
+            let page = try await fetch(firstURL)
+            guard page.statusCode == 200 else {
+                return .error("HTTP \(page.statusCode)")
+            }
+            let releases = try JSONDecoder().decode([Release].self, from: page.body)
+            if let release = newer(than: current, in: releases) {
+                return .updateAvailable(current: current, release: release)
+            }
+            return .upToDate(current: current)
+        } catch {
+            return .error(error.localizedDescription)
+        }
     }
 
     /// Numeric dotted-version comparison, "1.10.0" > "1.9.0"; missing or non-numeric parts count as 0 (look
