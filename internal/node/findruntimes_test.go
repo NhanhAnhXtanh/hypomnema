@@ -93,12 +93,12 @@ func TestTheDesktopAppsNodeRunsOnlyItsOwnCopies(t *testing.T) {
 
 	bin := t.TempDir()
 	//nolint:gosec // a command
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), fakeClaude("2.1.300"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), fakeClaude(t, "2.1.300"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	assert.Empty(t, FindOwnRuntimes(t.Context(), home), "the PATH's claude is not the node's own")
 
-	body := fakeClaude("2.1.332")
+	body := fakeClaude(t, "2.1.332")
 	sum := sha256.Sum256(body)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 	defer srv.Close()
