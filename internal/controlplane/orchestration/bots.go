@@ -73,6 +73,8 @@ type Bot struct {
 	// profiles it may give work to (issue #169, part 3; botaccess.go).
 	Connections AllowList
 	Workers     AllowList
+	// Peers are the Bots it may ask (issue #2250); none until the owner sets them, and only he does.
+	Peers PeerList
 	// Scopes narrow what it may reach of a Connection it may use, keyed
 	// integration:label (issue #562; botaccess.go); nil narrows none.
 	Scopes map[string]ConnectionScope
@@ -122,7 +124,8 @@ func botFromRow(r store.Bot) Bot {
 			SkillsOff: splitNames(r.SkillsOff), Preset: r.Preset, Tools: splitNames(r.Tools),
 			ToolsOff: splitNames(r.ToolsOff),
 		},
-		Connections: allowListOf(r.Connections), Workers: allowListOf(r.Workers), ToolDisplay: ToolDisplay(r.ToolDisplay),
+		Connections: allowListOf(r.Connections), Workers: allowListOf(r.Workers), Peers: peerListOf(r.Peers),
+		ToolDisplay:          ToolDisplay(r.ToolDisplay),
 		GuaranteedDispatches: int(r.GuaranteedDispatches.Int64),
 		Position:             int(r.Position), Department: r.Department.String, Scopes: scopesOf(r.ConnectionScopes),
 		MainChat:  r.MainChat.String,
@@ -238,6 +241,17 @@ func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave)
 			}
 		}
 
+		// Only the owner changes the Bots a Bot may ask (issue #2250).
+		if !samePeers(b.Peers, stored.Peers) {
+			if chat != "" {
+				return fmt.Errorf("%w: only the owner changes the bots a bot may ask", ErrForbidden)
+			}
+
+			if err := q.SetBotPeers(ctx, store.SetBotPeersParams{Peers: b.Peers.stored(), Now: now, ID: b.ID}); err != nil {
+				return fmt.Errorf("setting the bots %s may ask: %w", b.ID, err)
+			}
+		}
+
 		if botRevision(stored) == botRevision(b) {
 			return nil
 		}
@@ -271,6 +285,10 @@ func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat
 
 	if chat != "" && githubScopes(b.Scopes) != githubScopes(nil) {
 		return fmt.Errorf("%w: only the owner changes the GitHub repositories a bot reaches", ErrForbidden)
+	}
+
+	if chat != "" && !samePeers(b.Peers, PeerList{}) {
+		return fmt.Errorf("%w: only the owner changes the bots a bot may ask", ErrForbidden)
 	}
 
 	if err := insertBot(ctx, q, now, b); err != nil {
@@ -389,6 +407,15 @@ func checkBot(ctx context.Context, q *store.Queries, b *Bot, had *Bot) error {
 		return err
 	}
 
+	var hadPeers PeerList
+	if had != nil {
+		hadPeers = had.Peers
+	}
+
+	if err := checkPeers(ctx, q, b.ID, &b.Peers, hadPeers); err != nil {
+		return err
+	}
+
 	return checkAllowLists(ctx, q, *b, had)
 }
 
@@ -475,7 +502,7 @@ func insertBot(ctx context.Context, q *store.Queries, now int64, b Bot) error {
 		Connections: b.Connections.stored(), Workers: b.Workers.stored(),
 		ToolDisplay: string(b.ToolDisplay), ConnectionScopes: storedScopes(b.Scopes),
 		GuaranteedDispatches: storedLimit(b.GuaranteedDispatches), Now: now,
-		OwnerAccounts: cmp.Or(b.OwnerAccounts, OwnerAccountsUse),
+		OwnerAccounts: cmp.Or(b.OwnerAccounts, OwnerAccountsUse), Peers: b.Peers.stored(),
 	})
 	if err != nil {
 		return fmt.Errorf("%w: another bot is named %q: %w", ErrConflict, b.Name, err)
@@ -717,6 +744,11 @@ func (s *Service) ForceDeleteBot(ctx context.Context, id string) ([]Chat, error)
 // its pi's tokens, kept in memory, end after the commit (endBotTokens). Its Inbox items not closed become the main
 // Bot's (issue #1124).
 func (s *Service) removeBotRow(ctx context.Context, tx *sql.Tx, q *store.Queries, row store.Bot, now int64) error {
+	// It leaves every list that names it (issue #2250).
+	if err := q.PruneBotPeer(ctx, row.ID); err != nil {
+		return fmt.Errorf("removing bot %s from the bots others may ask: %w", row.ID, err)
+	}
+
 	if err := s.inbox.TakeOverTx(ctx, q, now, row.ID, row.Name, DefaultBotID); err != nil {
 		return err
 	}

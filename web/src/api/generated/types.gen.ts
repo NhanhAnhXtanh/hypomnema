@@ -5528,6 +5528,7 @@ export type BotOwn = {
    */
   guaranteed_dispatches: number;
   owner_accounts?: OwnerAccounts;
+  bots: AllowList;
   /**
    * The repositories whose work the Bot owns (issue #1334), owner/name on github.com and an https URL on another host: a Run created on one goes to the Bot's chat. A repository has at most one owning Bot; the main Bot owns none. Set with PUT /bots/{bot_id}/repos.
    */
@@ -6194,6 +6195,7 @@ export type BotSettings = {
   tools_off?: Array<string>;
   connections?: AllowList;
   workers?: AllowList;
+  bots?: AllowList;
   /**
    * What the Bot may reach of each Connection, as a whole: a Connection left out of the map is reached whole. Left out, the Bot keeps its scopes.
    */

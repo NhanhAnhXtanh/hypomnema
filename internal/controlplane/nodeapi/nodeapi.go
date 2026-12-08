@@ -857,9 +857,15 @@ func (c *session) push(ctx context.Context) error {
 			}
 		}
 
-		// App offers carry identities only. A node that can refresh App tokens asks for one at each use.
+		// App offers carry identities only. A node that can refresh App tokens asks for one at each use. For a fork
+		// fix round (PushRepo != ""), check the fork repository so we do not wipe RepoToken with an App token scoped
+		// only to the upstream repository (issue #2278).
+		appRepo := o.Repo
+		if o.PushRepo != "" {
+			appRepo = o.PushRepo
+		}
 		if c.srv.githubAppIdentity != nil && o.RepoHost != "" && c.srv.takesAppTokens(c.nodeID) {
-			bot, owner := c.srv.githubAppIdentity(ctx, o.RepoHost, o.Repo)
+			bot, owner := c.srv.githubAppIdentity(ctx, o.RepoHost, appRepo)
 			if bot.Known() {
 				o.RepoToken, o.GitHubApp = "", true
 				o.GitCommitterName, o.GitCommitterEmail = bot.Name, bot.Email

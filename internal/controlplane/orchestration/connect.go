@@ -325,8 +325,10 @@ type Offer struct {
 	Base   string `json:"base,omitempty"`
 	// PushBranch is the branch publish_branch pushes the Task's commits to, when it is not the Task's own hyp/<id>:
 	// the branch of the Task it continues. StartFrom is the branch its worktree starts from and PRBase the base of
-	// the pull request it opens, when they are not Base (issue #690).
+	// the pull request it opens, when they are not Base (issue #690). PushRepo is the repository that holds StartFrom
+	// and PushBranch when the pull request comes from a fork; empty for Repo (issue #2278).
 	PushBranch     string `json:"push_branch,omitempty"`
+	PushRepo       string `json:"push_repo,omitempty"`
 	StartFrom      string `json:"start_from,omitempty"`
 	PRBase         string `json:"pr_base,omitempty"`
 	ConversationID string `json:"conversation_id"`
@@ -523,7 +525,8 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		Spec:       spec,
 		Repo:       run.Repo.String, RepoHost: host, RepoKind: kind, RepoSSHURL: sshURL,
 		Base: run.Base.String, ConversationID: conv.ID, Worktree: conv.Worktree,
-		PushBranch: task.PushBranch.String, StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
+		PushBranch: task.PushBranch.String, PushRepo: task.PushRepo.String,
+		StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
 		Model: d.Model.String, Effort: d.Effort.String, Uses: uses, Skills: skills,
 		Memory: datedMemory(memory.Entries), OwnerMemory: datedMemory(owner.Entries), MemoryNotes: notes,
