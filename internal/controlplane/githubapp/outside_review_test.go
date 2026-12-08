@@ -454,6 +454,48 @@ func TestADeliveryThatWaitedForItsDiffKeepsTheNewerHeadsReview(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2262, third review of PR #2280): a fork's pull request is opened at A and pushed to B while A's
+// delivery waits for its diff. B gets its reviewer Task and pending status first, then A's head reread gets HTTP 503.
+// A failed reread fails closed and never cancels or supersedes B's review.
+func TestADeliveryWhoseHeadRereadGets503KeepsTheNewerHeadsReview(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	w.gh.SetDiff(1807, "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n")
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	w.gh.Push(outsideHead)
+	h.heads[1807] = githost.RequestState{Status: githost.RequestOpen, Branch: "main", Head: outsideHead}
+
+	w.gh.OnDiff(func() {
+		w.gh.Push(outsideNext)
+		h.heads[1807] = githost.RequestState{Status: githost.RequestOpen, Branch: "main", Head: outsideNext}
+		w.openPullRequest("synchronize", 1807, "main", outsideNext, "outsider/hypomnema")
+		require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+		w.gh.FailNextRead(http.StatusServiceUnavailable)
+	})
+	w.openPullRequest("opened", 1807, "main", outsideHead, "outsider/hypomnema")
+
+	require.NotEmpty(t, h.posted)
+	current := h.posted[0]
+	require.Equal(t, outsideNext, current.Head)
+	require.Equal(t, githost.StatusPending, current.State)
+	require.NotEmpty(t, current.TaskID)
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+
+	review, err := w.svc.GetTask(t.Context(), current.TaskID)
+	require.NoError(t, err)
+	assert.NotEqual(t, orchestration.TaskCanceled, review.Status, "a failed reread never cancels the newer head's review")
+	assert.Nil(t, review.CancelRequestedAt, "a failed reread never cancels the newer head's review")
+
+	for _, s := range h.posted {
+		assert.Equal(t, outsideNext, s.Head, "the old head is not reviewed")
+	}
+}
+
 // Scenario (issue #2262, review of PR #2280): a review names one place on the diff and one outside it, which GitHub
 // refuses a line comment at. The finding on the diff still gets its line comment; the other stays in the summary.
 func TestAFindingOutsideTheDiffKeepsTheOthersLineComments(t *testing.T) {

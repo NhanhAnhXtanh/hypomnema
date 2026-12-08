@@ -98,6 +98,8 @@ type GitHub struct {
 	diffs        map[int]string
 	// onDiff runs once, without g.mu, when a diff is next read (OnDiff).
 	onDiff func()
+	// nextReadStatus, when nonzero, is the HTTP status the next GraphQL pull request read answers once (FailNextRead).
+	nextReadStatus int
 	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
 	outside map[string]bool
 }
@@ -156,6 +158,14 @@ func (g *GitHub) OnDiff(fn func()) {
 	defer g.mu.Unlock()
 
 	g.onDiff = fn
+}
+
+// FailNextRead makes the next GraphQL pull request read answer with HTTP status once.
+func (g *GitHub) FailNextRead(status int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.nextReadStatus = status
 }
 
 // OutsideDiff makes path:line a place off the diff: a review with a line comment there is refused whole, with 422, as
@@ -752,6 +762,12 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 	case r.Method == http.MethodPost && path == "/graphql":
 		g.reads++
 		g.asked = append(g.asked, auth)
+
+		if status := g.nextReadStatus; status != 0 {
+			g.nextReadStatus = 0
+
+			return answer(status, map[string]any{"message": http.StatusText(status)})
+		}
 
 		status, conclusion, completed, suite := "IN_PROGRESS", any(nil), any(nil), "IN_PROGRESS"
 		if g.checks != "" {
