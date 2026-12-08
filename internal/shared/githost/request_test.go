@@ -152,6 +152,31 @@ func TestReadRequestPendsOnEveryRunningCheckAndWorkflowRun(t *testing.T) {
 	assert.Equal(t, "2026-11-29T19:40:09Z", got.Completed)
 }
 
+// Scenario (issue #2370, PR #2352): a job the required check waits for is canceled, so the required check fails. Both
+// are said: the required check as failed, and the canceled one, not required, as canceled; a check canceled then run
+// again green is not. GitLab's canceled pipeline is in TestGitLabHeadPipelineChecks.
+func TestReadRequestNamesTheCanceledChecks(t *testing.T) {
+	t.Parallel()
+
+	body := `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+		"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
+		{"__typename":"CheckRun","name":"Changes","status":"COMPLETED","conclusion":"CANCELLED",
+		 "startedAt":"2026-12-07T17:40:00Z","isRequired":false},
+		{"__typename":"CheckRun","name":"Static","status":"COMPLETED","conclusion":"CANCELLED",
+		 "startedAt":"2026-12-07T17:40:00Z","isRequired":false},
+		{"__typename":"CheckRun","name":"Static","status":"COMPLETED","conclusion":"SUCCESS",
+		 "startedAt":"2026-12-07T17:45:00Z","isRequired":false},
+		{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"FAILURE",
+		 "startedAt":"2026-12-07T17:41:00Z","isRequired":true}
+		]}}}}]}}}}}`
+	r := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 2352}
+
+	got, err := ReadRequest(t.Context(), &http.Client{Transport: &answering{body: body}}, GitHub, r, "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Required"}, got.Failed)
+	assert.Equal(t, []string{"Changes"}, got.Canceled, "Static's rerun passed")
+}
+
 // Scenario (issue #1670): ReadRequest paginates checkSuites so a queued workflow run on a later page is not missed
 // when a pull request head has more than 100 check suites.
 func TestReadRequestPaginatesCheckSuites(t *testing.T) {
@@ -430,11 +455,14 @@ func TestGitLabHeadPipelineChecks(t *testing.T) {
 		}, read(`{"status":"`+status+`"}`), "status %q", status)
 	}
 
-	for _, status := range []string{"failed", "canceled"} {
-		assert.Equal(t, RequestState{
-			Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
-		}, read(`{"status":"`+status+`"}`), "status %q", status)
-	}
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
+	}, read(`{"status":"failed"}`))
+
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
+		Canceled: []string{"pipeline"},
+	}, read(`{"status":"canceled"}`), "a canceled pipeline is said as such (issue #2370)")
 
 	assert.Equal(t, RequestState{
 		Status: RequestOpen, Head: "0123abcd",
