@@ -1984,6 +1984,10 @@ export type NewNode = {
    * With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
    */
   device?: 'android';
+  /**
+   * The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+   */
+  named_only?: boolean;
 };
 
 export type CreatedNode = {
@@ -1992,6 +1996,22 @@ export type CreatedNode = {
    * The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left out for a provider's machine, which gets its token at first boot.
    */
   token?: string;
+};
+
+export type NewNodeToken = {
+  /**
+   * What the token is for, as `hypomnema nodes token list` shows it.
+   */
+  name: string;
+};
+
+export type CreatedNodeToken = {
+  id: string;
+  name: string;
+  /**
+   * The token itself. It is shown only here; only its hash is kept.
+   */
+  token: string;
 };
 
 export type MachineProvider = {
@@ -9621,6 +9641,33 @@ export type UpdateNodeResponses = {
 };
 
 export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
+
+export type CreateNodeTokenData = {
+  body: NewNodeToken;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/nodes/{node_id}/tokens';
+};
+
+export type CreateNodeTokenErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateNodeTokenError = CreateNodeTokenErrors[keyof CreateNodeTokenErrors];
+
+export type CreateNodeTokenResponses = {
+  /**
+   * The token, with its secret.
+   */
+  201: CreatedNodeToken;
+};
+
+export type CreateNodeTokenResponse = CreateNodeTokenResponses[keyof CreateNodeTokenResponses];
 
 export type DrainNodeData = {
   body?: never;

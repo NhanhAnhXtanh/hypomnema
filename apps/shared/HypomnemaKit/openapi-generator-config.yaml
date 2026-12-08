@@ -9,3 +9,6 @@ filter:
     - CreateSession
     - DeleteSession
     - GetMe
+    - ListNodes
+    - CreateNode
+    - CreateNodeToken
