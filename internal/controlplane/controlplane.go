@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	deployprofiles "github.com/kl3inIT/hypomnema/deploy/profiles"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
@@ -339,6 +340,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
 		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)
+	seedDefaultProfiles(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
 	ctx, bg := newLifecycleRunner(ctx, logger)
@@ -908,4 +910,19 @@ func (a appReviews) AppReviewed(ctx context.Context, r serviceproxy.AppReview) {
 
 	a.logger.InfoContext(ctx, "the GitHub App made a review", slog.String("event", "githubapp.reviewed"),
 		slog.String("repository", r.Repository), slog.Int("number", r.Number), slog.Bool("recorded", recorded))
+}
+
+// seedDefaultProfiles gives a new deployment the profiles of deploy/profiles (issue #2438). A failure is logged and
+// the control plane serves on, as publishBuiltinSkills does.
+func seedDefaultProfiles(ctx context.Context, svc *orchestration.Service, logger *slog.Logger) {
+	applied, err := svc.Profiles().SeedDefaults(ctx, deployprofiles.Files)
+	for _, name := range applied {
+		logger.InfoContext(ctx, "default profile applied", slog.String("event", "controlplane.default_profile"),
+			slog.String("profile", name))
+	}
+
+	if err != nil {
+		logger.ErrorContext(ctx, "applying the default profiles failed",
+			slog.String("event", "controlplane.default_profiles_failed"), slog.String("error", err.Error()))
+	}
 }

@@ -2,12 +2,17 @@ package profilestore_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/deploy/profiles"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // Scenario (issue #2438): a new deployment's profiles are the files', where its migrations seeded older ones.
@@ -68,15 +73,20 @@ func TestSeedingKeepsWhatTheOperatorMadeAndIsIdempotent(t *testing.T) {
 	assert.Equal(t, before.VersionID, after.VersionID)
 }
 
+// A profile that ran is marked deleted and kept (DeleteProfile); an operator who deleted it does not get it back. One
+// never used is removed entirely and is then a missing profile like any other.
 func TestSeedingDoesNotBringBackADeletedProfile(t *testing.T) {
 	t.Parallel()
 
-	s := newSeedStore(t)
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	s := profilestore.New(db, &fakeClock{now: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)}, platform.NewID, func() {})
 	ctx := t.Context()
 
-	_, _, err := s.ApplyProfile(ctx, "", "name: explorer\ndescription: mine\ninstructions: x\n")
+	_, err = db.ExecContext(ctx, "UPDATE profiles SET deleted_at = 1 WHERE name = 'explorer'")
 	require.NoError(t, err)
-	require.NoError(t, s.DeleteProfile(ctx, "explorer"))
 
 	applied, err := s.SeedDefaults(ctx, profiles.Files)
 	require.NoError(t, err)

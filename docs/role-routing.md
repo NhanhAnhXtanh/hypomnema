@@ -73,7 +73,11 @@ allow-lists to `architect` while keeping its stored description and instructions
 deploy/profiles/architect.yaml`) to replace the old `planner.yaml` prompt with the new whole-system architecture
 prompt. Legacy profiles with a runtime continue to use that configuration. In a separate owner-approved step, check
 active Tasks and the model catalog, export and reconcile the old profiles' memories into the corresponding roles, and
-apply the four YAML files in [`deploy/profiles`](../deploy/profiles). These new versions omit runtime, model and
+apply the four YAML files in [`deploy/profiles`](../deploy/profiles) with `hypomnema profiles apply
+deploy/profiles/<file>`. A new deployment needs no such step: the control plane embeds the four files and, at start,
+applies each whose profile is missing or still on a migration's seed version (issue #2438; Keycloak's
+`--import-realm` skips what exists, Gitea's custom layer wins over its embedded one). An existing deployment keeps
+its versions, a deleted profile stays deleted, and `profiles apply` is how an operator takes a newer file. These new versions omit runtime, model and
 profile fallbacks. The role's memory is shared across its chain; previously started Dispatches keep their original
 profile versions. Update the Bots' worker lists before retiring the old profiles. Keep the old profile versions for
 their historical Tasks.
