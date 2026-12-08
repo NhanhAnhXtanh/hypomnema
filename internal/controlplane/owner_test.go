@@ -84,6 +84,22 @@ func TestOwnerSetsUpANodeAndAnAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "reserved 1.0 CPU 2.0 GiB", "the memory left out is kept")
 
+	// The owner's computer takes only Tasks that name it (issue #2297), until the owner turns it off.
+	out, err = command(t, cfg, "nodes", "set", "zm", "--named-only", "on")
+	require.NoError(t, err)
+	assert.Contains(t, out, "reserved 1.0 CPU 2.0 GiB, allocatable 0.0 CPU 0.0 GiB, takes only Tasks that name it")
+
+	out, err = command(t, cfg, "nodes", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tzm\tactive,named-only\toffline\t")
+
+	_, err = command(t, cfg, "nodes", "set", "zm", "--named-only", "yes")
+	require.ErrorIs(t, err, ErrUsage)
+
+	out, err = command(t, cfg, "nodes", "set", "zm", "--named-only", "off")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "name it")
+
 	_, err = command(t, cfg, "nodes", "set", "zm")
 	require.ErrorIs(t, err, ErrUsage, "a change names the cap or the reserve")
 

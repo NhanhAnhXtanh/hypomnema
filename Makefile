@@ -22,7 +22,7 @@ BINARIES := hypomnema hypomnema-node
 .PHONY: help verify verify-static fmt-check tidy-check lint deps-check cross-build-check sqlc-generate sqlc-check migration-check \
 	migration-create migration-fix goose-version-check \
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
-	web-api-check web-build web-e2e release-node release-controlplane web-doctor \
+	web-api-check swift-api-generate swift-api-check swift-format swift-lint web-build web-e2e release-node release-controlplane web-doctor \
 	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate
 
 help: ## List the targets
@@ -192,6 +192,31 @@ web-api-check: ## Fail when the web client's generated API client is not what th
 	$(WEB) generate:api
 	@git diff --exit-code -- web/src/api/generated
 	@test -z "$$(git status --porcelain -- web/src/api/generated)" || 		{ echo 'the web API client has generated files that are not committed'; exit 1; }
+
+SWIFT_API_GEN := apps/shared/HypomnemaKit/Sources/HypomnemaAPI/Generated
+
+swift-api-generate: ## Regenerate the Swift apps' Client API client from api/openapi.yaml (needs Swift 6.2)
+	swift run --package-path apps/shared/tools swift-openapi-generator generate \
+		--config apps/shared/HypomnemaKit/openapi-generator-config.yaml --output-directory $(SWIFT_API_GEN) \
+		api/openapi.yaml
+	python3 apps/shared/tools/normalize-generated-imports.py $(SWIFT_API_GEN)
+
+# As web-api-check, for the Swift apps' generated client; it runs in the Mac app job, which has Swift.
+swift-api-check: swift-api-generate ## Fail when the Swift apps' generated API client is not what the contract generates
+	@git diff --exit-code -- $(SWIFT_API_GEN)
+	@test -z "$$(git status --porcelain -- $(SWIFT_API_GEN))" || \
+		{ echo 'the Swift API client has generated files that are not committed'; exit 1; }
+
+# Every hand-written Swift file; the generated client is left as its generator writes it. swift-format comes with the
+# Swift toolchain and reads apps/.swift-format.
+SWIFT_SOURCES := apps/macos apps/shared/HypomnemaKit/Package.swift apps/shared/HypomnemaKit/Sources/HypomnemaKit \
+	apps/shared/HypomnemaKit/Tests apps/shared/tools
+
+swift-format: ## Format the Swift apps' code in place
+	swift format format --in-place --recursive $(SWIFT_SOURCES)
+
+swift-lint: ## Fail when the Swift apps' code is not formatted or breaks swift-format's lint rules
+	swift format lint --strict --recursive $(SWIFT_SOURCES)
 
 web-build: ## Build the web client into web/dist
 	$(WEB) build

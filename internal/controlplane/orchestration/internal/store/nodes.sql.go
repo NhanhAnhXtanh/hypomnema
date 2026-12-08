@@ -316,6 +316,34 @@ func (q *Queries) DeleteNode(ctx context.Context, arg DeleteNodeParams) (int64, 
 	return result.RowsAffected()
 }
 
+const findLiveNode = `-- name: FindLiveNode :many
+SELECT id FROM nodes WHERE status <> 'deleted' AND (id = ?1 OR name = ?1) ORDER BY id
+`
+
+// The nodes not removed whose id or name is ref (issue #2297): a Task names its node by either.
+func (q *Queries) FindLiveNode(ctx context.Context, ref string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, findLiveNode, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAccount = `-- name: GetAccount :one
 SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_reason, off_at, off_code FROM accounts WHERE id = ?1
 `
@@ -421,7 +449,7 @@ func (q *Queries) GetLiveNodeTokenByHash(ctx context.Context, tokenHash string) 
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id FROM nodes WHERE id = ?1
+SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only FROM nodes WHERE id = ?1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -480,6 +508,7 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.MemoryLimit,
 		&i.MemoryLimitReason,
 		&i.BootID,
+		&i.NamedOnly,
 	)
 	return i, err
 }
@@ -981,7 +1010,7 @@ func (q *Queries) ListNodeTokens(ctx context.Context, nodeID string) ([]NodeToke
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id FROM nodes WHERE status <> 'deleted' ORDER BY name
+SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only FROM nodes WHERE status <> 'deleted' ORDER BY name
 `
 
 // Every node that has not been removed.
@@ -1047,6 +1076,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.MemoryLimit,
 			&i.MemoryLimitReason,
 			&i.BootID,
+			&i.NamedOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -1623,6 +1653,25 @@ type SetNodeMaxDispatchesParams struct {
 // A node's optional cap, NULL for none, which the owner changes after the node was added (issues #660, #731).
 func (q *Queries) SetNodeMaxDispatches(ctx context.Context, arg SetNodeMaxDispatchesParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setNodeMaxDispatches, arg.Now, arg.MaxDispatches, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setNodeNamedOnly = `-- name: SetNodeNamedOnly :execrows
+UPDATE nodes SET updated_at = ?1, named_only = ?2 WHERE id = ?3 AND status <> 'deleted'
+`
+
+type SetNodeNamedOnlyParams struct {
+	Now       int64
+	NamedOnly int64
+	ID        string
+}
+
+// Whether a node takes only work that names it (issue #2297).
+func (q *Queries) SetNodeNamedOnly(ctx context.Context, arg SetNodeNamedOnlyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setNodeNamedOnly, arg.Now, arg.NamedOnly, arg.ID)
 	if err != nil {
 		return 0, err
 	}

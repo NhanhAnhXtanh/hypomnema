@@ -10,6 +10,7 @@ const node = (id: string, name: string, m: object = {}) => ({
   id,
   name,
   status: "active",
+  named_only: false,
   max_dispatches: 4,
   reserved: { cpu_millis: 0, memory_bytes: 0 },
   allocatable: { cpu_millis: 0, memory_bytes: 0 },
@@ -200,6 +201,12 @@ async function fakeServer(page: Page, diskPressure = false, memoryLimits = false
         nodes = nodes.map((n) => (n.id === "nod_2" ? { ...n, status: "active" } : n))
 
         return json(nodes[1])
+      case "PATCH /nodes/nod_3": {
+        const { named_only } = request.postDataJSON() as { named_only: boolean }
+        nodes = nodes.map((n) => (n.id === "nod_3" ? { ...n, named_only } : n))
+
+        return json(nodes[2])
+      }
       case "DELETE /nodes/nod_1":
         return json({ code: "conflict", message: "the node still runs 3 Dispatches" }, 409)
       case "GET /tasks":
@@ -393,6 +400,9 @@ test("the owner adds, resumes and fails to remove a machine", async ({ page, bas
   await page.getByRole("button", { name: "Actions for gpu-box" }).click()
   await page.getByRole("menuitem", { name: "Resume" }).click()
   await expect(page.getByRole("article", { name: "gpu-box" })).toContainText("Online")
+  // Wait for gpu-box's closing menu to unmount before opening aioffice-app's menu,
+  // otherwise both menus match getByRole("menuitem", { name: "Remove" }) (#2275).
+  await expect(page.getByRole("menu")).toHaveCount(0)
 
   await page.getByRole("button", { name: "Actions for aioffice-app" }).click()
   await page.getByRole("menuitem", { name: "Remove" }).click()
@@ -401,6 +411,37 @@ test("the owner adds, resumes and fails to remove a machine", async ({ page, bas
   await expect(confirm.getByRole("alert")).toHaveText("the node still runs 3 Dispatches")
 
   expect(calls).toEqual(["POST /nodes", "POST /nodes/nod_2/resume", "DELETE /nodes/nod_1"])
+})
+
+// Scenario: the owner's laptop is made to take only the work that names it (issue #2297), from its menu: its card says
+// so, and the menu turns it back to taking any work.
+test("the owner makes a machine take only the work that names it", async ({ page }) => {
+  const calls = await fakeServer(page)
+  await page.goto("/settings/machines")
+  const laptop = page.getByRole("article", { name: "old-laptop" })
+  await expect(laptop).not.toContainText("Named work only")
+
+  await page.getByRole("button", { name: "Actions for old-laptop" }).click()
+  await shot(page, "machines-named-only-menu")
+  await page.getByRole("menuitem", { name: "Take only work that names it" }).click()
+  await expect(laptop).toContainText("Named work only")
+  await expect(laptop).toContainText("Offline · seen 2d ago")
+  // The note does not squeeze the machine's name out of its card.
+  const name = laptop.getByRole("heading", { name: "old-laptop" }).getByText("old-laptop")
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await shot(page, "machines-named-only")
+
+  await page.getByRole("button", { name: "table" }).click()
+  await expect(page.getByRole("row", { name: /old-laptop/ })).toContainText("Named work only")
+  await shot(page, "machines-named-only-table")
+  // The first menu, closing, would match the second's items until it unmounts (#2275).
+  await expect(page.getByRole("menu")).toHaveCount(0)
+
+  await page.getByRole("button", { name: "Actions for old-laptop" }).click()
+  await page.getByRole("menuitem", { name: "Take any work" }).click()
+  await expect(page.getByRole("row", { name: /old-laptop/ })).not.toContainText("Named work only")
+
+  expect(calls).toEqual(["PATCH /nodes/nod_3", "PATCH /nodes/nod_3"])
 })
 
 // Scenario: the Machines are in Settings, under Workers beside the Agents (issue #857): a computer shows Settings'

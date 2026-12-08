@@ -143,6 +143,17 @@ export function StateText({ node }: { node: Node }) {
   )
 }
 
+// NamedOnlyText says that the machine takes only the work that names it (issue #2297); nothing for any other machine.
+export function NamedOnlyText({ node, className }: { node: Node; className?: string }) {
+  if (!node.named_only) return null
+
+  return (
+    <span className={cn("text-xs font-normal text-muted-foreground", className)}>
+      Named work only
+    </span>
+  )
+}
+
 // MachineProblem says why a provider's machine was not created or not destroyed; nothing for any other machine.
 export function MachineProblem({ node, className }: { node: Node; className?: string }) {
   const problem = machineProblem(node)

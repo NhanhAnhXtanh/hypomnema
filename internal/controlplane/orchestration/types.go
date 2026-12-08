@@ -104,6 +104,9 @@ type Task struct {
 	PushBranch string
 	StartFrom  string
 	PRBase     string
+	// NodeID is the node the Task names, empty for none: a Task that names a node runs only there, and one that
+	// names none never runs on a NamedOnly node (issue #2297).
+	NodeID string
 }
 
 // NewTask describes a Task to create. Ref names it within one CreateTasks
@@ -127,6 +130,9 @@ type NewTask struct {
 	Continues string `json:",omitempty"`
 	StartFrom string `json:",omitempty"`
 	PRBase    string `json:",omitempty"`
+	// Node is the node, by its id or name, that the Task runs on and nowhere else (issue #2297); empty for any node
+	// that is not NamedOnly.
+	Node string `json:",omitempty"`
 }
 
 // NewRun is a Run to create. Repo is a registered repository's name,

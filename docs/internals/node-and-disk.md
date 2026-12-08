@@ -51,6 +51,11 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   holder process for adopted workers) reads `memory.events` (`oom_kill`). Any `oom_kill` in the scope marks the
   Dispatch `worker_error` (`oom_killed`) even if the worker exited 0. Adopted workers from an older daemon are moved
   into a scope using freeze-and-list (`cgroup.freeze`) so forked children cannot escape.
+- **What a worker used (issue #2287).** At the worker's exit, once its tree is drained, the shim in its own scope
+  reads `memory.peak` and `cpu.stat` (`usage_usec`, `user_usec`, `system_usec`) into its exit record; the node sends
+  them with the end report (`finished`, `exited`, `stopped`) and the Dispatch stores them. The peak includes the shim
+  itself. A value that cannot be read (no scope, macOS, Windows, `memory.peak` before Linux 5.19) stays NULL: the
+  5.15 nodes record CPU time only.
 
 ## Worktrees, private temp, and disk policy (`internal/node/diskguard`)
 
@@ -138,7 +143,7 @@ new runner record rather than keeping the old one.
    ```
 
 - **What is kept:** the node keeps its ID, name, status, capacity and reserve settings (`--max`, `--reserve-cpu`,
-  `--reserve-memory`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
+  `--reserve-memory`, `--named-only`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
 - **What is lost:** depends on which directory was deleted:
   - **Only the binary (`<nodeHome>/bin/hypomnema-node`):** local state, worktrees, mirrors, run directories, private
     temp, caches, and synced CLIs/skills are kept; `install` replaces the binary and rewrites `config.json` with the new

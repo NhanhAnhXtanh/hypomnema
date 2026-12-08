@@ -164,6 +164,9 @@ type Node struct {
 	// MaxDispatches is the node's optional cap on its unsettled Dispatches, 0
 	// for none: the requests against its allocatable decide (issue #731).
 	MaxDispatches int
+	// NamedOnly says the node takes only a Task that names it (issue #2297): placement never chooses it by its free
+	// room, for a Task that names no node, a retry, a hand-off or a recovery.
+	NamedOnly bool
 	// Reserved is what the owner keeps back from its capacity; Allocatable
 	// what its Dispatches may ask for in all (placement.allocatable); and
 	// Requested what its unsettled Dispatches ask for.
@@ -387,9 +390,11 @@ type NodeChange struct {
 	// from its capacity (issue #731); each part may be changed alone.
 	ReservedCPUMillis   *int64
 	ReservedMemoryBytes *int64
+	// NamedOnly turns on or off taking only the Tasks that name the node (issue #2297).
+	NamedOnly *bool
 }
 
-// UpdateNode renames a node, or changes its cap or its reserve. Every part is
+// UpdateNode renames a node, or changes its cap, its reserve or whether it takes only work that names it. Every part is
 // checked before anything is written, and all are written in one transaction,
 // so a part that is refused changes nothing; a reserve part left out keeps
 // what the node has when the change is written (PR #759).
@@ -426,6 +431,15 @@ func (s *Service) UpdateNode(ctx context.Context, nodeID string, c NodeChange) (
 			})
 			if err := oneRow(n, err, "node", nodeID); err != nil {
 				return fmt.Errorf("changing its cap: %w", err)
+			}
+		}
+
+		if c.NamedOnly != nil {
+			n, err := q.SetNodeNamedOnly(ctx, store.SetNodeNamedOnlyParams{
+				Now: now, NamedOnly: boolInt(*c.NamedOnly), ID: nodeID,
+			})
+			if err := oneRow(n, err, "node", nodeID); err != nil {
+				return fmt.Errorf("changing whether it takes only work that names it: %w", err)
 			}
 		}
 
