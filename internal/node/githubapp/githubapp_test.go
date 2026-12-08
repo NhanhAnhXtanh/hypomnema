@@ -32,6 +32,15 @@ const helperEnv = "HYPOMNEMA_TEST_GITHUBAPP_HELPER"
 const echoEnv = "HYPOMNEMA_TEST_GITHUBAPP_ECHO"
 
 func TestMain(m *testing.M) {
+	// A copy of this binary named gh or hypomnema is the real command the wrappers pass through to: it says its
+	// token and arguments and exits with code 3, on every system, as a shell script cannot on Windows.
+	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
+	case "gh", "hypomnema":
+		fmt.Printf("%s GH_TOKEN=%s args=%s\n", strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"),
+			os.Getenv("GH_TOKEN"), strings.Join(os.Args[1:], " "))
+		os.Exit(3)
+	}
+
 	if os.Getenv(echoEnv) == "1" {
 		fmt.Println(strings.Join(os.Args[1:], "|"))
 		os.Exit(0)
@@ -371,4 +380,59 @@ func TestTheWrappersRunTheNodesHelpers(t *testing.T) {
 		require.NoError(t, err, string(out))
 		assert.Equal(t, sub+"|"+bin+"|pr|view|--json|state", strings.TrimSpace(string(out)))
 	}
+}
+
+// Scenario (issue #2364, review of PR #2367): on any system, a worker's gh and a `hypomnema` command the node does not
+// answer itself run the real command found after the wrappers on PATH, with the worker's arguments, and end with its
+// exit code. On Windows the node runs it as a child, since Windows has no exec.
+func TestTheWrappersPassThroughToTheRealCommands(t *testing.T) {
+	t.Parallel()
+
+	api, asked := agentAPI(t, "ghs_a_fresh_installation_token")
+
+	self, err := os.ReadFile(os.Args[0]) //nolint:gosec // G703: this test's own binary
+	require.NoError(t, err)
+
+	commands := t.TempDir()
+	for _, name := range []string{"gh", "hypomnema"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+
+		require.NoError(t, os.WriteFile(filepath.Join(commands, name), self, 0o700)) //nolint:gosec // G306: a program
+	}
+
+	dir := t.TempDir()
+	app, err := githubapp.Prepare(dir, os.Args[0], api.URL, "the-dispatch-key",
+		commands+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, err)
+
+	env := append(os.Environ(), app...)
+	env = append(env, helperEnv+"=1", "GH_TOKEN=", "GITHUB_TOKEN=")
+
+	for _, c := range []struct{ name, want string }{
+		{"gh", "gh GH_TOKEN=ghs_a_fresh_installation_token args=pr view 1 --json state"},
+		{"hypomnema", "hypomnema GH_TOKEN= args=pr view 1 --json state"},
+	} {
+		wrapper := filepath.Join(dir, "github-bin", c.name)
+		if runtime.GOOS == "windows" {
+			wrapper += ".cmd"
+		}
+
+		cmd := exec.CommandContext(t.Context(), wrapper, "pr", "view", "1", "--json", "state") //nolint:gosec // G204
+		cmd.Env = env
+
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+
+		err := cmd.Run()
+
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit, stderr.String())
+		assert.Equal(t, 3, exit.ExitCode(), "the real command's exit code: %s", stderr.String())
+		assert.Equal(t, c.want, strings.TrimSpace(stdout.String()))
+		assert.Empty(t, stderr.String())
+	}
+
+	assert.Equal(t, int32(1), asked.Load(), "gh asked for a fresh token")
 }
