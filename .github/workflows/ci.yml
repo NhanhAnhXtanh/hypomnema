@@ -40,6 +40,9 @@ jobs:
       # The Windows app runs only when its files change, on main too: a Windows runner is slow and the Go and web
       # surfaces never reach it (issue #2298; OpenClaw linux-app.yml runs on its app's paths alone).
       windows: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true') && 'true' || 'false' }}
+      # The node's tests on Windows run only when the node, what it shares or its end-to-end scenarios change, on main
+      # too (issue #2364): a Windows runner is slow, and the cross-build in Static covers the rest.
+      windows_node: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows_node == 'true') && 'true' || 'false' }}
     steps:
       # On pull requests dorny/paths-filter reads changed files from the GitHub API and needs no checkout;
       # push events diff the checked-out repository.
@@ -113,6 +116,14 @@ jobs:
               - '.github/workflows/ci.yml'
             windows:
               - 'apps/windows/**'
+            windows_node:
+              - 'cmd/hypomnema-node/**'
+              - 'internal/node/**'
+              - 'internal/shared/**'
+              - 'internal/e2e/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/ci.yml'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
   static:
@@ -653,6 +664,27 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
           path: ${{ runner.temp }}/windows-app-screenshots/*.png
+
+  # The node's Go tests on a real Windows runner (issue #2364), not only the cross-build in Static: the node, the code
+  # it shares with the control plane, and the end-to-end scenarios that start a node against an in-process control
+  # plane. As the Windows app job, it sets up Go with actions/setup-go.
+  windows-node:
+    name: Node on Windows
+    needs: changes
+    if: needs.changes.outputs.windows_node == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Node tests
+        shell: bash
+        run: go test -count=1 -p 2 -timeout 30m ./cmd/hypomnema-node/... ./internal/node/... ./internal/shared/... ./internal/e2e/...
 
   required:
     name: Required
