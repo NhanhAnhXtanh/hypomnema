@@ -155,7 +155,7 @@ func (a *appStatus) set(cli AppCLI) {
 }
 
 // run writes the file at once and then whenever it changed, until ctx ends.
-func (a *appStatus) run(ctx context.Context) error {
+func (a *appStatus) run(ctx context.Context, _ func(error)) error {
 	if a == nil {
 		return nil
 	}
