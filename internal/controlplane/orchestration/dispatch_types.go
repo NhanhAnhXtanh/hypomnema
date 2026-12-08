@@ -353,7 +353,8 @@ const (
 	EscalationReview EscalationKind = "review"
 	// EscalationReviewRound: after the verdict of a followed pull request's head the control plane created the fix
 	// round of an incorrect one, or asked the author to turn auto-merge on after a correct one with its checks green
-	// (issue #2091, reviewrounds.go); once per head and step.
+	// (issue #2091, reviewrounds.go), or, on a conflicting or red head with auto-merge off, created a Task continuing
+	// its author (ci_fix, issue #2370); once per head and step.
 	EscalationReviewRound EscalationKind = "review_round"
 )
 

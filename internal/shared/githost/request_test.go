@@ -158,6 +158,7 @@ func TestReadRequestPendsOnEveryRunningCheckAndWorkflowRun(t *testing.T) {
 func TestReadRequestNamesTheCanceledChecks(t *testing.T) {
 	t.Parallel()
 
+	//nolint:misspell // GitHub's value
 	body := `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
 		"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
 		{"__typename":"CheckRun","name":"Changes","status":"COMPLETED","conclusion":"CANCELLED",
