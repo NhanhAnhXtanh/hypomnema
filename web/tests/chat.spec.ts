@@ -1596,6 +1596,37 @@ test("tool calls in full group, open to their command and output, and show all o
   await expect(log.getByLabel("Output")).toContainText("END OF REPORT")
 })
 
+// Scenario: the Bot is still working after three calls (issue #2453). The group it works in is open by itself; a
+// click on its header closes it while "Working for" still counts, and a second click opens it again.
+test("the group the Bot works in closes on a click while it works", async ({ page }) => {
+  await fakeServer(page, (text) => ({ status: 201, body: message(9, { role: "owner", text }) }))
+  await open(page)
+  await write(
+    page,
+    state(true) +
+      kept(1, { role: "owner", text: "send the report" }) +
+      fullCalls.map((c, i) => kept(i + 2, c)).join(""),
+  )
+  const log = page.getByRole("log")
+  const group = log.getByRole("button", { name: /Ran 3 tools/ })
+  const row = log.getByRole("button", { name: /Read\s*report\.sql/ })
+
+  await expect(log).toContainText(/Working\s*for \d+s/)
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await expect(row).toBeVisible()
+  await shot(page, "chat-tools-live-open")
+
+  await group.click()
+  await expect(group).toHaveAttribute("aria-expanded", "false")
+  await expect(row).toHaveCount(0)
+  await expect(log).toContainText(/Working\s*for \d+s/)
+  await shot(page, "chat-tools-live-closed")
+
+  await group.click()
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await expect(row).toBeVisible()
+})
+
 // Scenario: the Bot shows its calls on: the rows name each tool, without a command, and do not open.
 test("tool calls shown on name their tools and do not open", async ({ page }) => {
   await turn(page, onCalls)
