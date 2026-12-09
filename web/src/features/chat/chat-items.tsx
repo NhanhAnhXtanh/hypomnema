@@ -284,10 +284,11 @@ function splitNotice(text: string): [string, string] {
 }
 
 // Activity is pi's work between replies. One step is one row; several are a group whose header counts them, open
-// while pi works in it.
+// while pi works in it until the owner opens or closes it; their choice then stays, as t3code's work group opens
+// and closes only on the owner's toggle while the turn runs (MessagesTimeline.logic.ts; issue #2453).
 function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
-  const [open, setOpen] = useState(false)
-  const expanded = live || open
+  const [open, setOpen] = useState<boolean | null>(null)
+  const expanded = open ?? live
   // The app of an MCP server's tool shows under the work, open, as a page the Bot opened does (issue #1772).
   const steps = all.filter((s) => s.kind !== "app")
   const apps = all.flatMap((s) =>
@@ -336,7 +337,7 @@ function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
       <WorkLogBlock layout="group-header">
         <WorkLogButton
           aria-expanded={expanded}
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => setOpen(!expanded)}
           icon={<ListChecks className="size-4 stroke-2 text-icon-muted" />}
           label={
             <span className="tabular-nums">
